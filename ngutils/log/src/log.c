@@ -845,8 +845,13 @@ log_msg_ap(
 	bool    no_newline 		= (act & LOG_NONEWLINE) != 0;
 	act	&= ~LOG_NONEWLINE;
 
-	if (!log_preambule(act, lv, msglevel, modname, filename, funcname, lineno))
+	if (!log_preambule(act, lv, msglevel, modname, filename, funcname, lineno)) {
+		if (g_logfile && ferror(g_logfile)) {
+			clearerr(g_logfile);
+			return -1;
+		}
 		return g_offset;
+	}
 
 	if (msg) // print user message if any
 		if (vfprintf(g_logfile, msg, ap) < 0)
@@ -892,8 +897,11 @@ log_numbers(LogAction            act,
 	act &= ~LOG_NONEWLINE;
 	if (!g_logfile && !log_init(0, false, g_format_schema))
 		return -1;
-	if (!log_preambule(act, lv, msglevel, modname, filename, funcname, lineno))
+	if (!log_preambule(act, lv, msglevel, modname, filename, funcname, lineno)) {
+		if (g_logfile && ferror(g_logfile))
+			clearerr(g_logfile);
 		return -1;
+	}
 
 	// print only valuable data for now
 	for (int i = 0; i < sz; i++)
