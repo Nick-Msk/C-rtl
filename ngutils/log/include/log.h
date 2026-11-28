@@ -486,6 +486,10 @@ log_numbers(LogAction            act,
  *
  * Supports all scalar types, pointers, and char*.
  * Used internally by logautotype / logauto / logautoret / logautoerr.
+ *
+ * @note C enums are distinct types in _Generic and have no matching branch.
+ *       Cast to the underlying integer type before passing, e.g.
+ *       `logauto((int)my_enum_val);`.
  */
 #define LOGTYPEFORMAT(x) _Generic((x), \
 	bool					: "%d", \
