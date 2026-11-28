@@ -35,7 +35,7 @@ def run(args) -> int:
 
     rows = db.list_issues(project=args.project, latest_only=False)
 
-    matcher = db.fixlist_matcher(args.key, project=args.project)
+    matcher = db.fixlist_matcher(args.keys or "", project=args.project)
     if matcher is not None:
         rows = [r for r in rows
                 if matcher((r["check_runid"], r["chunk_id"], r["local_id"]))]
