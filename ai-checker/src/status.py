@@ -72,11 +72,24 @@ def _print_rows(rows: list[dict]) -> None:
     print("\n^N  pushed to tracker, N = remote issue id    "
           "~  dry-run payload only")
 
-def cmd_list(project: str | None, status: str | None,
-             as_json: bool, keys_only: bool,
-             all_runs: bool) -> int:
+def cmd_list(project: str | None,
+             status: str | None,
+             as_json: bool,
+             keys_only: bool,
+             all_runs: bool,
+             only: str = "") -> int:
     rows = db.list_issues(project=project, status=status,
                           latest_only=not all_runs)
+    if only:
+        matcher = db.fixlist_matcher(only, project=project)
+        if matcher is None:
+            sys.exit(f"ERROR: cannot parse FIXLIST {only!r}")
+        rows = [r for r in rows
+                if matcher((r["check_runid"], r["chunk_id"], r["local_id"]))]
+        if not rows:
+            print(f"warn: FIXLIST matched nothing: {only!r}",
+                  file=sys.stderr)
+            return 0
     if not rows and not (as_json or keys_only):
         print("no issues in db"
               + (f" for project '{project}'" if project else "")
@@ -96,9 +109,7 @@ def cmd_list(project: str | None, status: str | None,
     if as_json:
         print(json.dumps(rows, indent=2, ensure_ascii=False))
         return 0
-    
     _print_rows(rows)
-
     return 0
 
 def cmd_runs(limit: int, as_json: bool) -> int:
@@ -204,6 +215,9 @@ def main() -> int:
     ap.add_argument("--runs", action="store_true",
                     help="show recent LLM runs (from llmruns)")
     ap.add_argument("--limit", type=int, default=20)
+    ap.add_argument("--only", default="",
+                    help="FIXLIST: '221/1/6', '221/1/1-3', '1/*', '^70' "
+                         "(tracker ticket ref); default: everything")
 
     args = ap.parse_args()
 
@@ -221,7 +235,8 @@ def main() -> int:
     if args.unmerged:
         return cmd_unmerged(args.project, args.json)
     if args.list or args.project or args.status or args.key:
-        return cmd_list(args.project, args.status, args.json, args.key, args.all_runs)
+        return cmd_list(args.project, args.status, args.json,
+                        args.key, args.all_runs, args.only)
     return cmd_summary(args.json)
 
 if __name__ == "__main__":

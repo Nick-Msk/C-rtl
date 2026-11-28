@@ -34,6 +34,8 @@ AI_DECIDE_ARGS = $(if $(FIXLIST),--only "$(FIXLIST)",) \
                  $(if $(REASON),--reason "$(REASON)",) \
                  $(if $(ALL_PROJECTS),--all-projects,)
 
+AI_STATUS_ARGS = $(if $(FIXLIST),--only "$(FIXLIST)")
+
 # ── transition policy ───────────────────────────────────────────────
 # ACTOR=<name>                    -> flip EVERY transition of the actor
 # ACTOR + STATUS + NEW_STATUS     -> flip exactly ONE transition
