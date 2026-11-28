@@ -723,9 +723,8 @@ log_close(void)
 	g_logon_mode = true;		// reset on/off switch
 	// free modules
 	log_modclear();
-	/* g_logname is intentionally NOT cleared:
-	 * log_msg_ap auto-calls log_init(0,…) which reuses g_logname
-	 * to re-open the same file.  Clearing it would make fopen("") fail. */
+	free(g_logname);
+	g_logname = NULL;
 }
 
 /**
@@ -839,6 +838,8 @@ log_msg_ap(
 		va_list				 ap
 	   )
 {
+	if (!g_logfile && !g_logname)
+		return -1;
 	if (!g_logfile && !log_init(0, false, g_format_schema))
 		return -1;
 
@@ -890,6 +891,8 @@ log_numbers(LogAction            act,
             )
 {
 	act &= ~LOG_NONEWLINE;
+	if (!g_logfile && !g_logname)
+		return -1;
 	if (!g_logfile && !log_init(0, false, g_format_schema))
 		return -1;
 	if (!log_preambule(act, lv, msglevel, modname, filename, funcname, lineno))
