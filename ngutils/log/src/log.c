@@ -671,6 +671,10 @@ bool
 log_init_bypid(const char *restrict dir, const char *restrict base,
               bool append, LogFormat typ)
 {
+    if (base && *base && strchr(base, '/')) {
+        fprintf(stderr, "log_init_bypid: base must not contain '/'\n");
+        return false;
+    }
     return log_initf(append, typ, dir,
                      "%s_%d.log",
                      (base && *base) ? base : "log",
