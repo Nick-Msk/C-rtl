@@ -614,8 +614,8 @@ log_init(const char *restrict logname
 		return false;
 	}
 
-	if (setvbuf(g_logfile, 0, _IONBF, 0) != 0)		// unable to setup unbuf mode, put warning
-		fprintf(g_logfile, "WARNING: unable to setup unbuffered mode!\n");
+	if (setvbuf(g_logfile, NULL, _IOFBF, 65536) != 0)		// unable to setup buffered mode, put warning
+		fprintf(g_logfile, "WARNING: unable to setup buffered mode!\n");
 	return true;
 }
 
@@ -862,6 +862,7 @@ log_msg_ap(
 		if (fputc('\n', g_logfile) == EOF)
 			return -1;
 
+	fflush(g_logfile);
 	return g_offset;
 }
 
@@ -918,5 +919,6 @@ log_numbers(LogAction            act,
 			putc(c, g_logfile);
 	}
 	putc('\n', g_logfile);
+	fflush(g_logfile);
 	return sz + 1;
 }
