@@ -347,29 +347,29 @@ log_preambule(
 			case LOG_FORMAT_ALL:
 				if (!modname) modname = DEFAULT_MOD;
 				if (*act_msg)
-					fprintf(g_logfile, "%*c%s:%s:%s(%d)]:%s(%s): ", lv + 1, '[', (strcmp(modname, DEFAULT_MOD) == 0) ? "": modname,
+					fprintf(g_logfile, "%*s[%s:%s:%s(%d)]:%s(%s): ", lv, "", (strcmp(modname, DEFAULT_MOD) == 0) ? "": modname,
 						 filename, funcname, lineno, act_msg, print_time());
 				else
-					fprintf(g_logfile, "%*c%s:%s:%s(%d)]:%s: ", lv + 1, '[', (strcmp(modname, DEFAULT_MOD) == 0) ? "": modname,
+					fprintf(g_logfile, "%*s[%s:%s:%s(%d)]:%s: ", lv, "", (strcmp(modname, DEFAULT_MOD) == 0) ? "": modname,
 						 filename, funcname, lineno, print_time());
 			break;
 			case LOG_FORMAT_SIMPLE:
 				if (*act_msg)
-					fprintf(g_logfile, "%*c%s(%s): ", lv + 1, '[', act_msg, print_time());
+					fprintf(g_logfile, "%*s[%s(%s): ", lv, "", act_msg, print_time());
 				else
-					fprintf(g_logfile, "%*c%s: ", lv + 1, '[', print_time());
+					fprintf(g_logfile, "%*s[%s: ", lv, "", print_time());
 			break;
 			case LOG_FORMAT_ONLY_FUNC:
-				fprintf(g_logfile, "%*c%s(%d)]:%s%c ", lv + 1, '[', funcname, lineno, act_msg, *act_msg != '\0' ? ':' : ' ');
+				fprintf(g_logfile, "%*s[%s(%d)]:%s%c ", lv, "", funcname, lineno, act_msg, *act_msg != '\0' ? ':' : ' ');
 			break;
 			case LOG_FORMAT_ONLY_TIME:
 				if (*act_msg)
-					fprintf(g_logfile, "%*c%s(%d)]:%s(%s): ", lv + 1, '[', funcname, lineno, act_msg, print_time());
+					fprintf(g_logfile, "%*s[%s(%d)]:%s(%s): ", lv, "", funcname, lineno, act_msg, print_time());
 				else
-					fprintf(g_logfile, "%*c%s(%d)]:%s: ", lv + 1, '[', funcname, lineno, print_time());
+					fprintf(g_logfile, "%*s[%s(%d)]:%s: ", lv, "", funcname, lineno, print_time());
 			break;
 			case LOG_FORMAT_ONLY_FILE:
-				fprintf(g_logfile, "%*c%s:%s(%d)]:%s%c ", lv + 1, '[', (strcmp(modname, DEFAULT_MOD) == 0) ? "": modname, filename, lineno, act_msg, *act_msg != '\0' ? ':' : ' ');
+				fprintf(g_logfile, "%*s[%s:%s(%d)]:%s%c ", lv, "", (strcmp(modname, DEFAULT_MOD) == 0) ? "": modname, filename, lineno, act_msg, *act_msg != '\0' ? ':' : ' ');
 			break;
 			default:
 				fprintf(stderr, "Logger: Incorrect format schema [%d]\n", g_format_schema);
