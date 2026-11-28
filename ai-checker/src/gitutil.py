@@ -232,14 +232,6 @@ def git(*args: str, input: str | None = None,
         ["git", *args], cwd=ROOT, text=True,
         input=input, capture_output=True, check=check)
 
-def delete_branch(name: str, force: bool = False) -> bool:
-    """Delete a local branch. Returns True on success, False on
-    failure (branch missing, current branch, unmerged + not force).
-    Never raises — this is best-effort cleanup."""
-    flag = "-D" if force else "-d"
-    r = git("branch", flag, name, check=False)
-    return r.returncode == 0
-
 def list_branches(prefix: str, check_run: int | None = None
           ) -> tuple[list[str], list[str]]:
     """Return (merged, unmerged) branches matching '<prefix>*'.
@@ -761,6 +753,7 @@ def blob_text(sha: str, path: Path) -> str | None:
     `path` must be absolute (or git-root-relative); resolved
     against the git root internally, so workspace-relative
     'log/src/log.c' never reaches `git show` bare."""
+    
     p = Path(path).resolve()
     try:
         rel = p.relative_to(git_toplevel())
@@ -768,6 +761,18 @@ def blob_text(sha: str, path: Path) -> str | None:
         return None
     r = git("show", f"{sha}:{rel}", check=False)
     return r.stdout if r.returncode == 0 else None
+
+def delete_branch(name: str, force: bool = False) -> bool:
+    """True iff the branch is gone after this call.
+    Already-absent counts as success: cleanup is idempotent —
+    decide/merge may run the removal twice (db_status.decide +
+    decide.py; merge_fix(delete=True) + discard_fix), and the
+    second pass must not look like a failure."""
+
+    if not branch_exists(name):
+        return True
+    git("branch", "-D" if force else "-d", name, check=False)
+    return not branch_exists(name)
 
 def main() -> int:
     ap = argparse.ArgumentParser(
