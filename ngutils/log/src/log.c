@@ -560,6 +560,7 @@ log_init(const char *restrict logname
 
 	if (logname) {
 		free(g_logname);
+		g_logname = NULL;
 		size_t len = strlen(logname);
 		if (len >= LOG_MAX_SZ)
 			len = LOG_MAX_SZ - 1;
