@@ -180,10 +180,15 @@ const char *log_version(void) {
  * @brief Fill @a g_time_buf with "HH:MM:SS" and return it.
  * @return Pointer to the internal buffer (valid until next call).
  */
+static __thread time_t g_cached_time = 0;
+
 static inline const char *
 print_time(void)
 {
 	time_t t = time(0);
+	if (t == g_cached_time)
+		return g_time_buf;
+	g_cached_time = t;
 	struct tm now;
 	if (!localtime_r(&t, &now)) {
 		snprintf(g_time_buf, LOG_TIME_SZ, "--:--:--");
