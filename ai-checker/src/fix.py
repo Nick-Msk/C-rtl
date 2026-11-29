@@ -1392,9 +1392,9 @@ def _print_final_summary(state: dict) -> None:
     if state.get("projects_done", 0) > 1:
         print("\n" + usage_line("ai-fixer", state["all_usage"]))
 
-def _run(args, jobs: list[tuple[str, Path, Path]], runid: int) -> tuple[int, dict]:
+
+def _run(args, jobs: list[tuple[str, Path, Path]]) -> tuple[int, dict]:
     state = _prepare_run(args)
-    state["fix_runid"] = runid
     state["model"] = None
     actor = db_status.fix_actor(args)
     needs_llm = actor in (db_status.ACT_CLASSIFY, db_status.ACT_PROPOSE)
@@ -1404,25 +1404,51 @@ def _run(args, jobs: list[tuple[str, Path, Path]], runid: int) -> tuple[int, dic
         _ensure_baseline(report_path, project)
         findings = _filter_findings(report_path, args)
         if not findings:
-            continue                      # <-- LLM ещё не трогали
-        
+            continue                      # LLM ещё не трогали
+
+        try:
+            report_runid = db.report_runid(report_path) or 0
+        except Exception as exc:  # noqa: BLE001
+            print(f"  warn: cannot resolve report.run_id: {exc}",
+                  file=sys.stderr)
+            report_runid = 0
+
+        runid = db.llmrun_start(
+            kind="fix", url=args.base_url,
+            name=label if actor != db_status.ACT_COMMIT
+            else f"{label} (cached)")
+        db.llmrun_set_baseline(runid, report_runid or None)
+        state["fix_runid"] = runid
+        print(f"[ai-fixer] runid={runid} ({label})", file=sys.stderr)
+
         if needs_llm and state["model"] is None:
             if emulate.enabled():
                 state["model"] = "emulated"
             else:
                 llm.check_health(args.base_url)
                 state["model"] = llm.resolve_model(args.base_url, args.model)
-            db.llmrun_set_model(runid, state["model"])
             print(f"[ai-fixer] endpoint={args.base_url} "
                   f"model={state['model']}", file=sys.stderr)
-            
+        db.llmrun_set_model(runid, state["model"] or "(cached)")
+
         model = state["model"] or "(cached)"
         ctx = _build_ctx(label, args, model, state)
-        _process_project(label, report_path, project, findings,
-                         args, model, ctx, state)
+        status = "ok"
+        try:
+            _process_project(label, report_path, project, findings,
+                             args, model, ctx, state)
+        except BaseException:
+            status = "failed"
+            raise
+        finally:
+            db.llmrun_finish(runid, status=status,
+                             in_tokens=ctx["usage"]["prompt_tokens"],
+                             out_tokens=ctx["usage"]["completion_tokens"],
+                             requests=ctx["usage"]["requests"])
 
     _print_final_summary(state)
     return 0, state["all_usage"]
+
 
 def classify_system(ctx: dict) -> str:
     """Render CLASSIFY_SYSTEM (+ propose override) with live max_diff_lines."""
@@ -1516,29 +1542,17 @@ def main() -> int:
     args = ap.parse_args()
     args.base_url = llm.resolve_url(args.base_url)   # без сети
     jobs = _resolve_jobs(args)
+
     lock_fd = acquire_lock()
     try:
-        actor = db_status.fix_actor(args)
-        name = "" if actor != db_status.ACT_COMMIT else "(cached)"
-        runid = db.llmrun_start(kind="fix", url=args.base_url, name=name)
-        print(f"[ai-fixer] runid={runid}", file=sys.stderr)
-        try:
-            rc, usage = _run(args, jobs, runid)
-        except BaseException:
-            db.llmrun_finish(runid, status="failed")
-            raise
-        db.llmrun_finish(runid, status="ok",
-                         in_tokens=usage["prompt_tokens"],
-                         out_tokens=usage["completion_tokens"],
-                         requests=usage["requests"])
-        # Sync statuses after all fixes
+        rc, _usage = _run(args, jobs)
         for proj_name in db.known_projects():
             try:
                 import tracker_common
                 tracker_common.sync_statuses(proj_name)
             except Exception as exc:  # noqa: BLE001
                 print(f"[ai-fixer] warn: tracker sync {proj_name}: {exc}",
-                        file=sys.stderr)
+                      file=sys.stderr)
         return rc
     finally:
         release_lock(lock_fd)

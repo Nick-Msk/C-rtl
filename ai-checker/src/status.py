@@ -85,7 +85,8 @@ def cmd_list(project: str | None,
         if matcher is None:
             sys.exit(f"ERROR: cannot parse FIXLIST {only!r}")
         rows = [r for r in rows
-                if matcher((r["check_runid"], r["chunk_id"], r["local_id"]))]
+                if matcher((r["check_runid"], r["chunk_id"],
+                            r["local_id"]))]
         if not rows:
             print(f"warn: FIXLIST matched nothing: {only!r}",
                   file=sys.stderr)
@@ -110,6 +111,8 @@ def cmd_list(project: str | None,
         print(json.dumps(rows, indent=2, ensure_ascii=False))
         return 0
     _print_rows(rows)
+    if project:
+        _print_tokens(project)
     return 0
 
 def cmd_runs(limit: int, as_json: bool) -> int:
@@ -163,6 +166,16 @@ def _unmerged_rows(project: str | None) -> list[dict]:
         out.append(r)
     return out
 
+def _print_tokens(project: str) -> None:
+    t = db.project_tokens(project)
+    if not t:
+        return
+    c, f = t["check"], t["fix"]
+    cs = (f"check #{c['runid']}: {c['in_tokens']:,} in / "
+          f"{c['out_tokens']:,} out" if c else "check: -")
+    print(f"\ntokens   {cs}   "
+          f"fix ({f['n']} runs): {f['i']:,} in / {f['o']:,} out")
+
 def cmd_unmerged(project: str | None, as_json: bool) -> int:
     rows = _unmerged_rows(project)
     if not rows:
@@ -196,6 +209,27 @@ def cmd_unmerged(project: str | None, as_json: bool) -> int:
     #         print(f"  ... and {len(pending) - 5} more")
     return 0
 
+def cmd_tokens(project: str | None, as_json: bool) -> int:
+    projs = [project] if project else db.known_projects()
+    data = {p: t for p in projs if (t := db.project_tokens(p))}
+
+    if as_json:
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+        return 0
+    if not data:
+        print("no token data (llmruns.baseline_runid missing or empty)",
+              file=sys.stderr)
+        return 0
+    print(f"{'project':<10} {'check run':>10} {'in':>12} {'out':>10}   "
+          f"{'fix runs':>8} {'in':>12} {'out':>10}")
+    for p, t in sorted(data.items()):
+        c, f = t["check"], t["fix"]
+        print(f"{p:<10} {('#' + str(c['runid'])) if c else '-':>10} "
+              f"{c['in_tokens'] if c else 0:>12,} "
+              f"{c['out_tokens'] if c else 0:>10,}   "
+              f"{f['n']:>8} {f['i']:>12,} {f['o']:>10,}")
+    return 0
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--project")
@@ -218,6 +252,7 @@ def main() -> int:
     ap.add_argument("--only", default="",
                     help="FIXLIST: '221/1/6', '221/1/1-3', '1/*', '^70' "
                          "(tracker ticket ref); default: everything")
+    ap.add_argument("--tokens", action="store_true")
 
     args = ap.parse_args()
 
@@ -237,6 +272,8 @@ def main() -> int:
     if args.list or args.project or args.status or args.key:
         return cmd_list(args.project, args.status, args.json,
                         args.key, args.all_runs, args.only)
+    if args.tokens:
+        return cmd_tokens(args.project, args.json)
     return cmd_summary(args.json)
 
 if __name__ == "__main__":

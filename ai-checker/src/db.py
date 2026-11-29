@@ -1502,3 +1502,33 @@ def fixlist_matcher(raw: str, project: str | None = None):
     from common import parse_fixlist
     return parse_fixlist(
         raw, ticket_resolver=lambda ref: keys_by_remote(ref, project))
+
+def llmrun_set_baseline(runid: int, baseline_runid: int | None) -> None:
+    with connect() as con:
+        con.execute("UPDATE llmruns SET baseline_runid = ? WHERE runid = ?",
+                    (baseline_runid, runid))
+
+def project_tokens(project: str) -> dict | None:
+    """check baseline = latest check run of the project;
+    fix = SUM of ALL fix runs whose baseline_runid belongs to this
+    project (every period, not just the latest). None on schemas
+    predating the baseline_runid column."""
+    with connect() as con:
+        cols = {r["name"] for r in con.execute("PRAGMA table_info(llmruns)")}
+        if "baseline_runid" not in cols:
+            return None
+        rids = [r["run_id"] for r in con.execute(
+            "SELECT run_id FROM report WHERE project = ? "
+            "AND run_id IS NOT NULL ORDER BY run_id DESC", (project,))]
+        if not rids:
+            return None
+        base = con.execute(
+            "SELECT runid, in_tokens, out_tokens FROM llmruns "
+            "WHERE kind = 'check' AND runid = ?", (rids[0],)).fetchone()
+        fx = con.execute(
+            "SELECT COUNT(*) n, COALESCE(SUM(in_tokens), 0) i, "
+            "       COALESCE(SUM(out_tokens), 0) o "
+            "FROM llmruns WHERE kind = 'fix' AND baseline_runid IN (%s)"
+            % ",".join("?" * len(rids)), rids).fetchone()
+    return {"check": dict(base) if base else None, "fix": dict(fx)}
+
