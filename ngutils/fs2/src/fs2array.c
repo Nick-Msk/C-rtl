@@ -53,11 +53,9 @@ fs2arr_reserve(fs2array *a, size_t need) {
 
     size_t newsz = need < FS2_MIN_ALLOC? FS2_MIN_ALLOC: need;
 
-    // just for check
-    if (newsz > SIZE_MAX / sizeof(fs2))
-        sysraise(NULL, "fs2arr_reserve: %zu bytes overflow", newsz);
-
     newsz = calcnewsize(SIZE_POWER2, newsz);
+    if (newsz > SIZE_MAX / sizeof(fs2))
+        sysraise(NULL, "fs2arr_reserve: %zu * sizeof(fs2) overflows", newsz);
     size_t oldsz = a->size;
     fs2 *p = realloc(a->arr, newsz * sizeof(fs2));
     if (!p)
