@@ -239,6 +239,9 @@ fs2slice_parentdec(fs2 **parent) {
 static inline fs2slice
 fs2slice_new(fs2 *parent, size_t from, size_t to) {
     invfatal(ERR_NULL_INPUT, parent != NULL, "Null parent");
+    invfatal(ERR_UNSUPPORTED_TYPE, !fs2_is_local(parent),
+             "Cannot slice FS2LOCAL fs2");
+
     if (from >= to || to > parent->len)
         userraise(0, ERR_OUT_OF_RANGE,
              "Out of range [%zu, %zu) not in [0, %zu]",

@@ -144,6 +144,95 @@ Test(fs2slice, new_on_canonical_parent_raise, .signal = SIGINT) {
 }
 
 /* =========================================================================
+ * fs2slice_new — LOCAL parent rejected
+ * ========================================================================= */
+
+Test(fs2slice, new_local_parent_aborts, .signal = SIGABRT) {
+    FS2LOCAL(buf, 64);
+    fs2slice_new(&buf, 0, 3);
+    /* unreachable */
+}
+
+Test(fs2slice, new_local_after_fill_aborts, .signal = SIGABRT) {
+    FS2LOCAL(buf, 64);
+    /* даже с валидными данными — отказ */
+    memcpy(buf.v, "hello", 5);
+    buf.len = 5;
+    fs2slice_new(&buf, 0, 5);
+}
+
+/* Guard стоит до bounds-check: LOCAL с заведомо невалидным диапазоном
+ * даёт SIGABRT, не SIGINT — программная ошибка важнее пользовательской */
+Test(fs2slice, new_local_wins_over_bounds_error, .signal = SIGABRT) {
+    FS2LOCAL(buf, 16);
+    fs2slice_new(&buf, 0, 100);       /* bounds были бы SIGINT — теперь SIGABRT */
+}
+
+/* =========================================================================
+ * Regression: ALLOC / STATIC still sliceable
+ * ========================================================================= */
+
+Test(fs2slice, new_alloc_still_works) {
+    __fs2_checkreset();
+    fs2 parent = fs2_fromstr("hello");
+    fs2slice s = fs2slice_new(&parent, 0, 5);
+    CHECK_TRUE("ok", slice_eq(&s, "hello"));
+    fs2slice_free(&s);
+    fs2_free(&parent);
+    assert_balanced();
+}
+
+Test(fs2slice, new_static_literal_still_works) {
+    fs2 parent = FS2LITERAL("hello");             /* FS2_STATIC */
+    fs2slice s = fs2slice_new(&parent, 0, 5);
+    CHECK_TRUE("ok", slice_eq(&s, "hello"));
+    fs2slice_free(&s);
+    /* no fs2_free — STATIC */
+}
+
+Test(fs2slice, new_heap_alloc_still_works) {
+    __fs2_checkreset();
+    fs2 *parent = fs2_heap_fromstr("hello");     /* FS2_ALLOC | FS2_BODYALLOC */
+    fs2slice s = fs2slice_new(parent, 0, 5);
+    CHECK_TRUE("ok", slice_eq(&s, "hello"));
+    fs2slice_free(&s);
+    fs2_free(parent);
+    assert_balanced();
+}
+
+/* =========================================================================
+ * fs2arrslice_get — LOCAL parent rejected transitively
+ * ========================================================================= */
+
+Test(fs2slice, arrslice_get_local_parent_aborts, .signal = SIGABRT) {
+    FS2LOCAL(buf, 16);
+    fs2sliceview v[] = { {0, 1} };
+    fs2arrslice a = mk_arrslice(&buf, v, 1);   /* borrow bypass — ручная сборка */
+    fs2arrslice_get(&a, 0);                     /* → fs2slice_new → SIGABRT */
+}
+
+/* =========================================================================
+ * Workaround works: clone LOCAL to ALLOC, then slice
+ * ========================================================================= */
+
+Test(fs2slice, new_cloned_local_works) {
+    __fs2_checkreset();
+    FS2LOCAL(buf, 16);
+    memcpy(buf.v, "hello", 5);
+    buf.len = 5;
+
+    fs2 owned = fs2_clone(&buf);                /* ← workaround */
+    fs2slice s = fs2slice_new(&owned, 0, 5);
+
+    CHECK_TRUE("ok", slice_eq(&s, "hello"));
+
+    fs2slice_free(&s);
+    fs2_free(&owned);
+    /* fs2_free on LOCAL is a no-op — buf lives on */
+    assert_balanced();
+}
+
+/* =========================================================================
  * fs2slice_free — idempotency, NULL, borrow accounting
  * ========================================================================= */
 
