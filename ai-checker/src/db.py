@@ -45,6 +45,7 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("fix",   "verify_on_commit"):  True,
     ("llm",   "url"):               "http://127.0.0.1:1234",
     ("llm",   "model_name"):        "",
+    ("llm",   "retry_rebuild_count"): "2",
     ("track", "mode"):              "off",     # off | dry | live
     ("track", "backend"):           "jira",    # jira | gitea
     ("track", "jira_link"):         "",

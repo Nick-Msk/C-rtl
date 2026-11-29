@@ -165,6 +165,97 @@ EDITS - present if and only if class == "local":
     _types.h, _machine.json and anything under build/ are context, never edit.
 """
 
+RETRY_SYSTEM = """
+You proposed a patch for a C/C++ finding; applying it to the pristine
+baseline broke `make test`. You receive: the finding, your previous
+patch, the compiler/test output, and the BASELINE content of every
+file you edited. Each retry starts again from the pristine baseline:
+your previous patch is NOT present in these files.
+Produce a COMPLETE replacement patch against the baseline text shown.
+old_snippet: EXACT verbatim lines from the baseline content below,
+including all tabs/spaces. new_snippet must differ.
+Fix the compile/test errors (missing return, undeclared symbol, wrong
+arity, test asserting the old API) while still addressing the finding.
+If a test asserts the old buggy behaviour the finding corrects, update
+that test too; never delete assertions just to silence errors.
+Output one JSON object, no prose, no fences:
+{"commit_subject": "English imperative <= 60 chars",
+ "edits": [{"file": "...", "old_snippet": "...", "new_snippet": "...",
+            "explanation": "one line"}]}
+If unrecoverable from what you see: {"class": "needs_review",
+ "reason": "..."} instead.
+"""
+
+
+def _retry_edits(finding: dict, project: Path,
+                 prev: list[tuple[Path, dict]], test_out: str,
+                 args, model: str, ctx: dict):
+    """One re-ask after a verify failure: complete replacement patch
+    against the BASELINE (commit_one_fix always starts pristine).
+    Returns (parsed, None) or (None, error)."""
+    parts = [f"# Finding\n{finding['text']}",
+             "# Your previous patch (broke tests)"]
+    parts += [f"--- {p.relative_to(ROOT)}\nOLD:\n{e['old_snippet']}\n"
+              f"NEW:\n{e['new_snippet']}" for p, e in prev]
+    parts.append("# Compiler/test output\n"
+                 + "\n".join(test_out.splitlines()[:80]))
+    parts.append("# Baseline content (pristine; the retry applies here)")
+    for p, _ in prev:
+        blob = blob_text(ctx["base_sha"], p)
+        if blob is None:
+            return None, f"cannot read baseline {p.relative_to(ROOT)}"
+        parts.append(f"### {p.relative_to(ROOT)}\n```\n{blob}\n```")
+    user = "\n\n".join(parts)
+
+    c, l = measure(RETRY_SYSTEM, user)
+    ctx["usage"]["chars"] += c
+    ctx["usage"]["lines"] += l
+    try:
+        db.llmrun_add_volume(ctx["fix_runid"], 0, 0, c, l)
+    except Exception as exc:  # noqa: BLE001
+        print(f"  warn: volume stats write failed: {exc}", file=sys.stderr)
+
+    chunk_usage: dict = {}
+    try:
+        raw = llm.chat_once(args.base_url, model,
+                            [{"role": "system", "content": RETRY_SYSTEM},
+                             {"role": "user",   "content": user}],
+                            temperature=ctx["fix_temp"],
+                            usage_out=chunk_usage)
+    except llm.RequestException as exc:
+        return None, f"LLM: {exc}"
+    add_chunk_usage(ctx["usage"], chunk_usage)
+
+    raw = raw.strip()
+    if raw.startswith("```"):
+        raw = re.sub(r"^```[a-z]*\n?", "", raw)
+        raw = re.sub(r"\n?```$", "", raw)
+    try:
+        verdict = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        return None, f"bad JSON: {exc}"
+    if verdict.get("class") == "needs_review":
+        return None, f"model gave up: {verdict.get('reason', '')}"
+    edits = verdict.get("edits") or []
+    if not edits:
+        return None, "no edits"
+    parsed: list[tuple[Path, dict]] = []
+    for e in edits:
+        rel, old, new = (e.get("file", ""), e.get("old_snippet", ""),
+                         e.get("new_snippet", ""))
+        if not rel or not old or not new or old == new:
+            return None, f"missing/identical snippet in {rel}"
+        p = (ROOT / rel).resolve()
+        try:
+            p.relative_to(project.resolve())
+        except ValueError:
+            return None, f"outside project: {rel}"
+        blob = blob_text(ctx["base_sha"], p)
+        if blob is None or old not in blob:
+            return None, f"old_snippet not in baseline: {rel}"
+        parsed.append((p, e))
+    return parsed, None
+
 def latest_report_for_project(proj: str) -> Path | None:
     d = OUT_ROOT / proj
     if not d.is_dir():
@@ -945,14 +1036,12 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
                         check_runid=ctx.get("check_runid", 0),
                         ticket_id=ticket_id)
     
-    commit_edits = [(p, e["old_snippet"], e["new_snippet"])
-                    for p, e in parsed]
-    files = [str(p.relative_to(ROOT)) for p, _ in parsed]
-
+    edits = outcome["edits"]                 # пары (Path, dict)
+    subject = outcome.get("commit_subject", "")
+    files = [str(p.relative_to(ROOT)) for p, _ in edits]
     commit_msg = _build_commit_msg(
         finding, ", ".join(files), reason, explanation,
-        commit_subject=outcome.get("commit_subject", ""),
-        project_name=project.name,
+        commit_subject=subject, project_name=project.name,
         branch=branch, local_id=local_id)
     subject_line = commit_msg.split("\n\n", 1)[0]
 
@@ -961,11 +1050,49 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
               if ctx.get("verify_on_commit") and ctx.get("verify_targets")
               else None)
 
+    retries = int(db.get_param("llm", "retry_rebuild_count", 2))
+    model = ctx["model"]
+    can_retry = bool(model) and model != "(cached)"
     try:
-        sha, _ = commit_one_fix(project.name, ctx["check_runid"],
-                         chunk_id, local_id,
-                         ctx["base_sha"], branch,
-                         commit_edits, commit_msg, verify=verify)
+        for attempt in range(retries + 1):
+            triples = [(p, e["old_snippet"], e["new_snippet"])
+                       for p, e in edits]
+            try:
+                sha, _ = commit_one_fix(project.name, ctx["check_runid"],
+                                        chunk_id, local_id,
+                                        ctx["base_sha"], branch,
+                                        triples, commit_msg, verify=verify)
+                break
+            except RuntimeError as exc:
+                msg = str(exc)
+                first = msg.splitlines()[0] if msg else ""
+                if (attempt >= retries or not can_retry
+                        or not first.startswith(f"test-{project.name} failed")):
+                    raise
+                print(f"  retry {attempt + 1}/{retries}: tests failed, "
+                      f"re-asking model", file=sys.stderr)
+                fixed, subj, err = _retry_edits(finding, project, edits, msg,
+                                                args, model, ctx)
+                if err:
+                    raise RuntimeError(f"{msg}\nretry {attempt + 1}: {err}")
+                # пересобираем ВСЮ бухгалтерию под новый патч
+                edits = fixed
+                subject = subj or subject
+                explanation = "; ".join(
+                    e.get("explanation", "") for _, e in edits
+                    if e.get("explanation"))
+                files = [str(p.relative_to(ROOT)) for p, _ in edits]
+                commit_msg = _build_commit_msg(
+                    finding, ", ".join(files), reason, explanation,
+                    commit_subject=subject, project_name=project.name,
+                    branch=branch, local_id=local_id)
+                subject_line = commit_msg.split("\n\n", 1)[0]
+                diff = make_diff([
+                    (p, e["old_snippet"], e["new_snippet"],
+                     int(e.get("count", 1))) for p, e in edits])
+                print(f"  retry {attempt + 1}/{retries}: corrected patch:")
+                for line in diff.splitlines():
+                    print(f"    {line}")
     except RuntimeError as exc:
         print(f"  SKIP: {exc}")
         skipped.append(f"{full_key}: {exc}")
@@ -974,7 +1101,6 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
                 reason=f"commit/verify failed: {str(exc).splitlines()[0]}")
         return
 
-    files = [str(p.relative_to(ROOT)) for p, _ in parsed]
     print(f"  COMMITTED {sha}  {branch}  {', '.join(files)}")
     applied.append({
         "id": finding.get("id", "?"),
@@ -987,17 +1113,18 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
             "file": str(p.relative_to(ROOT)),
             "explanation": e.get("explanation", ""),
             "count": int(e.get("count", 1)),
-        } for p, e in parsed],
+        } for p, e in edits],
     })
     _db_set(report_path, 
             finding, 
-            db.STATUS_FIXED, 
-            actor=db_status.ACT_COMMIT,
-            reason=reason, 
+            db.STATUS_FIXED,
+            actor=db_status.ACT_COMMIT, 
+            reason=reason,
             fix_branch=branch, 
             fix_commit=sha,
             fix_subject=subject_line, 
             fix_runid=ctx["fix_runid"])
+    
     _notify_tracker_commit(report_path, 
                            finding, 
                            full_key, 
@@ -1007,7 +1134,7 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
                            reason, 
                            explanation, 
                            diff)
-
+    
 def _handle_finding(idx: int, total: int, finding: dict,
                     project: Path, report_path: Path, files: list[Path],
                     args, model: str, ctx: dict,
