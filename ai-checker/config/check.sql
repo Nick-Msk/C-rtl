@@ -35,6 +35,10 @@ CREATE TABLE IF NOT EXISTS llmruns (
     in_tokens       INTEGER NOT NULL DEFAULT 0,
     out_tokens      INTEGER NOT NULL DEFAULT 0,
     requests        INTEGER NOT NULL DEFAULT 0,
+    origin_chars    INTEGER NOT NULL DEFAULT 0,
+    origin_lines    INTEGER NOT NULL DEFAULT 0,
+    processed_chars INTEGER NOT NULL DEFAULT 0,
+    processed_lines INTEGER NOT NULL DEFAULT 0,
     baseline_runid  INTEGER REFERENCES llmruns(runid)
 );
 CREATE INDEX IF NOT EXISTS idx_llmruns_start ON llmruns(start_time);
