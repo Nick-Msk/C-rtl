@@ -758,11 +758,11 @@ fs2_pos_parse_ullong(const fs2 *restrict s, size_t pos, size_t *restrict newpos,
     /* Unsigned types do not accept a minus sign. strtoull("-1") = ULLONG_MAX —
      * that is not what the caller expects. */
     if (*start == '-')
-        return logsimpleerr(false, "Negative sign detected");;
+        return logsimpleerr(false, "Negative sign detected");
 
     /* Prevent strtoull from silently skipping \n, \r, \v, \f */
     if (!isdigit((unsigned char)*start) && *start != '+')
-        return logsimpleerr(false, "incorrent sym detected [%c]", *start);
+        return logsimpleerr(false, "incorrect sym detected [%c]", *start);
 
     char *endptr = NULL;
     errno = 0;
@@ -1090,7 +1090,7 @@ fs2_tryparse_int(const fs2 *restrict s, int *restrict out, bool strict) {
         
     if (strict && newpos != s->len)
         return logsimpleerr(false, 
-            "String mode failed to parse %zu but len %zu", newpos, s->len);;
+            "String mode failed to parse %zu but len %zu", newpos, s->len);
         
     return true;
 }
@@ -1763,7 +1763,7 @@ fs2_concatall_str(fs2 *restrict dst, const char *delim, const char * const *rest
         if (delim && wrote_any)
             fs2_catstr(dst, delim);
         fs2_catstr(dst, *iter);
-        iter++, wrote_any = true;;
+        iter++, wrote_any = true;
     }
     return dst;
 }
