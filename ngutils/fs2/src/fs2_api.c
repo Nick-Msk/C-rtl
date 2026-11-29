@@ -1720,6 +1720,8 @@ fs2 *
 fs2_concatall(fs2 *restrict dst, const fs2 *delim, const fs2 * const *restrict src) {
     if (fs2_cant_realloc(dst) || src == NULL)
         return dst;     // unable to write, static non-empty or nothing to do (src is null)
+    invfatal(ERR_NULL_INPUT, delim == NULL || delim != dst,
+             "fs2_concatall: delim must not alias dst (restrict)");
     
     const fs2 * const *iter = src;
     size_t             total = 0UL, delimlenth = fs2_orempty(delim)->len;
