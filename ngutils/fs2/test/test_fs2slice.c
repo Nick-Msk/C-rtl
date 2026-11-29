@@ -209,6 +209,7 @@ Test(fs2slice, arrslice_get_local_parent_aborts, .signal = SIGABRT) {
     fs2sliceview v[] = { {0, 1} };
     fs2arrslice a = mk_arrslice(&buf, v, 1);   /* borrow bypass — ручная сборка */
     fs2arrslice_get(&a, 0);                     /* → fs2slice_new → SIGABRT */
+    fs2arrslice_free(&a);
 }
 
 /* =========================================================================
