@@ -5005,6 +5005,44 @@ Test(fs2_api_modificators, concatall_fs2empty_dst_builds_string) {
     assert_balanced();
 }
 
+/* fs2_cat self-cat now legitimate */
+Test(fs2_api, cat_self_doubles) {
+    __fs2_checkreset();
+    fs2 a = fs2_fromstr("abc");
+    fs2_cat(&a, &a);
+    CHECK_STR_EQ("doubled", "abcabc", a.v);
+    CHECK_EQ("len", 6, a.len);
+    CHECK_FS2VALID(1, &a);
+    fs2_free(&a);
+    assert_balanced();
+}
+
+Test(fs2_api, cat_self_empty_noop) {
+    __fs2_checkreset();
+    fs2 a = FS2EMPTY;
+    fs2_cat(&a, &a);
+    CHECK_TRUE("still empty", fs2_is_empty(&a));
+    assert_balanced();
+}
+
+/* concatall — guard against delim == dst */
+Test(fs2_api, concatall_delim_eq_dst_raise, .signal = SIGINT) {
+    fs2 dst = FS2();
+    fs2 a = fs2_fromstr("a");
+    fs2 b = fs2_fromstr("b");
+    const fs2 *src[] = { &a, &b, NULL };
+    fs2_concatall(&dst, &dst, src);     /* ← SIGABRT */
+}
+
+Test(fs2_api, concatall_src_aliases_dst) {
+    fs2 dst = fs2_fromstr("qwerty");
+    fs2 b = fs2_fromstr("b");
+    const fs2 *src[] = { &dst, &b, NULL };
+    fs2_concatall(&dst, NULL, src);
+    CHECK_STR_EQ("doubled", "qwertyqwertyb", dst.v);
+    fs2_free(&dst);
+}
+
 /* =========================================================================
  * Between-element delimiter (Bug #3)
  * ========================================================================= */

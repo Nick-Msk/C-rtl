@@ -276,7 +276,7 @@ fs2_nrchr_ci_nth(const fs2 *str, int c, size_t k, size_t lim) {
  * @return     @p dst.
  */
 fs2 *
-fs2_cat(fs2 *restrict dst, const fs2 *restrict src) {
+fs2_cat(fs2 *dst, const fs2 *src) {
     // guargs
     invfatal(ERR_NULL_INPUT, src != NULL, "fs2_cat: NULL src");
     if(fs2_cant_realloc(dst) || src->len == 0)  // was is_empty(src)
@@ -1721,6 +1721,10 @@ fs2_concatall(fs2 *restrict dst, const fs2 *delim, const fs2 * const *restrict s
     if (fs2_cant_realloc(dst) || src == NULL)
         return dst;     // unable to write, static non-empty or nothing to do (src is null)
     
+    if (delim == dst)
+        userraise(NULL, ERR_WRONG_INPUT_PARAMETERS,
+             "delim aliases dst (delimiter would grow each iteration)");
+
     const fs2 * const *iter = src;
     size_t             total = 0UL, delimlenth = fs2_orempty(delim)->len;
     bool               wrote_any = (dst->len > 0);   // TODO: skeleton can be here!
