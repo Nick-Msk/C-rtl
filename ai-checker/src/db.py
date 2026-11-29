@@ -1525,10 +1525,11 @@ def project_tokens(project: str) -> dict | None:
         base = con.execute(
             "SELECT runid, in_tokens, out_tokens FROM llmruns "
             "WHERE kind = 'check' AND runid = ?", (rids[0],)).fetchone()
+        placeholders = ",".join("?" for _ in rids)
         fx = con.execute(
             "SELECT COUNT(*) n, COALESCE(SUM(in_tokens), 0) i, "
             "       COALESCE(SUM(out_tokens), 0) o "
-            "FROM llmruns WHERE kind = 'fix' AND baseline_runid IN (%s)"
-            % ",".join("?" * len(rids)), rids).fetchone()
+            "FROM llmruns WHERE kind = 'fix' "
+            f"AND baseline_runid IN ({placeholders})", rids).fetchone()
     return {"check": dict(base) if base else None, "fix": dict(fx)}
 
