@@ -160,10 +160,12 @@ TRACKER_MILESTONES: dict[tuple[str, str], str] = {
 
 _RESOLVED_SQL = "status IN (SELECT name FROM statuses WHERE resolved = 1)"
 
-_HERE   = Path(__file__).resolve().parent        # .../ai-checker/src
-_CONFIG = _HERE.parent / "config"                # .../ai-checker/config
-DB_PATH    = _CONFIG / "check.db"
-SCHEMA_PATH = _CONFIG / "check.sql"
+_HERE           = Path(__file__).resolve().parent        # .../ai-checker/src
+_CONFIG         = _HERE.parent / "config"                # .../ai-checker/config
+DB_PATH         = _CONFIG / "check.db"
+SCHEMA_PATH     = _CONFIG / "check.sql"
+_CODE_SPAN_RE   = re.compile(r"`([^`]+)`")
+_IDENT_RE       = re.compile(r"[A-Za-z_]\w*")
 
 _schema_cache: str | None = None
 
@@ -1152,9 +1154,6 @@ def llmruns_list(limit: int = 20) -> list[dict]:
             (limit,)).fetchall()
     return [dict(r) for r in rows]
 
-_CODE_SPAN_RE = re.compile(r"`([^`]+)`")
-_IDENT_RE = re.compile(r"[A-Za-z_]\w*")
-
 
 def _carry_set() -> set[str]:
     raw = get_param("check", "carry_statuses", "rejected,no-action")
@@ -1205,6 +1204,7 @@ def standing_decisions(project: str, limit: int = 20) -> list[dict]:
             if len(out) >= limit:
                 break
     return out
+
 
 def carry_decisions(project: str, report_path: Path | str) -> list[dict]:
     """Suppress fresh 'added' issues matching a standing decision.
@@ -1263,6 +1263,7 @@ def carry_decisions(project: str, report_path: Path | str) -> list[dict]:
                     break
     return suppressed
 
+
 def proposed_finding_keys(report_path: Path | str) -> set[tuple[int, int]]:
     """Keys of findings with status='proposed-to-fix' in this report."""
     rel = _rel(report_path)
@@ -1273,11 +1274,13 @@ def proposed_finding_keys(report_path: Path | str) -> set[tuple[int, int]]:
             "AND status = ?", (rel, STATUS_PROPOSED)).fetchall()
     return {(r["chunk_id"], r["local_id"]) for r in rows}
 
+
 def llmrun_set_model(runid: int, name: str) -> bool:
     with connect() as con:
         cur = con.execute("UPDATE llmruns SET name = ? WHERE runid = ?",
                           (name, runid))
     return cur.rowcount > 0
+
 
 def report_base(report_path) -> dict | None:
     """base_sha + baseline_branch + run_id + project for a report."""
@@ -1291,6 +1294,7 @@ def report_base(report_path) -> dict | None:
 def open_baselines() -> list[dict]:
     """Baselines still needed: some actor can act on at least one issue.
     Eligibility comes from transition_status, not a hardcoded list."""
+
     with connect() as con:
         rows = con.execute(
             "SELECT DISTINCT r.project, r.run_id, r.baseline_branch "
@@ -1301,6 +1305,7 @@ def open_baselines() -> list[dict]:
             "     AND allowed = 'y')").fetchall()
     return [dict(r) for r in rows]
 
+
 def all_baselines() -> list[dict]:
     """All reports that still have a pinned baseline branch."""
     with connect() as con:
@@ -1310,6 +1315,7 @@ def all_baselines() -> list[dict]:
             "WHERE baseline_branch IS NOT NULL AND run_id IS NOT NULL"
         ).fetchall()
     return [dict(r) for r in rows]
+
 
 def update_report_base(report_path, sha: str) -> None:
     """Advance report.base_sha to `sha` (used on --refetch / --propose)."""
@@ -1370,6 +1376,7 @@ def mark_pushed(issue_id: int, backend: str, *, remote_id: str = "",
 
 def remote_links(project: str, backend: str) -> dict[int, dict]:
     """issue_id -> link row, for idempotency of repeated pushes."""
+
     with connect() as con:
         rows = con.execute(
             "SELECT rm.* FROM issue_remote rm "
@@ -1378,6 +1385,7 @@ def remote_links(project: str, backend: str) -> dict[int, dict]:
             "WHERE r.project = ? AND rm.backend = ?",
             (project, backend)).fetchall()
     return {r["issue_id"]: dict(r) for r in rows}
+
 
 def projects_for_run(runid: int) -> list[str]:
     with connect() as con:
@@ -1390,6 +1398,7 @@ def remote_tickets_to_close(project: str, keep_runid: int) -> list[dict]:
     """Live (non-dry, not-yet-closed) remote tickets of OLDER runs of
     this project. Local status is irrelevant: a new baseline supersedes
     the whole previous period, fixed/merged included."""
+
     with connect() as con:
         rows = con.execute(
             "SELECT rm.issue_id, rm.backend, rm.remote_id, rm.remote_url, "
@@ -1415,6 +1424,7 @@ def mark_remote_closed(issue_id: int, backend: str, remote_status: str) -> None:
             "WHERE issue_id = ? AND backend = ?",
             (remote_status, _now_iso(), issue_id, backend))
 
+
 def tracker_params(tracker: str) -> dict[str, str]:
     """All params for a tracker as {param: value}."""
     with connect() as con:
@@ -1439,10 +1449,12 @@ def tracker_milestones(tracker: str) -> list[str]:
             "SELECT milestone_name FROM tracker_milestones WHERE tracker = ?",
             (tracker,)).fetchall()]
 
+
 def known_projects() -> list[str]:
     with connect() as con:
         return [r["project"] for r in con.execute(
             "SELECT DISTINCT project FROM report ORDER BY project")]
+
 
 def issue_id_by_key(report_path, finding) -> int | None:
     try:
@@ -1474,6 +1486,7 @@ def mark_remote_status(issue_id: int, backend: str, remote_status: str) -> None:
             "WHERE issue_id = ? AND backend = ?",
             (remote_status, _now_iso(), issue_id, backend))
 
+
 def keys_by_remote(ref: str, project: str | None = None
                    ) -> list[tuple[int, int, int]]:
     """Resolve a tracker ticket ref ('30', 'gitea:30', 'PROJ-42') to
@@ -1503,10 +1516,12 @@ def fixlist_matcher(raw: str, project: str | None = None):
     return parse_fixlist(
         raw, ticket_resolver=lambda ref: keys_by_remote(ref, project))
 
+
 def llmrun_set_baseline(runid: int, baseline_runid: int | None) -> None:
     with connect() as con:
         con.execute("UPDATE llmruns SET baseline_runid = ? WHERE runid = ?",
                     (baseline_runid, runid))
+
 
 def project_tokens(project: str) -> dict | None:
     """check baseline = latest check run of the project;
@@ -1533,3 +1548,21 @@ def project_tokens(project: str) -> dict | None:
             f"AND baseline_runid IN ({placeholders})", rids).fetchone()
     return {"check": dict(base) if base else None, "fix": dict(fx)}
 
+
+def llmrun_add_volume(runid: int, origin_chars: int, origin_lines: int,
+                      processed_chars: int, processed_lines: int) -> None:
+    """Write-through per LLM call: additive, so a crashed run keeps
+    whatever it already sent. origin = real project sources (dedup
+    per run); processed = everything fed to the model."""
+
+    with connect() as con:
+        con.execute(
+            "UPDATE llmruns SET "
+            " origin_chars    = origin_chars    + ?, "
+            " origin_lines    = origin_lines    + ?, "
+            " processed_chars = processed_chars + ?, "
+            " processed_lines = processed_lines + ? "
+            "WHERE runid = ?",
+            (origin_chars, origin_lines,
+             processed_chars, processed_lines, runid))
+        

@@ -515,6 +515,15 @@ def _stream_chunk(args, chunk, i: int, n: int,
     ctx["usage"]["lines"] += lines
     ctx["chunk_chars"].append(chars)
 
+    # processed: everything fed to the model this call (system +
+    # digest/hint + sources). Written BEFORE the network call so a
+    # failed or partial chunk still counts what it sent.
+    try:
+        db.llmrun_add_volume(state["runid"], 0, 0, chars, lines)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[ai-checker] warn: volume stats write failed: {exc}",
+              file=sys.stderr)
+
     chunk_usage: dict = {}
     t0 = time.perf_counter()
     try:
@@ -648,6 +657,26 @@ def _process_project(name: str, files: list[Path], args,
     gitutil.cleanup_project_baselines(name, keep_runid=runid)
     
     ctx["baseline_branch"] = baseline
+
+    # origin: what the user asked to review — real project files,
+    # once each at full on-disk size. NOT chunk contents: headers
+    # travel only as the extracted digest by default, so a chunk-path
+    # dedup would silently drop log.h from origin.
+    oc = ol = 0
+    for p in files:
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        oc += len(text)
+        ol += len(text.splitlines())
+    ctx["usage"]["origin_chars"] = oc
+    ctx["usage"]["origin_lines"] = ol
+    try:
+        db.llmrun_add_volume(runid, oc, ol, 0, 0)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[ai-checker] warn: volume stats write failed: {exc}",
+              file=sys.stderr)
 
     if args.no_tests and not args.file:
         print(f"[ai-checker] {name}: --no-tests, test/ excluded",

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
-USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens", "requests")
-VOLUME_KEYS = ("chars", "lines")
+USAGE_KEYS  = ("prompt_tokens", "completion_tokens", "total_tokens", "requests")
+VOLUME_KEYS = ("chars", "lines", "origin_chars", "origin_lines")
 
 
 def new_usage() -> dict:
@@ -32,12 +32,12 @@ def merge_usage(dst: dict, src: dict) -> dict:
 
 def volume_str(u: dict) -> str:
     """'39,842 chars / 1,050 lines', or '' when nothing was measured."""
-    if not u.get("chars"):
-        return ""
-    s = f"{u['chars']:,} chars"
-    if u.get("lines"):
-        s += f" / {u['lines']:,} lines"
-    return s
+
+    sent = f"{u['chars']:,} chars / {u['lines']:,} lines"
+    if u.get("origin_chars"):
+        return (f"{u['origin_chars']:,} src chars / "
+                f"{u['origin_lines']:,} src lines -> {sent} sent")
+    return sent
 
 
 def usage_line(prefix: str, u: dict, *, label: str = "total") -> str:

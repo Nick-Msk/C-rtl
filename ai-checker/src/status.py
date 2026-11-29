@@ -120,8 +120,10 @@ def cmd_runs(limit: int, as_json: bool) -> int:
     if as_json:
         print(json.dumps(rows, indent=2, ensure_ascii=False))
         return 0
-    print(f"{'runid':<6} {'kind':<6} {'status':<8} "
-          f"{'started':<20} {'dur':<8} {'in':>8} {'out':>8} {'req':>4}  name")
+    print(f"{'runid':<6} {'kind':<6} {'status':<8}  {'started':<20} "
+          f"{'dur':<8} {'in':>8} {'out':>8} {'req':>4}  "
+          f"{'src_ch':>10} {'sent_ch':>12} {'x':>6}  name")
+    
     for r in rows:
         started = (r["start_time"] or "")[:19]
         if r["end_time"]:
@@ -134,10 +136,14 @@ def cmd_runs(limit: int, as_json: bool) -> int:
                 dur = "?"
         else:
             dur = "..."
-        print(f"{r['runid']:<6} {r['kind']:<6} {r['status']:<8} "
+        src = r.get("origin_chars") or 0
+        sent = r.get("processed_chars") or 0
+        factor = f"{sent / src:.1f}x" if src else "-"
+        
+        print(f"{r['runid']:<6} {r['kind']:<6} {r['status']:<8}  "
               f"{started:<20} {dur:<8} "
-              f"{r['in_tokens']:>8} {r['out_tokens']:>8} "
-              f"{r['requests']:>4}  {r['name'] or ''}")
+              f"{r['in_tokens']:>8} {r['out_tokens']:>8} {r['requests']:>4}  "
+              f"{src:>10,} {sent:>12,} {factor:>6}  {r['name'] or ''}")
 
     return 0
 

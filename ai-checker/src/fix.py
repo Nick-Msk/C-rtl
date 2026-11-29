@@ -784,6 +784,30 @@ def _classify_with_llm(finding, full_key, project, report_path, files,
             "commit_msg": commit_msg, "commit_subject": commit_subject,
             "source": "llm", "dt": None}
 
+
+def _origin_delta(ctx: dict, files: list[Path]) -> tuple[int, int]:
+    """Chars/lines of REAL project sources not yet counted this run.
+    The _types.h digest and prompt prose never enter here: they are
+    overhead, not what the user asked to review."""
+    oc = ol = 0
+    seen = ctx.setdefault("origin_seen", set())
+    for p in files:
+        if p in seen:
+            continue
+        seen.add(p)
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        oc += len(text)
+        ol += len(text.splitlines())
+
+    u = ctx["usage"]
+    u["origin_chars"] = u.get("origin_chars", 0) + oc
+    u["origin_lines"] = u.get("origin_lines", 0) + ol
+    return oc, ol
+
+
 def _ask_classifier(finding: dict, project: Path, files: list[Path],
                     args, model: str, ctx: dict):
     """Return (verdict_dict, None) or (None, error_string)."""
@@ -799,24 +823,30 @@ def _ask_classifier(finding: dict, project: Path, files: list[Path],
 
     system = classify_system(ctx)
     user_content = build_prompt(finding, project, files, budget=ctx["max_source"])
+
+    add_chunk_usage(ctx["usage"], chunk_usage)
+
     c, l = measure(system, user_content)
     ctx["usage"]["chars"] += c
     ctx["usage"]["lines"] += l
+
+    # volume BEFORE the network call: a failed request (400/timeout)
+    # still counts what it was about to send
+    oc, ol = _origin_delta(ctx, files)
+    try:
+        db.llmrun_add_volume(ctx["fix_runid"], oc, ol, c, l)
+    except Exception as exc:  # noqa: BLE001
+        print(f"  warn: volume stats write failed: {exc}", file=sys.stderr)
+
     messages = [{"role": "system", "content": system},
                 {"role": "user",   "content": user_content}]
-    
     try:
         raw = llm.chat_once(args.base_url, model, messages,
                             temperature=ctx["fix_temp"],
                             usage_out=chunk_usage)
     except llm.RequestException as exc:
         return None, f"LLM: {exc}"
-
-    for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
-        # ctx["usage"][k] += chunk_usage.get(k, 0)
-        add_chunk_usage(ctx["usage"], chunk_usage)  
-    ctx["usage"]["requests"] += 1
-
+    
     raw = raw.strip()
     if raw.startswith("```"):
         raw = re.sub(r"^```[a-z]*\n?", "", raw)
