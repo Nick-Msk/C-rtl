@@ -205,7 +205,7 @@ fs2_clone(const fs2 *src) {
  *
  * @param fmt  Format string (must not be NULL).
  * @param ...  Format arguments.
- * @return     fs2 value (ALLOC) containing the formatted result.
+ * @return     fs2 value (ALLOC) containing the formatted result, or FS2EMPTY if the result is empty.
  *
  * @warning    `invraise` if @p fmt is NULL; `userraise` on format error.
  */
