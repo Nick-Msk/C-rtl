@@ -96,7 +96,7 @@ def chat(base_url: str, model: str, messages: list[dict],
     }
     if stream:
         payload["stream_options"] = {"include_usage": True}
-    r = requests.post(url, json=payload, stream=stream, timeout=600)
+    r = requests.post(url, json=payload, stream=stream, timeout=1200)    #TODO: move timeout to params
     r.raise_for_status()
 
     if not stream:
