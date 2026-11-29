@@ -266,7 +266,7 @@ fs2_sort(fs2 *str, bool asc) {
  * @return     @p dst (for chaining).
  */
 extern fs2 *
-fs2_cat(fs2 *restrict dst, const fs2 *restrict src);
+fs2_cat(fs2 *dst, const fs2 *src);
 
 /**
  * @brief Append a C-string @p src to @p dst in place.
