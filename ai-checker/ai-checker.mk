@@ -208,6 +208,12 @@ ai-push:  ## push findings of EVERY project to the tracker
 ai-push-%:  ## push findings of one project (DRY_RUN=1, FORCE=1)
 	@$(AI_RUN) src/tracker_common.py --project $* $(if $(DRY_RUN),--dry-run,) $(if $(FORCE),--force,)
 
+ai-tokens:  ## token spend per project: check baseline + all fix runs
+	@$(AI_RUN) src/status.py --tokens $(AI_STATUS_ARGS)
+
+ai-tokens-%:  ## token spend of one project
+	@$(AI_RUN) src/status.py --project $* --tokens $(AI_STATUS_ARGS)
+
 install-completion:  ## install shell completion (auto-detects zsh/bash)
 	$(if $(SHELL_KIND),--shell=$(SHELL_KIND),)
 	@bash scripts/install-completion.sh
