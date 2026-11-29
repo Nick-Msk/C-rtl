@@ -24,17 +24,18 @@ CREATE TABLE IF NOT EXISTS base_commit (
 );
 
 CREATE TABLE IF NOT EXISTS llmruns (
-    runid       INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind        TEXT NOT NULL CHECK (kind IN ('check','fix')),
-    url         TEXT NOT NULL,
-    name        TEXT,
-    start_time  TEXT NOT NULL,
-    end_time    TEXT,
-    status      TEXT NOT NULL DEFAULT 'running'
-                CHECK (status IN ('running','ok','failed')),
-    in_tokens   INTEGER NOT NULL DEFAULT 0,
-    out_tokens  INTEGER NOT NULL DEFAULT 0,
-    requests    INTEGER NOT NULL DEFAULT 0
+    runid           INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind            TEXT NOT NULL CHECK (kind IN ('check','fix')),
+    url             TEXT NOT NULL,
+    name            TEXT,
+    start_time      TEXT NOT NULL,
+    end_time        TEXT,
+    status          TEXT NOT NULL DEFAULT 'running'
+                    CHECK (status IN ('running','ok','failed')),
+    in_tokens       INTEGER NOT NULL DEFAULT 0,
+    out_tokens      INTEGER NOT NULL DEFAULT 0,
+    requests        INTEGER NOT NULL DEFAULT 0,
+    baseline_runid  INTEGER REFERENCES llmruns(runid)
 );
 CREATE INDEX IF NOT EXISTS idx_llmruns_start ON llmruns(start_time);
 
