@@ -824,8 +824,6 @@ def _ask_classifier(finding: dict, project: Path, files: list[Path],
     system = classify_system(ctx)
     user_content = build_prompt(finding, project, files, budget=ctx["max_source"])
 
-    add_chunk_usage(ctx["usage"], chunk_usage)
-
     c, l = measure(system, user_content)
     ctx["usage"]["chars"] += c
     ctx["usage"]["lines"] += l
@@ -846,6 +844,8 @@ def _ask_classifier(finding: dict, project: Path, files: list[Path],
                             usage_out=chunk_usage)
     except llm.RequestException as exc:
         return None, f"LLM: {exc}"
+
+    add_chunk_usage(ctx["usage"], chunk_usage)
     
     raw = raw.strip()
     if raw.startswith("```"):
