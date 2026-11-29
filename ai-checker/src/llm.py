@@ -14,7 +14,8 @@ import requests
 
 import db
 
-DEFAULT_URL = "http://127.0.0.1:1234"
+DEFAULT_URL  = "http://127.0.0.1:1234"
+TIMEOUT: int = 2400     
 
 # Re-export so callers can `except llm.RequestException:` without
 # importing requests themselves.
@@ -96,7 +97,7 @@ def chat(base_url: str, model: str, messages: list[dict],
     }
     if stream:
         payload["stream_options"] = {"include_usage": True}
-    r = requests.post(url, json=payload, stream=stream, timeout=1200)    #TODO: move timeout to params
+    r = requests.post(url, json=payload, stream=stream, timeout=TIMEOUT)    #TODO: move timeout to params
     r.raise_for_status()
 
     if not stream:
