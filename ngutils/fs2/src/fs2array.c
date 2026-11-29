@@ -49,10 +49,15 @@ fs2arr_reserve(fs2array *a, size_t need) {
 
     if (need <= a->size)
         return logsimpleret(a->arr, 
-            "No need to realloc %zu > %zu", a->size, need);
+            "No need to realloc %zu > %zu", a->size, need);        
 
     size_t newsz = need < FS2_MIN_ALLOC? FS2_MIN_ALLOC: need;
 
+    // Fail fast on absurd input — before calcnewsize sees it. 
+    if (newsz > SIZE_MAX / sizeof(fs2))
+        sysraise(NULL, "fs2arr_reserve: %zu bytes overflow", newsz);
+
+    // Round up; if calcnewsize overflows internally, rounded < newsz.
     newsz = calcnewsize(SIZE_POWER2, newsz);
     if (newsz > SIZE_MAX / sizeof(fs2))
         sysraise(NULL, "fs2arr_reserve: %zu * sizeof(fs2) overflows", newsz);
