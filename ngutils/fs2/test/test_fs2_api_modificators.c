@@ -5025,22 +5025,57 @@ Test(fs2_api, cat_self_empty_noop) {
     assert_balanced();
 }
 
-/* concatall — guard against delim == dst */
-Test(fs2_api, concatall_delim_eq_dst_raise, .signal = SIGINT) {
+__attribute__((noinline))
+static fs2 *__test_alias(fs2 *p) { return p; }
+
+Test(fs2_api, concatall_delim_eq_dst_raise) {
+    __fs2_checkreset();
+    err_resetenv();
+
     fs2 dst = FS2();
     fs2 a = fs2_fromstr("a");
     fs2 b = fs2_fromstr("b");
     const fs2 *src[] = { &a, &b, NULL };
-    fs2_concatall(&dst, &dst, src);     /* ← SIGABRT */
+    bool caught = false;
+
+    TRY() {
+        fs2_concatall(&dst, __test_alias(&dst), src);
+        cr_assert_fail("expected userraise for delim == dst");
+    } else {
+        caught = true;
+    }
+    err_resetenv();
+
+    cr_assert(caught, "guard did not fire");
+
+    fs2_free(&dst);
+    fs2_free(&a);
+    fs2_free(&b);
+    assert_balanced();
 }
 
-Test(fs2_api, concatall_src_aliases_dst) {
+Test(fs2_api, concatall_src_aliases_dst_raise) {
+    __fs2_checkreset();
+    err_resetenv();
+
     fs2 dst = fs2_fromstr("qwerty");
     fs2 b = fs2_fromstr("b");
     const fs2 *src[] = { &dst, &b, NULL };
-    fs2_concatall(&dst, NULL, src);
+    bool caught = false;
+
+    TRY() {
+        fs2_concatall(&dst, NULL, src);
+    } else {
+        caught = true;
+    }
+    err_resetenv();
+
+    cr_assert(!caught, "guard fired");
     CHECK_STR_EQ("doubled", "qwertyqwertyb", dst.v);
+    
     fs2_free(&dst);
+    fs2_free(&b);
+    assert_balanced();
 }
 
 /* =========================================================================
