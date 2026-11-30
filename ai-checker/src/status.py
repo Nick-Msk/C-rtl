@@ -30,11 +30,14 @@ def cmd_stats(project: str | None, as_json: bool) -> int:
         if multi:
             print(f"== {p} ==")
         for b in data[p]:
-            print(f"baseline: {b['runid']}")
-            print(_tokens_line("check", b["check"]))
-            print(_tokens_line(f"fix ({b['fix']['runs']} runs)", b["fix"])
-                  if b["fix"] else "fix: -")
-        print()
+            cline = _tokens_line("check", b["check"])
+            fline = (_tokens_line(f"fix ({b['fix']['runs']} runs)", b["fix"])
+                     if b["fix"] else _tokens_line("fix", None))
+            print(f"baseline: {b['runid']}"
+                  .center(max(len(cline), len(fline))))
+            print(cline)
+            print(fline)
+            print()
     return 0
 
 def cmd_summary(as_json: bool) -> int:
@@ -202,18 +205,17 @@ def _unmerged_rows(project: str | None) -> list[dict]:
 
 
 def _tokens_line(tag: str, d: dict | None) -> str:
+    label = f"{tag}:"
     if not d or not d.get("runs"):
-        return f"{tag}: -"
+        return f"{label:<14} -"
     secs = d.get("secs") or 0
     i, o = d["in_tokens"], d["out_tokens"]
     t = fmt_dur(secs) if secs else "-"
-    # tok/s = (prompt+completion)/wall time; for generation speed
-    # alone swap (i + o) for o
     rate = f"{(i + o) / secs:,.0f} tok/s" if secs else "-"
-    return (f"{tag}: {t}, "
-            f"{d['origin_chars']:,} ch / {d['origin_lines']:,} ln incoming, "
-            f"{d['processed_chars']:,} ch / {d['processed_lines']:,} ln processed, "
-            f"{i:,} in / {o:,} out / {rate}")
+    return (f"{label:<14} {t:>10}, "
+            f"{d['origin_chars']:>11,} ch / {d['origin_lines']:>8,} ln incoming, "
+            f"{d['processed_chars']:>11,} ch / {d['processed_lines']:>8,} ln processed, "
+            f"{i:>10,} in / {o:>9,} out / {rate:>9}")
 
 
 def _print_tokens(project: str) -> None:
