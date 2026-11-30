@@ -75,7 +75,8 @@ MODULES: dict[str, str] = {
     "llm":    "LM Studio endpoint and model selection",
     "common": "Shared constants, regexes, parser, lock",
     "report": "Report header formatting",
-    "track":  "Tracker related params"
+    "track":  "Tracker related params",
+    "stats":  "Common statistics info"
 }
 
 STATUS_ADDED        = "added"
