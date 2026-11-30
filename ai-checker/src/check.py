@@ -574,6 +574,12 @@ def _ingest_and_write(ctx: dict, state: dict, args, runid: int,
 
     try:
         findings = parse_findings(body_text)
+        if not findings and body_text.strip():
+            raw_path = ctx["report"].with_suffix(".raw.md")
+            raw_path.write_text(header + body_text, encoding="utf-8")
+            print(f"[ai-checker] warn: parse_findings returned 0 findings, "
+                f"but body is {len(body_text)} chars; raw saved to {raw_path.name}",
+                file=sys.stderr)
         db.ingest_report(project=ctx["name"], report_path=ctx["report"],
                          model=ctx["model"], kind=kind,
                          started=ctx["started"], duration_s=total_dur,
