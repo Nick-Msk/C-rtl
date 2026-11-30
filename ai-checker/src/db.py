@@ -450,7 +450,8 @@ def ingest_report(*, project: str, report_path: Path, model: str,
                   kind: str, started: datetime, duration_s: float,
                   findings: list[dict],
                   runid: int | None = None,
-                  baseline_branch: str | None = None) -> None:
+                  baseline_branch: str | None = None,
+                  excluded_dirs: str = "") -> None:
     """Insert base_commit, report and all findings with default status.
 
     Idempotent w.r.t. report.path: if a report with the same path was
@@ -474,11 +475,11 @@ def ingest_report(*, project: str, report_path: Path, model: str,
         cur = con.execute(
             "INSERT INTO report "
             "(project, path, base_sha, model, kind, started, "
-            " duration_s, run_id, baseline_branch, dt) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " duration_s, run_id, baseline_branch, dt, excluded_dirs) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (project, rel, sha, model, kind,
              started.strftime("%Y-%m-%dT%H:%M:%S"), duration_s,
-             runid, baseline_branch, now))
+             runid, baseline_branch, now, excluded_dirs))
         report_id = cur.lastrowid
 
         skipped_dup = 0

@@ -41,13 +41,14 @@ from common import (
     acquire_lock,
     allowed_top_dirs,
     discover_projects,
-    gather_context_files,
+    gather_files,
     iter_findings,
     parse_excluded_tag,
     rel_display,
     release_lock,
     rotate_reports,
     types_digest_path,
+    wc_files,
 )
 from gitutil import (
     blob_text,
@@ -760,29 +761,6 @@ def _classify_with_llm(finding, full_key, project, report_path, files,
             "source": "llm", "dt": None}
 
 
-def _origin_delta(ctx: dict, files: list[Path]) -> tuple[int, int]:
-    """Chars/lines of REAL project sources not yet counted this run.
-    The _types.h digest and prompt prose never enter here: they are
-    overhead, not what the user asked to review."""
-    oc = ol = 0
-    seen = ctx.setdefault("origin_seen", set())
-    for p in files:
-        if p in seen:
-            continue
-        seen.add(p)
-        try:
-            text = p.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            continue
-        oc += len(text)
-        ol += len(text.splitlines())
-
-    u = ctx["usage"]
-    u["origin_chars"] = u.get("origin_chars", 0) + oc
-    u["origin_lines"] = u.get("origin_lines", 0) + ol
-    return oc, ol
-
-
 def _ask_classifier(finding: dict, project: Path, files: list[Path],
                     args, model: str, ctx: dict):
     """Return (verdict_dict, None) or (None, error_string)."""
@@ -805,9 +783,8 @@ def _ask_classifier(finding: dict, project: Path, files: list[Path],
 
     # volume BEFORE the network call: a failed request (400/timeout)
     # still counts what it was about to send
-    oc, ol = _origin_delta(ctx, files)
     try:
-        db.llmrun_add_volume(ctx["fix_runid"], oc, ol, c, l)
+        db.llmrun_add_volume(ctx["fix_runid"], 0, 0, c, l)
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: volume stats write failed: {exc}", file=sys.stderr)
 
@@ -1274,9 +1251,6 @@ def _process_project(label: str, report_path: Path, project: Path,
         report_runid = 0
     ctx["check_runid"] = report_runid or 0
 
-    kind = db.report_kind(report_path) or (
-        "excluded" if "_excluded_" in report_path.name else "full")
-    
     ctx["exclude_dirs"] = db.report_excluded(report_path)
     if ctx["exclude_dirs"]:
         print(f"  context: report excludes "
@@ -1296,13 +1270,16 @@ def _process_project(label: str, report_path: Path, project: Path,
     baseline = ensure_baseline_branch(project.name, rid, base_sha, reset=refresh)
     ctx["base_sha"], ctx["base_branch"], ctx["check_runid"] = base_sha, baseline, rid
 
-    for idx, finding in enumerate(findings, 1):
-        t_finding = time.perf_counter()
-        files = gather_context_files(finding, project)
-        _handle_finding(idx, len(findings), finding, project,
-                        report_path, files, args, model, ctx,
-                        applied, skipped, needs_review)
-        ctx["finding_durs"].append(time.perf_counter() - t_finding)
+    oc, ol = wc_files(gather_files(project,
+                                   exclude_dirs=ctx["exclude_dirs"],
+                                   exts=db.check_extensions()))
+    ctx["usage"]["origin_chars"] = oc
+    ctx["usage"]["origin_lines"] = ol
+    try:
+        db.llmrun_add_volume(ctx["fix_runid"], oc, ol, 0, 0)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[ai-fixer] warn: volume stats write failed: {exc}",
+              file=sys.stderr)
     dt = time.perf_counter() - t0
 
     merge_usage(state["all_usage"], ctx["usage"])

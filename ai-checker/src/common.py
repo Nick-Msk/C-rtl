@@ -406,7 +406,9 @@ def parse_excluded_tag(stem: str) -> list[str]:
     return []
 
 
-def gather_context_files(finding: dict, project: Path) -> list[Path]:
+def gather_context_files(finding: dict, project: Path, *,
+                         exclude_dirs: list[str] | None = None,
+                         exts: list[str] | None = None) -> list[Path]:
     """Files mentioned in a finding, or whole project as fallback.
 
     Prefers .c/.cpp over .h/.hpp when falling back, because the type
@@ -421,21 +423,9 @@ def gather_context_files(finding: dict, project: Path) -> list[Path]:
             hits.append(p)
     if hits:
         return hits
-    files_c: list[Path] = []
-    files_h: list[Path] = []
-    for sub in ("src", "test", "include"):
-        d = project / sub
-        if not d.is_dir():
-            continue
-        for f in sorted(d.rglob("*")):
-            if not f.is_file() or f.suffix.lower() not in SRC_EXTS:
-                continue
-            if f.suffix.lower() in HEADER_EXTS:
-                files_h.append(f)
-            else:
-                files_c.append(f)
-    return files_c + files_h
-
+    gf = gather_files(project, exclude_dirs=exclude_dirs, exts=exts)
+    return ([f for f in gf if f.suffix.lower() not in HEADER_EXTS]
+            + [f for f in gf if f.suffix.lower() in HEADER_EXTS])
 
 # ── Type-digest location (used by both sides) ───────────────────────
 def types_digest_path(project_name: str) -> Path:
@@ -522,3 +512,17 @@ def parse_fixlist(raw: str, ticket_resolver=None):
         return any(r in (None, run) and c == chunk and lo <= local <= hi
                    for r, c, lo, hi in ranges)
     return matcher
+
+def wc_files(files: list[Path]) -> tuple[int, int]:
+    """(chars, lines) over the given files, each read once.
+    The single place volume is measured for the 'incoming' stats
+    column. Chars, not bytes — consistent with measure()."""
+    chars = lines = 0
+    for p in files:
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        chars += len(text)
+        lines += len(text.splitlines())
+    return chars, lines

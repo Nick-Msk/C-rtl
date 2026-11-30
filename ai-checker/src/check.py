@@ -29,6 +29,7 @@ from common import (
     release_lock,
     renumber_findings,
     rotate_reports,
+    wc_files,
 )
 from report import (
     add_chunk_usage,
@@ -470,7 +471,8 @@ def _resolve_jobs(args) -> list[tuple[str, list[Path]]]:
         projects = [p for p in projects if p.name == args.project]
         if not projects:
             sys.exit(f"ERROR: unknown project '{args.project}'")
-    return [(p.name, gather_files(p, exclude_dirs=args.exclude_dir))
+    return [(p.name, gather_files(p, exclude_dirs=args.exclude_dir,
+                                  exts=db.check_extensions()))
         for p in projects]
 
 
@@ -575,7 +577,8 @@ def _ingest_and_write(ctx: dict, state: dict, args, runid: int,
                          model=ctx["model"], kind=kind,
                          started=ctx["started"], duration_s=total_dur,
                          findings=findings, runid=runid,
-                         baseline_branch=ctx["baseline_branch"])
+                         baseline_branch=ctx["baseline_branch"],
+                         excluded_dirs=",".join(sorted(set(args.exclude_dir))))
         print(f"[ai-checker] db: ingested {len(findings)} issue(s)",
               file=sys.stderr)
     except Exception as exc:  # noqa: BLE001
@@ -666,14 +669,7 @@ def _process_project(name: str, files: list[Path], args,
     # once each at full on-disk size. NOT chunk contents: headers
     # travel only as the extracted digest by default, so a chunk-path
     # dedup would silently drop log.h from origin.
-    oc = ol = 0
-    for p in files:
-        try:
-            text = p.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            continue
-        oc += len(text)
-        ol += len(text.splitlines())
+    oc, ol = wc_files(files)
     ctx["usage"]["origin_chars"] = oc
     ctx["usage"]["origin_lines"] = ol
     try:
@@ -747,8 +743,7 @@ def main() -> int:
     ap.add_argument("--exclude-dir", action="append", default=[],
                 help="exclude directories from review (can be repeated); "
                      "e.g., --exclude-dir=test --exclude-dir=build")
-    ap.add_argument("--no-tests", action="store_true",
-                help="shorthand for --exclude-dir=test")
+
     ap.add_argument("--no-stream", action="store_true")
     ap.add_argument("--models", action="store_true",
                     help="list models loaded in LM Studio")
