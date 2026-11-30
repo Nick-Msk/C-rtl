@@ -133,7 +133,7 @@ fs2arr_clean(fs2array *a, size_t from, size_t to) {
 
     if (!(from <= to && to <= a->size))
         userraise (0, ERR_OUT_OF_RANGE, 
-             "fs2arr_clean: bad range [%zu, %zu), size %zu", from, to, a->size);
+             "bad range [%zu, %zu), size %zu", from, to, a->size);
 
     size_t freed = 0;
     for (size_t i = from; i < to; i++) {
@@ -150,7 +150,7 @@ fs2arr_clean(fs2array *a, size_t from, size_t to) {
         fs2arr_synchwm(a);
 
     if (freed > a->count) {
-        logsimple("fs2arr_clean: freed %zu > count %zu (invariant violated), clamping",
+        logsimple("freed %zu > count %zu (invariant violated), clamping",
             freed, a->count);
         a->count = 0;
     } else {
