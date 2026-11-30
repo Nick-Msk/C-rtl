@@ -476,16 +476,20 @@ def _db_set(report_path: Path, finding: dict, status: str, *,
         print(f"  warn: db update matched no issue "
               f"({db.finding_key_str(finding)} in {report_path.name}); "
               f"report not ingested?", file=sys.stderr)
-    if status in (db.STATUS_FAILED, db.STATUS_ANALYZE, db.STATUS_NO_ACTION):
-        try:
-            import tracker_common
-            iid = db.issue_id_by_key(report_path, finding)
-            if iid is not None:
-                tracker_common.comment_status(
-                    iid, status, kw.get("reason", ""))
-        except Exception as exc:  # noqa: BLE001
-            print(f"  warn: tracker comment failed: {exc}",
-                  file=sys.stderr)
+
+    props = db.status_proposals(
+                status, project=report_path.parent.name,
+                keys=db.finding_key_str(finding))
+    reason_txt = kw.get("reason", "")
+    try:
+        import tracker_common
+        iid = db.issue_id_by_key(report_path, finding)
+        if iid is not None:
+            tracker_common.comment_status(iid, status,
+                f"{reason_txt}\n\nNext: {props}" if props else reason_txt)
+    except Exception as exc:  # noqa: BLE001
+        print(f"  warn: tracker comment failed: {exc}",
+                file=sys.stderr)
 
 def _clear_proposal(report_path: Path, finding: dict) -> None:
     """Best-effort proposal cleanup. Currently unused in _handle_finding
@@ -1188,6 +1192,8 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
 
     kept: list[dict] = []
     skipped: list[str] = []
+    skipped_keys: dict[str, list[str]] = {}
+    rid = db.report_runid(report_path) or 0
     for f in findings:
         k = _issue_key_or_none(f)
         st = statuses.get(k, db.STATUS_ADDED) if k else db.STATUS_ADDED
@@ -1195,12 +1201,19 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
             kept.append(f)
         else:
             skipped.append(st)
-
+            skipped_keys.setdefault(st, []).append(
+                f"{rid}/{k[0]}/{k[1]}" if k else "?")
     if skipped:
         from collections import Counter
         detail = ", ".join(f"{s}×{n}" for s, n in sorted(Counter(skipped).items()))
         print(f"  skip {len(skipped)} not eligible for '{actor}' ({detail})",
               file=sys.stderr)
+        proj = args.project or report_path.parent.name
+        for st in sorted(skipped_keys):
+            text = db.status_proposals(st, project=proj,
+                                       keys=",".join(skipped_keys[st]))
+            if text:
+                print(f"    {st}: {text}", file=sys.stderr)
     if not kept:
         print(f"  nothing eligible for '{actor}'")
     return kept
@@ -1548,8 +1561,10 @@ def main() -> int:
                     help="FIXLIST: '1/1, 1/3-5, 1/1001-1011, 1/*, *'. "
                          "chunk/local; local>=1000 = Мелочи. default: all")
     ap.add_argument("--reprocess", action="store_true",
-                    help="re-process findings already in a terminal "
-                         "status (or analyze-by-dev) in the DB")
+                    help="ignore cached proposals for findings already "
+                         "processed; terminal statuses stay ineligible "
+                         "(use ai-reopen), analyze-by-dev/no-action use "
+                         "--propose")
     ap.add_argument("--propose", action="store_true",
                     help="force a patch proposal even for analyze-by-dev/"
                          "no-action findings (override classifier refusal)")

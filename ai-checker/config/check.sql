@@ -11,9 +11,10 @@
 -- never picks such an issue up for reprocessing.
 -- descr is refreshed from db.STATUSES_META; terminal is local policy.
 CREATE TABLE IF NOT EXISTS statuses (
-    name     TEXT PRIMARY KEY,
-    descr    TEXT NOT NULL,
-    terminal INTEGER NOT NULL DEFAULT 0 CHECK (terminal IN (0, 1))
+    name        TEXT PRIMARY KEY,
+    descr       TEXT NOT NULL,
+    terminal    INTEGER NOT NULL DEFAULT 0 CHECK (terminal IN (0, 1)),
+    proposals   TEXT DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS base_commit (

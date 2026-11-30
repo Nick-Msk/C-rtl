@@ -46,6 +46,8 @@ def cmd_statuses(as_json: bool) -> int:
     print(f"{'name':<16} {'terminal':<9} descr")
     for r in rows:
         print(f"{r['name']:<16} {'yes' if r['terminal'] else '-':<9} {r['descr']}")
+        if r.get("proposals"):
+            print(f"{'':16} {'':9} -> {r['proposals']}")
     return 0
 
 def _print_rows(rows: list[dict]) -> None:

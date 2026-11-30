@@ -104,6 +104,29 @@ STATUSES_META: dict[str, tuple[str, bool, bool]] = {
 }
 STATUSES = set(STATUSES_META)      # argparse choices, update_issue_status
 
+STATUS_PROPOSALS = {
+    "analyze-by-dev":
+        "Draft a fix anyway: make ai-fix-propose-<project> FIXLIST=<keys> "
+        "(propose overrides the needs_review verdict); one-shot "
+        "propose+commit: make ai-fix-propose-commit-<project> FIXLIST=<keys>",
+    "no-action":
+        "Override the not-a-defect verdict: make ai-fix-propose-<project> "
+        "FIXLIST=<keys> (or ai-fix-propose-commit-<project> for "
+        "propose+commit)",
+    "proposed-to-fix":
+        "Proposal ready: make ai-fix-commit-<project> FIXLIST=<keys>",
+    "failed":
+        "Fresh LLM pass: make ai-fix-<project> FIXLIST=<keys> "
+        "AI_FIX_REFETCH=1; a cached proposal, if any, can be committed "
+        "directly: make ai-fix-commit-<project> FIXLIST=<keys>",
+    "fixed":
+        "Merge: make ai-merge-<project>; inspect: git show <commit>; "
+        "drop: git branch -D <branch>",
+    "rejected":
+        "Reopen: make ai-reopen-<project> FIXLIST=<keys>",
+    "added": "", "merged": "", "suppressed": "", "stale": "",
+}
+
 TRACKER_MAP: dict[tuple[str, str], str] = {
     ("jira", STATUS_ADDED):      "To Do",
     ("jira", STATUS_PROPOSED):   "In Progress",
@@ -185,6 +208,15 @@ def _schema_sql() -> str:
 def _now_iso() -> str:
     return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
 
+def status_proposals(status: str, project: str = "", keys: str = "") -> str:
+    """English next-step guidance for a status, with <project>/<keys>
+    substituted. Empty for terminal/no-guidance statuses."""
+    with connect() as con:
+        row = con.execute("SELECT proposals FROM statuses WHERE name = ?",
+                          (status,)).fetchone()
+    text = (row["proposals"] if row else "") or ""
+    return (text.replace("<project>", project or "<project>")
+                .replace("<keys>", keys or "<keys>"))
 
 def report_kind(report_path) -> str:
     with connect() as con:
@@ -758,6 +790,9 @@ def _seed_statuses(con: sqlite3.Connection) -> None:
             "VALUES (?, ?, ?) "
             "ON CONFLICT(name) DO UPDATE SET descr = excluded.descr",
             (name, descr, int(terminal)))
+    for st, text in STATUS_PROPOSALS.items():
+        con.execute("UPDATE statuses SET proposals = ? WHERE name = ?",
+                            (text, st))
 
 def _seed_modules(con: sqlite3.Connection) -> None:
     """Insert missing modules. Idempotent."""
