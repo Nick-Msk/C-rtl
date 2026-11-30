@@ -44,6 +44,9 @@ AI_TRANS_ARGS = $(if $(ACTOR),--actor "$(ACTOR)",) \
                 $(if $(NEW_STATUS),--new-status "$(NEW_STATUS)",) \
                 $(if $(ENABLED),--enabled-only,)
 
+REFRESH ?=
+AI_CHECK_REFRESH = $(if $(REFRESH),--no-carry,)
+
 define require_actor
 	@test -n "$(ACTOR)" || { \
 	    echo "ERROR: ACTOR is required for $@"; \
@@ -54,16 +57,16 @@ define require_actor
 endef
 
 ai-check:  ## AI review of all projects (LM Studio)
-	@$(AI_RUN) src/check.py --all $(AI_CHECK_EXTRA)
+	@$(AI_RUN) src/check.py --all $(AI_CHECK_REFRESH) $(AI_CHECK_EXTRA)
 
 ai-check-notest:  ## AI review, skip test/ dirs
-	@$(AI_RUN) src/check.py --all --no-tests $(AI_CHECK_EXTRA)
+	@$(AI_RUN) src/check.py --all --no-tests $(AI_CHECK_REFRESH) $(AI_CHECK_EXTRA)
 
 ai-check-%:  ## AI review of one project
-	@$(AI_RUN) src/check.py --project $* $(AI_CHECK_EXTRA)
+	@$(AI_RUN) src/check.py --project $* $(AI_CHECK_REFRESH) $(AI_CHECK_EXTRA)
 
 ai-check-notest-%:  ## AI review of one project, skip test/
-	@$(AI_RUN) src/check.py --project $* --no-tests $(AI_CHECK_EXTRA)
+	@$(AI_RUN) src/check.py --project $* --no-tests $(AI_CHECK_REFRESH) $(AI_CHECK_EXTRA)
 
 ai-fix:  ## dry-run: propose local fixes, all projects
 	@$(AI_RUN) src/fix.py --all $(AI_FIX_ARGS)
