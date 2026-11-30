@@ -9,7 +9,7 @@ import db
 import gitutil
 import tracker_common
 from common import OUT_ROOT, rel_display
-
+from report import fmt_dur
 
 def cmd_summary(as_json: bool) -> int:
     by = db.summary_by_project_status()
@@ -172,15 +172,30 @@ def _unmerged_rows(project: str | None) -> list[dict]:
         out.append(r)
     return out
 
+
+def _tokens_line(tag: str, d: dict | None) -> str:
+    if not d or not d.get("runs"):
+        return f"{tag}: -"
+    secs = d.get("secs") or 0
+    i, o = d["in_tokens"], d["out_tokens"]
+    t = fmt_dur(secs) if secs else "-"
+    # tok/s = (prompt+completion)/wall time; for generation speed
+    # alone swap (i + o) for o
+    rate = f"{(i + o) / secs:,.0f} tok/s" if secs else "-"
+    return (f"{tag}: {t}, "
+            f"{d['origin_chars']:,} ch / {d['origin_lines']:,} ln incoming, "
+            f"{d['processed_chars']:,} ch / {d['processed_lines']:,} ln processed, "
+            f"{i:,} in / {o:,} out / {rate}")
+
+
 def _print_tokens(project: str) -> None:
     t = db.project_tokens(project)
     if not t:
         return
-    c, f = t["check"], t["fix"]
-    cs = (f"check #{c['runid']}: {c['in_tokens']:,} in / "
-          f"{c['out_tokens']:,} out" if c else "check: -")
-    print(f"\ntokens   {cs}   "
-          f"fix ({f['n']} runs): {f['i']:,} in / {f['o']:,} out")
+    print()
+    print(_tokens_line("check", t["check"]))
+    print(_tokens_line(f"fix ({t['fix']['runs']} runs)", t["fix"]))
+
 
 def cmd_unmerged(project: str | None, as_json: bool) -> int:
     rows = _unmerged_rows(project)

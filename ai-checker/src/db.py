@@ -1532,13 +1532,13 @@ def llmrun_set_baseline(runid: int, baseline_runid: int | None) -> None:
 
 
 def project_tokens(project: str) -> dict | None:
-    """check baseline = latest check run of the project;
-    fix = SUM of ALL fix runs whose baseline_runid belongs to this
-    project (every period, not just the latest). None on schemas
-    predating the baseline_runid column."""
+    """check = latest check run of the project (the baseline);
+    fix = SUM over every fix run whose baseline_runid is one of the
+    project's check runs. Uniform keys for both, so one formatter
+    renders both lines. None on schemas predating the columns."""
     with connect() as con:
         cols = {r["name"] for r in con.execute("PRAGMA table_info(llmruns)")}
-        if "baseline_runid" not in cols:
+        if not {"baseline_runid", "origin_chars"} <= cols:
             return None
         rids = [r["run_id"] for r in con.execute(
             "SELECT run_id FROM report WHERE project = ? "
@@ -1546,14 +1546,26 @@ def project_tokens(project: str) -> dict | None:
         if not rids:
             return None
         base = con.execute(
-            "SELECT runid, in_tokens, out_tokens FROM llmruns "
-            "WHERE kind = 'check' AND runid = ?", (rids[0],)).fetchone()
-        placeholders = ",".join("?" for _ in rids)
+            "SELECT runid, 1 AS runs, in_tokens, out_tokens, "
+            "       origin_chars, origin_lines, "
+            "       processed_chars, processed_lines, "
+            "       CAST((julianday(end_time) - julianday(start_time)) "
+            "            * 86400 AS INT) AS secs "
+            "FROM llmruns WHERE kind = 'check' AND runid = ?",
+            (rids[0],)).fetchone()
+        ph = ",".join("?" for _ in rids)
         fx = con.execute(
-            "SELECT COUNT(*) n, COALESCE(SUM(in_tokens), 0) i, "
-            "       COALESCE(SUM(out_tokens), 0) o "
-            "FROM llmruns WHERE kind = 'fix' "
-            f"AND baseline_runid IN ({placeholders})", rids).fetchone()
+            "SELECT COUNT(*) AS runs, "
+            "       COALESCE(SUM(in_tokens), 0) AS in_tokens, "
+            "       COALESCE(SUM(out_tokens), 0) AS out_tokens, "
+            "       COALESCE(SUM(origin_chars), 0) AS origin_chars, "
+            "       COALESCE(SUM(origin_lines), 0) AS origin_lines, "
+            "       COALESCE(SUM(processed_chars), 0) AS processed_chars, "
+            "       COALESCE(SUM(processed_lines), 0) AS processed_lines, "
+            "       CAST(COALESCE(SUM((julianday(end_time) "
+            "            - julianday(start_time)) * 86400), 0) AS INT) AS secs "
+            f"FROM llmruns WHERE kind = 'fix' AND baseline_runid IN ({ph})",
+            rids).fetchone()
     return {"check": dict(base) if base else None, "fix": dict(fx)}
 
 
