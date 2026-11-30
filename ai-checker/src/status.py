@@ -11,6 +11,7 @@ import tracker_common
 from common import OUT_ROOT, rel_display
 from report import fmt_dur
 
+
 def cmd_summary(as_json: bool) -> int:
     by = db.summary_by_project_status()
     runids = db.latest_runid_by_project()
