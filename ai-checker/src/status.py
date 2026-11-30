@@ -11,6 +11,30 @@ import tracker_common
 from common import OUT_ROOT, rel_display
 from report import fmt_dur
 
+def cmd_stats(project: str | None, as_json: bool) -> int:
+    limit = int(db.get_param("stats", "count", 5))
+    projs = [project] if project else sorted(db.known_projects())
+    data = {p: db.project_tokens_by_baseline(p, limit) for p in projs}
+    if as_json:
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+        return 0
+    if not any(data.values()):
+        print("no token data yet (llmruns.baseline_runid empty?)",
+              file=sys.stderr)
+        return 0
+    multi = len(projs) > 1
+    for p in projs:
+        if not data[p]:
+            continue
+        if multi:
+            print(f"== {p} ==")
+        for b in data[p]:
+            print(f"baseline: {b['runid']}")
+            print(_tokens_line("check", b["check"]))
+            print(_tokens_line(f"fix ({b['fix']['runs']} runs)", b["fix"])
+                  if b["fix"] else "fix: -")
+        print()
+    return 0
 
 def cmd_summary(as_json: bool) -> int:
     by = db.summary_by_project_status()
@@ -277,6 +301,9 @@ def main() -> int:
                     help="FIXLIST: '221/1/6', '221/1/1-3', '1/*', '^70' "
                          "(tracker ticket ref); default: everything")
     ap.add_argument("--tokens", action="store_true")
+    ap.add_argument("--stats", action="store_true",
+                    help="per-baseline volume/token stats, newest first "
+                         "(stats.count baselines)")
 
     args = ap.parse_args()
 
@@ -291,6 +318,8 @@ def main() -> int:
 
     if args.runs:
         return cmd_runs(args.limit, args.json)
+    if args.stats:
+        return cmd_stats(args.project, args.json)
     if args.unmerged:
         return cmd_unmerged(args.project, args.json)
     if args.list or args.project or args.status or args.key:

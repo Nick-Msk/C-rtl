@@ -133,6 +133,12 @@ ai-status:  ## per-project status summary from check.db
 ai-status-%:  ## list issues of one project
 	@$(AI_RUN) src/status.py --project $* --list $(AI_STATUS_ARGS)
 
+ai-stat:  ## per-baseline token/volume stats, every project
+	@$(AI_RUN) src/status.py --stats
+
+ai-stat-%:  ## per-baseline stats of one project (stats.count baselines)
+	@$(AI_RUN) src/status.py --project $* --stats
+
 ai-runs:  ## recent LLM runs (llmruns table)
 	@$(AI_RUN) src/status.py --runs $(AI_STATUS_ARGS)
 

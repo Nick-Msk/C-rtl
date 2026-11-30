@@ -63,6 +63,7 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("track", "gitea_labels"):      "",
     ("track", "gitea_dry_run"):     True,
     ("track", "autoupload"):        False,   # ai-check auto-pushes at end; ai-push ignores this
+    ("stats", "count", "5"):        "how many recent baselines ai-stat-<proj> shows (newest first)",
 }
 
 
@@ -1566,42 +1567,53 @@ def llmrun_set_baseline(runid: int, baseline_runid: int | None) -> None:
                     (baseline_runid, runid))
 
 
-def project_tokens(project: str) -> dict | None:
-    """check = latest check run of the project (the baseline);
-    fix = SUM over every fix run whose baseline_runid is one of the
-    project's check runs. Uniform keys for both, so one formatter
-    renders both lines. None on schemas predating the columns."""
+_TOKENS_SELECT = (
+    "SELECT COUNT(*) AS runs, "
+    "       COALESCE(SUM(in_tokens), 0) AS in_tokens, "
+    "       COALESCE(SUM(out_tokens), 0) AS out_tokens, "
+    "       COALESCE(SUM(origin_chars), 0) AS origin_chars, "
+    "       COALESCE(SUM(origin_lines), 0) AS origin_lines, "
+    "       COALESCE(SUM(processed_chars), 0) AS processed_chars, "
+    "       COALESCE(SUM(processed_lines), 0) AS processed_lines, "
+    "       CAST(COALESCE(SUM((julianday(end_time) - julianday(start_time)) "
+    "            * 86400), 0) AS INT) AS secs "
+    "FROM llmruns ")
+
+def project_tokens_by_baseline(project: str, limit: int) -> list[dict]:
+    """Newest-first per-baseline stats: the check run behind the
+    report set + every fix run chained to it via baseline_runid.
+    Fix runs with NULL baseline_runid (pre-migration) belong to no
+    bucket and show only in ai-runs — expected, not a loss."""
+    
+    out: list[dict] = []
     with connect() as con:
         cols = {r["name"] for r in con.execute("PRAGMA table_info(llmruns)")}
         if not {"baseline_runid", "origin_chars"} <= cols:
-            return None
+            return out
         rids = [r["run_id"] for r in con.execute(
-            "SELECT run_id FROM report WHERE project = ? "
-            "AND run_id IS NOT NULL ORDER BY run_id DESC", (project,))]
-        if not rids:
-            return None
-        base = con.execute(
-            "SELECT runid, 1 AS runs, in_tokens, out_tokens, "
-            "       origin_chars, origin_lines, "
-            "       processed_chars, processed_lines, "
-            "       CAST((julianday(end_time) - julianday(start_time)) "
-            "            * 86400 AS INT) AS secs "
-            "FROM llmruns WHERE kind = 'check' AND runid = ?",
-            (rids[0],)).fetchone()
-        ph = ",".join("?" for _ in rids)
-        fx = con.execute(
-            "SELECT COUNT(*) AS runs, "
-            "       COALESCE(SUM(in_tokens), 0) AS in_tokens, "
-            "       COALESCE(SUM(out_tokens), 0) AS out_tokens, "
-            "       COALESCE(SUM(origin_chars), 0) AS origin_chars, "
-            "       COALESCE(SUM(origin_lines), 0) AS origin_lines, "
-            "       COALESCE(SUM(processed_chars), 0) AS processed_chars, "
-            "       COALESCE(SUM(processed_lines), 0) AS processed_lines, "
-            "       CAST(COALESCE(SUM((julianday(end_time) "
-            "            - julianday(start_time)) * 86400), 0) AS INT) AS secs "
-            f"FROM llmruns WHERE kind = 'fix' AND baseline_runid IN ({ph})",
-            rids).fetchone()
-    return {"check": dict(base) if base else None, "fix": dict(fx)}
+            "SELECT DISTINCT run_id FROM report WHERE project = ? "
+            "AND run_id IS NOT NULL ORDER BY run_id DESC LIMIT ?",
+            (project, limit))]
+        for rid in rids:
+            base = con.execute(
+                _TOKENS_SELECT + "WHERE kind = 'check' AND runid = ?",
+                (rid,)).fetchone()
+            fx = con.execute(
+                _TOKENS_SELECT + "WHERE kind = 'fix' AND baseline_runid = ?",
+                (rid,)).fetchone()
+            out.append({"runid": rid,
+                        "check": dict(base) if base and base["runs"] else None,
+                        "fix": dict(fx) if fx and fx["runs"] else None})
+    return out
+
+
+def project_tokens(project: str) -> dict | None:
+    """Latest-baseline stats ONLY: the check run behind the newest
+    report set + every fix run chained to THAT baseline via
+    baseline_runid. Older baselines are ai-stat-<proj>'s business,
+    not the footer's."""
+    rows = project_tokens_by_baseline(project, 1)
+    return rows[0] if rows else None
 
 
 def llmrun_add_volume(runid: int, origin_chars: int, origin_lines: int,
