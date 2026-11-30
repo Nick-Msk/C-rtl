@@ -469,8 +469,8 @@ def _resolve_jobs(args) -> list[tuple[str, list[Path]]]:
         projects = [p for p in projects if p.name == args.project]
         if not projects:
             sys.exit(f"ERROR: unknown project '{args.project}'")
-    return [(p.name, gather_files(p, include_tests=not args.no_tests))
-            for p in projects]
+    return [(p.name, gather_files(p, exclude_dirs=args.exclude_dir))
+        for p in projects]
 
 
 # ── per-project state ──────────────────────────────────────────────
@@ -479,7 +479,9 @@ def _build_ctx(name: str, args, model: str, state: dict) -> dict:
     """Per-project accumulator. Report paths are pure path math here —
     no directory is created until _process_project decides to write."""
 
-    tag = "_notest" if (args.no_tests and not args.file) else ""
+    tag = ""
+    if args.exclude_dir and not args.file:
+        tag = "_excluded_" + "_".join(sorted(args.exclude_dir))
     prefix = f"{state['runid']}_{state['ts']}"
 
     if args.file:
@@ -563,7 +565,7 @@ def _ingest_and_write(ctx: dict, state: dict, args, runid: int,
                               ctx["started"], total_dur,
                               ctx["chunk_durs"], ctx["usage"],
                               state["sysinfo"])
-    kind = "file" if args.file else ("notest" if args.no_tests else "full")
+    kind = "file" if args.file else ("excluded" if args.exclude_dir else "full")
 
     try:
         findings = parse_findings(body_text)
@@ -739,8 +741,11 @@ def main() -> int:
     ap.add_argument("--model", default="")
     ap.add_argument("--base-url", default="")
 
+    ap.add_argument("--exclude-dir", action="append", default=[],
+                help="exclude directories from review (can be repeated); "
+                     "e.g., --exclude-dir=test --exclude-dir=build")
     ap.add_argument("--no-tests", action="store_true",
-                    help="exclude test/ directories from the review")
+                help="shorthand for --exclude-dir=test")
     ap.add_argument("--no-stream", action="store_true")
     ap.add_argument("--models", action="store_true",
                     help="list models loaded in LM Studio")
@@ -752,6 +757,8 @@ def main() -> int:
                     help="ignore earlier rejected/no-action decisions: "
                          "no suppression hint, no carried statuses")
     args = ap.parse_args()
+
+    args.exclude_dir = list(set(args.exclude_dir))  # dedup
 
     args.base_url = llm.resolve_url(args.base_url)
 

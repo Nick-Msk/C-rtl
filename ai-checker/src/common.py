@@ -372,18 +372,25 @@ def resolve_path(token: str, project: Path) -> Path | None:
     return None
 
 
-def gather_files(project: Path, include_tests: bool) -> list[Path]:
-    """All source files of a project (check.py use)."""
-    subs = ["include", "src"]
-    if include_tests:
-        subs.append("test")
+def gather_files(project: Path, *,
+                 exclude_dirs: list[str] | None = None) -> list[Path]:
+    """All source files of a project (check.py use).
+    exclude_dirs: directory names to skip (e.g., ['test', 'build'])."""
+    
+    exclude = set(exclude_dirs or [])
+    subs = ["include", "src", "test"]
     files: list[Path] = []
     for sub in subs:
         d = project / sub
         if not d.is_dir():
             continue
+        if sub in exclude:
+            continue
         for f in sorted(d.rglob("*")):
             if f.is_file() and f.suffix.lower() in SRC_EXTS:
+                # Skip if any parent directory is excluded
+                if any(part in exclude for part in f.parts):
+                    continue
                 files.append(f)
     return files
 

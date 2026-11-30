@@ -1273,7 +1273,7 @@ def _process_project(label: str, report_path: Path, project: Path,
     ctx["check_runid"] = report_runid or 0
 
     kind = db.report_kind(report_path) or (
-        "notest" if "_notest" in report_path.name else "full")
+        "excluded" if "_excluded_" in report_path.name else "full")
     mode = db.get_param("fix", "include_tests", "auto")
     ctx["include_tests"] = (True if mode == "always"
                             else False if mode == "never"
