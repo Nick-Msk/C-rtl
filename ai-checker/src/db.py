@@ -16,13 +16,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from common import (
-    FILE_REF_RE, 
-    OUT_ROOT, 
-    ROOT, 
-    parse_findings, 
-    parse_excluded_tag
-)
+from common import FILE_REF_RE, OUT_ROOT, ROOT, parse_excluded_tag, parse_findings
 from db_validate import validate_params
 
 SCHEMA_VERSION = 16
