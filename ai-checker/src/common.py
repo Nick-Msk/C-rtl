@@ -373,26 +373,37 @@ def resolve_path(token: str, project: Path) -> Path | None:
 
 
 def gather_files(project: Path, *,
-                 exclude_dirs: list[str] | None = None) -> list[Path]:
-    """All source files of a project (check.py use).
-    exclude_dirs: directory names to skip (e.g., ['test', 'build'])."""
-    
+                 exclude_dirs: list[str] | None = None,
+                 exts: list[str] | None = None) -> list[Path]:
+    """Every source file of a project: full recursive scan filtered
+    by extension (check.extensions). No hardcoded subdirs — the
+    project layout is whatever it is. Hidden dirs and exclude_dirs
+    components are skipped."""
     exclude = set(exclude_dirs or [])
-    subs = ["include", "src", "test"]
+    want = {e.lower() for e in (exts or [".c", ".h"])}
     files: list[Path] = []
-    for sub in subs:
-        d = project / sub
-        if not d.is_dir():
+    for f in sorted(project.rglob("*")):
+        if not f.is_file() or f.suffix.lower() not in want:
             continue
-        if sub in exclude:
+        rel = f.relative_to(project)
+        if any(part in exclude or part.startswith(".")
+               for part in rel.parts):
             continue
-        for f in sorted(d.rglob("*")):
-            if f.is_file() and f.suffix.lower() in SRC_EXTS:
-                # Skip if any parent directory is excluded
-                if any(part in exclude for part in f.parts):
-                    continue
-                files.append(f)
+        files.append(f)
     return files
+
+
+def excluded_tag(dirs: list[str]) -> str:
+    """Report-name suffix for a scoped review: '_excluded_test+build'."""
+    return "_excluded_" + "+".join(sorted(dirs)) if dirs else ""
+
+
+def parse_excluded_tag(stem: str) -> list[str]:
+    if "_excluded_" in stem:
+        return stem.split("_excluded_", 1)[1].split("+")
+    if stem.endswith("_notest"):        # pre-migration reports
+        return ["test"]
+    return []
 
 
 def gather_context_files(finding: dict, project: Path) -> list[Path]:

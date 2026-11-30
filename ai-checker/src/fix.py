@@ -43,6 +43,7 @@ from common import (
     discover_projects,
     gather_context_files,
     iter_findings,
+    parse_excluded_tag,
     rel_display,
     release_lock,
     rotate_reports,
@@ -402,10 +403,11 @@ def make_diff(edits: list[tuple[Path, str, str, int]]) -> str:
 def _ensure_baseline(report_path: Path, project: Path) -> None:
     """Materialize the check report into the DB before any status read."""
 
-    kind = ("file" if report_path.parent.name == "_files"
-            else "notest" if report_path.stem.endswith("_notest") else "full")
+    excl = parse_excluded_tag(report_path.stem)
+    kind = "file" if report_path.parent.name == "_files" else "full"
     try:
-        db.ensure_report(report_path, project=project.name, kind=kind)
+        db.ensure_report(report_path, project=project.name, kind=kind,
+                     excluded_dirs=",".join(excl))
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: cannot adopt report into db: {exc}", file=sys.stderr)
     
@@ -1274,13 +1276,12 @@ def _process_project(label: str, report_path: Path, project: Path,
 
     kind = db.report_kind(report_path) or (
         "excluded" if "_excluded_" in report_path.name else "full")
-    mode = db.get_param("fix", "include_tests", "auto")
-    ctx["include_tests"] = (True if mode == "always"
-                            else False if mode == "never"
-                            else kind != "notest")
-    if not ctx["include_tests"]:
-        print(f"  context: report kind={kind} → test/ excluded "
-              f"from whole-project fallback", file=sys.stderr)
+    
+    ctx["exclude_dirs"] = db.report_excluded(report_path)
+    if ctx["exclude_dirs"]:
+        print(f"  context: report excludes "
+              f"{', '.join(ctx['exclude_dirs'])} → whole-project "
+              f"fallback skips them", file=sys.stderr)
 
     info = db.report_base(report_path) or {}
     refresh = bool(getattr(args, "refetch", False)

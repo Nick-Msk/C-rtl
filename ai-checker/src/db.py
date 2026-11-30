@@ -16,7 +16,13 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from common import FILE_REF_RE, OUT_ROOT, ROOT, parse_findings
+from common import (
+    FILE_REF_RE, 
+    OUT_ROOT, 
+    ROOT, 
+    parse_findings, 
+    parse_excluded_tag
+)
 from db_validate import validate_params
 
 SCHEMA_VERSION = 16
@@ -36,6 +42,7 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("check", "carry_statuses"):    "rejected,no-action",
     ("check", "carry_similarity"):  0.80,
     ("check", "suppress_hint"):     True,
+    ("check", "extensions"):       ".c,.h",  # "source extensions reviewed by ai-check (comma-separated)"),
     ("fix",   "max_source_chars"):  100_000,
     ("fix",   "default_limit"):     50,
     ("fix",   "max_diff_lines"):    20,
@@ -208,6 +215,19 @@ def _schema_sql() -> str:
 
 def _now_iso() -> str:
     return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+
+def check_extensions() -> list[str]:
+    raw = get_param("check", "extensions", ".c,.h")
+    return [e.strip().lower() for e in raw.split(",") if e.strip()]
+
+
+def report_excluded(report_path) -> list[str]:
+    with connect() as con:
+        row = con.execute("SELECT excluded_dirs FROM report WHERE path = ?",
+                          (_rel(report_path),)).fetchone()
+    if row and row["excluded_dirs"]:
+        return row["excluded_dirs"].split(",")
+    return parse_excluded_tag(report_path.stem)   # not ingested yet
 
 def status_proposals(status: str, project: str = "", keys: str = "") -> str:
     """English next-step guidance for a status, with <project>/<keys>

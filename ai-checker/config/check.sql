@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS report (
     run_id              INTEGER REFERENCES llmruns(runid),
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     project             TEXT NOT NULL,
+    excluded_dirs       TEXT NOT NULL DEFAULT '',
     path                TEXT NOT NULL UNIQUE,
     base_sha            TEXT NOT NULL REFERENCES base_commit(sha),
     model               TEXT,

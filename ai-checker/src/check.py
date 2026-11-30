@@ -21,6 +21,7 @@ from common import (
     ROOT,
     acquire_lock,
     discover_projects,
+    excluded_tag,
     gather_files,
     lang_of,
     parse_findings,
@@ -479,9 +480,8 @@ def _build_ctx(name: str, args, model: str, state: dict) -> dict:
     """Per-project accumulator. Report paths are pure path math here —
     no directory is created until _process_project decides to write."""
 
-    tag = ""
-    if args.exclude_dir and not args.file:
-        tag = "_excluded_" + "_".join(sorted(args.exclude_dir))
+    tag = excluded_tag(sorted(set(args.exclude_dir))) if not args.file else ""
+
     prefix = f"{state['runid']}_{state['ts']}"
 
     if args.file:
@@ -560,12 +560,14 @@ def _stream_chunk(args, chunk, i: int, n: int,
 def _ingest_and_write(ctx: dict, state: dict, args, runid: int,
                       total_dur: float) -> None:
     """Parse findings -> DB, write the .md, rotate older reports."""
+
     body_text = renumber_findings("".join(ctx["body"]))
     header = format_header_md(ctx["name"], ctx["model"], args.base_url,
                               ctx["started"], total_dur,
                               ctx["chunk_durs"], ctx["usage"],
                               state["sysinfo"])
-    kind = "file" if args.file else ("excluded" if args.exclude_dir else "full")
+    
+    kind = "file" if args.file else "full"
 
     try:
         findings = parse_findings(body_text)
@@ -680,8 +682,9 @@ def _process_project(name: str, files: list[Path], args,
         print(f"[ai-checker] warn: volume stats write failed: {exc}",
               file=sys.stderr)
 
-    if args.no_tests and not args.file:
-        print(f"[ai-checker] {name}: --no-tests, test/ excluded",
+    if args.exclude_dir:
+        print(f"[ai-checker] {name}: excluded dirs: "
+              f"{', '.join(sorted(set(args.exclude_dir)))}",
               file=sys.stderr)
     print(f"[ai-checker] {name}: {len(files)} files, "
           f"{len(chunks)} chunk(s) -> {ctx['report_rel']}", file=sys.stderr)
