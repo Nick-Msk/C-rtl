@@ -149,7 +149,13 @@ fs2arr_clean(fs2array *a, size_t from, size_t to) {
     if (to >= a->hwm)
         fs2arr_synchwm(a);
 
-    a->count -= freed;
+    if (freed > a->count) {
+        logsimple("fs2arr_clean: freed %zu > count %zu (invariant violated), clamping",
+            freed, a->count);
+        a->count = 0;
+    } else {
+        a->count -= freed;
+    }
     logsimple("fs2arr_clean [%zu, %zu): %zu freed, hwm=%zu count=%zu", 
         from, to, freed, a->hwm, a->count);
     return freed;
