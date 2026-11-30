@@ -11,6 +11,7 @@ import tracker_common
 from common import OUT_ROOT, rel_display
 from report import fmt_dur
 
+
 def cmd_stats(project: str | None, as_json: bool) -> int:
     limit = int(db.get_param("stats", "count", 5))
     projs = [project] if project else sorted(db.known_projects())

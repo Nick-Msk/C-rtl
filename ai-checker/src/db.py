@@ -1584,7 +1584,7 @@ def project_tokens_by_baseline(project: str, limit: int) -> list[dict]:
     report set + every fix run chained to it via baseline_runid.
     Fix runs with NULL baseline_runid (pre-migration) belong to no
     bucket and show only in ai-runs — expected, not a loss."""
-    
+
     out: list[dict] = []
     with connect() as con:
         cols = {r["name"] for r in con.execute("PRAGMA table_info(llmruns)")}
