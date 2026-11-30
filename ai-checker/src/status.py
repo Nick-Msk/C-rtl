@@ -224,7 +224,9 @@ def _print_tokens(project: str) -> None:
         return
     print()
     print(_tokens_line("check", t["check"]))
-    print(_tokens_line(f"fix ({t['fix']['runs']} runs)", t["fix"]))
+    fx = t["fix"]
+    print(_tokens_line(f"fix ({fx['runs']} runs)", fx)
+          if fx else _tokens_line("fix", None))
 
 
 def cmd_unmerged(project: str | None, as_json: bool) -> int:
