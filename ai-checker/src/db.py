@@ -186,6 +186,13 @@ def _now_iso() -> str:
     return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
 
 
+def report_kind(report_path) -> str:
+    with connect() as con:
+        row = con.execute("SELECT kind FROM report WHERE path = ?",
+                          (_rel(report_path),)).fetchone()
+    return (row["kind"] if row else "") or ""
+
+
 def ensure_report(report_path: Path | str, *, project: str,
                   kind: str = "full", model: str | None = None) -> int | None:
     """Make sure an on-disk report has a row in the DB; adopt it if not.

@@ -256,6 +256,32 @@ def _retry_edits(finding: dict, project: Path,
         parsed.append((p, e))
     return parsed, None
 
+
+def _retry_model(args, ctx: dict) -> str | None:
+    """Model for post-verify retries. A cached-commit run never called
+    the LLM for classification, so ctx['model'] == '(cached)' — but the
+    endpoint is up, and this is exactly the case retries exist for.
+    Resolved once per run; None if the server is unreachable."""
+    if "retry_model" in ctx:
+        return ctx["retry_model"]
+    m = ctx.get("model") or ""
+    if m and m != "(cached)":
+        ctx["retry_model"] = m
+        return m
+    if emulate.enabled():
+        ctx["retry_model"] = None      # fixtures have no rebuild answers
+        return None
+    try:
+        llm.check_health(args.base_url)
+        m = llm.resolve_model(args.base_url, args.model)
+        db.llmrun_set_model(ctx["fix_runid"], m)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
+        print(f"  warn: retry model unavailable: {exc}", file=sys.stderr)
+        m = None
+    ctx["retry_model"] = m
+    return m
+
+
 def latest_report_for_project(proj: str) -> Path | None:
     d = OUT_ROOT / proj
     if not d.is_dir():
@@ -985,6 +1011,7 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
     This is the ONLY place where dry-run/commit/reject logic lives,
     so cached and LLM outcomes cannot diverge.
     """
+
     parsed = outcome["edits"]
     reason = outcome["reason"]
     explanation = outcome["explanation"]
@@ -1051,8 +1078,8 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
               else None)
 
     retries = int(db.get_param("llm", "retry_rebuild_count", 2))
-    model = ctx["model"]
-    can_retry = bool(model) and model != "(cached)"
+    #model = ctx["model"]
+    #can_retry = bool(model) and model != "(cached)"
     try:
         for attempt in range(retries + 1):
             triples = [(p, e["old_snippet"], e["new_snippet"])
@@ -1066,13 +1093,17 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
             except RuntimeError as exc:
                 msg = str(exc)
                 first = msg.splitlines()[0] if msg else ""
-                if (attempt >= retries or not can_retry
+                if (attempt >= retries
                         or not first.startswith(f"test-{project.name} failed")):
+                    raise
+                rmodel = _retry_model(args, ctx)
+                if not rmodel:
                     raise
                 print(f"  retry {attempt + 1}/{retries}: tests failed, "
                       f"re-asking model", file=sys.stderr)
                 fixed, subj, err = _retry_edits(finding, project, edits, msg,
-                                                args, model, ctx)
+                                                args, rmodel, ctx)
+                
                 if err:
                     raise RuntimeError(f"{msg}\nretry {attempt + 1}: {err}")
                 # пересобираем ВСЮ бухгалтерию под новый патч
@@ -1094,11 +1125,15 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
                 for line in diff.splitlines():
                     print(f"    {line}")
     except RuntimeError as exc:
-        print(f"  SKIP: {exc}")
-        skipped.append(f"{full_key}: {exc}")
+        msg = str(exc)
+        print(f"  SKIP: {msg}")
+        skipped.append(f"{full_key}: {msg}")
+        reason = f"commit/verify failed: {msg.splitlines()[0]}"
+        detail = _verify_error_excerpt(msg)
+        if detail:
+            reason += "\n" + detail
         _db_set(report_path, finding, db.STATUS_FAILED,
-                actor=db_status.ACT_COMMIT,
-                reason=f"commit/verify failed: {str(exc).splitlines()[0]}")
+                actor=db_status.ACT_COMMIT, reason=reason)
         return
 
     print(f"  COMMITTED {sha}  {branch}  {', '.join(files)}")
@@ -1134,6 +1169,15 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
                            reason, 
                            explanation, 
                            diff)
+
+def _verify_error_excerpt(msg: str, limit: int = 12) -> str:
+    """Diagnostic lines only: the first line of a verify failure is
+    just 'test-<proj> failed:' and carries no information."""
+    keep = [ln for ln in msg.splitlines()
+            if " error:" in ln or "Assertion" in ln
+            or ln.startswith("FAILED")]
+    return "\n".join(keep[:limit])
+
     
 def _handle_finding(idx: int, total: int, finding: dict,
                     project: Path, report_path: Path, files: list[Path],
@@ -1405,6 +1449,16 @@ def _process_project(label: str, report_path: Path, project: Path,
               file=sys.stderr)
         report_runid = 0
     ctx["check_runid"] = report_runid or 0
+
+    kind = db.report_kind(report_path) or (
+        "notest" if "_notest" in report_path.name else "full")
+    mode = db.get_param("fix", "include_tests", "auto")
+    ctx["include_tests"] = (True if mode == "always"
+                            else False if mode == "never"
+                            else kind != "notest")
+    if not ctx["include_tests"]:
+        print(f"  context: report kind={kind} → test/ excluded "
+              f"from whole-project fallback", file=sys.stderr)
 
     info = db.report_base(report_path) or {}
     refresh = bool(getattr(args, "refetch", False)

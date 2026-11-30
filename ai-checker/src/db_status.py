@@ -51,6 +51,8 @@ TRANSITIONS: list[tuple[str, str, str, str]] = [
     # commit (apply)
     (db.STATUS_PROPOSED, ACT_COMMIT,    db.STATUS_FIXED,        "successful commit of a proposal"),
     (db.STATUS_PROPOSED, ACT_COMMIT,    db.STATUS_FAILED,       "commit failed"),
+    (db.STATUS_FAILED,   ACT_COMMIT,    db.STATUS_FIXED,        "retry commit of a cached proposal after a transient verify failure"),
+    (db.STATUS_FAILED,   ACT_COMMIT,    db.STATUS_FAILED,       "retry commit failed again"),
     # propose (force over refusal) — FIXED достигается шагом commit, не тут
     (db.STATUS_ANALYZE,   ACT_PROPOSE,  db.STATUS_PROPOSED,     "forced patch for a non-local finding"),
     (db.STATUS_ANALYZE,   ACT_PROPOSE,  db.STATUS_FAILED,       "forced proposal failed validation"),
