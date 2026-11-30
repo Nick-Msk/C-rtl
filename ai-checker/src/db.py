@@ -63,7 +63,7 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("track", "gitea_labels"):      "",
     ("track", "gitea_dry_run"):     True,
     ("track", "autoupload"):        False,   # ai-check auto-pushes at end; ai-push ignores this
-    ("stats", "count", "5"):        "how many recent baselines ai-stat-<proj> shows (newest first)",
+    ("stats", "count"):             "5", #"how many recent baselines ai-stat-<proj> shows (newest first)",
 }
 
 
