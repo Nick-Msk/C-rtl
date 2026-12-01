@@ -1481,8 +1481,7 @@ def _run(args, jobs: list[tuple[str, Path, Path]]) -> tuple[int, dict]:
             report_runid = 0
 
         runid = db.llmrun_start(
-            kind="proposal" if getattr(args, "propose", False) else "fix",
-            url=args.base_url,
+            kind="fix", actor=actor, url=args.base_url,
             name=label if actor != db_status.ACT_COMMIT
             else f"{label} (cached)")
 
