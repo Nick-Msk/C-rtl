@@ -241,8 +241,11 @@ def report_kind(report_path) -> str:
     return (row["kind"] if row else "") or ""
 
 
-def ensure_report(report_path: Path | str, *, project: str,
-                  kind: str = "full", model: str | None = None) -> int | None:
+def ensure_report(report_path: Path | str, *, 
+                  project: str,
+                  kind: str = "full", 
+                  model: str | None = None,
+                  excluded_dirs: str = "") -> int | None:
     """Make sure an on-disk report has a row in the DB; adopt it if not.
 
     Reports outlive the DB: 'make clean' keeps them, a schema bump may
@@ -256,6 +259,7 @@ def ensure_report(report_path: Path | str, *, project: str,
 
     Returns report.run_id, or None if the report could not be adopted.
     """
+
     rel = _rel(report_path)
     if report_id_by_path(report_path) is not None:
         return report_runid(report_path)
@@ -288,9 +292,15 @@ def ensure_report(report_path: Path | str, *, project: str,
             "VALUES ('check', '(adopted)', ?, ?, ?, 'ok', 0, 0, 0)",
             (model, ts, ts)).lastrowid
 
-    ingest_report(project=project, report_path=p, model=model,
-                  kind=kind, started=started, duration_s=None,
-                  findings=findings, runid=runid)
+    ingest_report(project=project, 
+                  report_path=p, 
+                  model=model,
+                  kind=kind, 
+                  started=started, 
+                  duration_s=None,
+                  findings=findings, 
+                  runid=runid,
+                  excluded_dirs=excluded_dirs)
     print(f"[ai-checker] db: adopted {rel} "
           f"({len(findings)} issue(s), runid={runid})",
           file=sys.stderr)
