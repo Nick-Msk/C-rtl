@@ -41,6 +41,7 @@ from common import (
     acquire_lock,
     allowed_top_dirs,
     discover_projects,
+    gather_context_files,
     gather_files,
     iter_findings,
     parse_excluded_tag,
@@ -1280,6 +1281,17 @@ def _process_project(label: str, report_path: Path, project: Path,
     except Exception as exc:  # noqa: BLE001
         print(f"[ai-fixer] warn: volume stats write failed: {exc}",
               file=sys.stderr)
+
+    for idx, finding in enumerate(findings, 1):
+        t_finding = time.perf_counter()
+        files = gather_context_files(finding, project,
+                                     exclude_dirs=ctx["exclude_dirs"],
+                                     exts=db.check_extensions())
+        _handle_finding(idx, len(findings), finding, project,
+                        report_path, files, args, model, ctx,
+                        applied, skipped, needs_review)
+        ctx["finding_durs"].append(time.perf_counter() - t_finding)
+        
     dt = time.perf_counter() - t0
 
     merge_usage(state["all_usage"], ctx["usage"])
