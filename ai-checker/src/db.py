@@ -196,6 +196,25 @@ _IDENT_RE       = re.compile(r"[A-Za-z_]\w*")
 
 _schema_cache: str | None = None
 
+_TOKENS_AGG = (
+    "COUNT(*) AS runs, "
+    "COUNT(CASE WHEN requests > 0 THEN 1 END) AS successful_runs, "
+    "COALESCE(SUM(in_tokens), 0) AS in_tokens, "
+    "COALESCE(SUM(out_tokens), 0) AS out_tokens, "
+    "COALESCE(SUM(origin_chars), 0) AS origin_chars, "
+    "COALESCE(SUM(origin_lines), 0) AS origin_lines, "
+    "COALESCE(SUM(processed_chars), 0) AS processed_chars, "
+    "COALESCE(SUM(processed_lines), 0) AS processed_lines, "
+    "CAST(COALESCE(SUM((julianday(end_time) - julianday(start_time)) "
+    "     * 86400), 0) AS INT) AS secs")
+
+
+def _tokens_bucket(con, where: str, params: tuple) -> dict | None:
+    row = con.execute(f"SELECT {_TOKENS_AGG} FROM llmruns WHERE {where}",
+                      params).fetchone()
+    return dict(row) if row and row["runs"] else None
+
+
 def _schema_sql() -> str:
     """Load schema from config/check.sql. Cached after first read.
 
@@ -1188,7 +1207,10 @@ def list_issues(project: str | None = None,
         out.append(d)
     return out
 
-def llmrun_start(kind: str, url: str, name: str = "") -> int:
+def llmrun_start(kind: str, 
+                 url: str, 
+                 name: str = "",
+                 actor: str | None = None) -> int:
     """Insert a new 'running' row, return runid."""
     if kind not in ("check", "fix"):
         raise ValueError(f"unknown kind {kind!r}")
@@ -1622,15 +1644,18 @@ def project_tokens_by_baseline(project: str, limit: int) -> list[dict]:
             "AND run_id IS NOT NULL ORDER BY run_id DESC LIMIT ?",
             (project, limit))]
         for rid in rids:
-            base = con.execute(
-                _TOKENS_SELECT + "WHERE kind = 'check' AND runid = ?",
-                (rid,)).fetchone()
-            fx = con.execute(
-                _TOKENS_SELECT + "WHERE kind = 'fix' AND baseline_runid = ?",
-            (rid,)).fetchone()
-            out.append({"runid": rid,
-                        "check": dict(base) if base and base["runs"] else None,
-                        "fix": dict(fx) if fx and fx["runs"] else None})
+            out.append({
+                "runid": rid,
+                "check": _tokens_bucket(
+                    con, "kind = 'check' AND runid = ?", (rid,)),
+                "fix": _tokens_bucket(
+                    con, "kind = 'fix' AND baseline_runid = ? "
+                         "AND (actor IS NULL OR actor <> 'propose')", (rid,)),
+                "proposal": _tokens_bucket(
+                    con, "kind = 'fix' AND baseline_runid = ? "
+                         "AND actor = 'propose'", (rid,)),
+            })
+        
     return out
 
 

@@ -30,13 +30,12 @@ def cmd_stats(project: str | None, as_json: bool) -> int:
         if multi:
             print(f"== {p} ==")
         for b in data[p]:
-            cline = _tokens_line("check", b["check"])
-            fline = (_tokens_line(f"fix ({b['fix']['runs']} runs)", b["fix"])
-                     if b["fix"] else _tokens_line("fix", None))
-            print(f"baseline: {b['runid']}"
-                  .center(max(len(cline), len(fline))))
-            print(cline)
-            print(fline)
+            lines = [_tokens_line("check", b["check"]),
+                     _bucket_line("fix", b.get("fix")),
+                     _bucket_line("proposal", b.get("proposal"))]
+            print(f"baseline: {b['runid']}".center(max(map(len, lines))))
+            for ln in lines:
+                print(ln)
             print()
     return 0
 
@@ -207,15 +206,26 @@ def _unmerged_rows(project: str | None) -> list[dict]:
 def _tokens_line(tag: str, d: dict | None) -> str:
     label = f"{tag}:"
     if not d or not d.get("runs"):
-        return f"{label:<14} -"
+        return f"{label:<24} -"
     secs = d.get("secs") or 0
     i, o = d["in_tokens"], d["out_tokens"]
     t = fmt_dur(secs) if secs else "-"
     rate = f"{(i + o) / secs:,.0f} tok/s" if secs else "-"
-    return (f"{label:<14} {t:>10}, "
+    return (f"{label:<24} {t:>10}, "
             f"{d['origin_chars']:>11,} ch / {d['origin_lines']:>8,} ln incoming, "
             f"{d['processed_chars']:>11,} ch / {d['processed_lines']:>8,} ln processed, "
             f"{i:>10,} in / {o:>9,} out / {rate:>9}")
+
+
+def _bucket_line(tag: str, d: dict | None) -> str:
+    """fix/proposal: 'N runs', or 'active/total runs' when some
+    attempts never reached the model."""
+    if not d:
+        return _tokens_line(tag, None)
+    ok, total = d.get("successful_runs", d["runs"]), d["runs"]
+    label = (f"{tag} ({ok}/{total} runs)" if ok < total
+             else f"{tag} ({ok} runs)")
+    return _tokens_line(label, d)
 
 
 def _print_tokens(project: str) -> None:
@@ -224,19 +234,8 @@ def _print_tokens(project: str) -> None:
         return
     print()
     print(_tokens_line("check", t["check"]))
-    fx = t["fix"]
-    if fx:
-        successful = fx.get("successful_runs", fx["runs"])
-        total = fx["runs"]
-        if successful == 0 and total > 0:
-            print(_tokens_line(f"fix (0/{total} runs)", None))
-        else:
-            label = (f"fix ({successful}/{total} runs)" if successful < total
-                 else f"fix ({successful} runs)")
-            print(_tokens_line(label, fx))
-            # print(_tokens_line(f"fix ({successful} runs)", fx))
-    else:
-        print(_tokens_line("fix", None))
+    print(_bucket_line("fix", t.get("fix")))
+    print(_bucket_line("proposal", t.get("proposal")))
 
 
 def cmd_unmerged(project: str | None, as_json: bool) -> int:
@@ -272,10 +271,10 @@ def cmd_unmerged(project: str | None, as_json: bool) -> int:
     #         print(f"  ... and {len(pending) - 5} more")
     return 0
 
+
 def cmd_tokens(project: str | None, as_json: bool) -> int:
     projs = [project] if project else db.known_projects()
     data = {p: t for p in projs if (t := db.project_tokens(p))}
-
     if as_json:
         print(json.dumps(data, indent=2, ensure_ascii=False))
         return 0
@@ -283,15 +282,24 @@ def cmd_tokens(project: str | None, as_json: bool) -> int:
         print("no token data (llmruns.baseline_runid missing or empty)",
               file=sys.stderr)
         return 0
-    print(f"{'project':<10} {'check run':>10} {'in':>12} {'out':>10}   "
-          f"{'fix runs':>8} {'in':>12} {'out':>10}")
+
+    def g(d, k):
+        return d[k] if d else 0
+
+    print(f"{'project':<10} {'check':>8} {'in':>10} {'out':>9}   "
+          f"{'fix':>6} {'in':>10} {'out':>9}   "
+          f"{'prop':>6} {'in':>10} {'out':>9}")
     for p, t in sorted(data.items()):
-        c, f = t["check"], t["fix"]
-        print(f"{p:<10} {('#' + str(c['runid'])) if c else '-':>10} "
-              f"{c['in_tokens'] if c else 0:>12,} "
-              f"{c['out_tokens'] if c else 0:>10,}   "
-              f"{f['n']:>8} {f['i']:>12,} {f['o']:>10,}")
+        c, f, pr = t.get("check"), t.get("fix"), t.get("proposal")
+        print(f"{p:<10} "
+              f"{('#' + str(c['runid'])) if c else '-':>8} "
+              f"{g(c, 'in_tokens'):>10,} {g(c, 'out_tokens'):>9,}   "
+              f"{g(f, 'runs'):>6} {g(f, 'in_tokens'):>10,} "
+              f"{g(f, 'out_tokens'):>9,}   "
+              f"{g(pr, 'runs'):>6} {g(pr, 'in_tokens'):>10,} "
+              f"{g(pr, 'out_tokens'):>9,}")
     return 0
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()

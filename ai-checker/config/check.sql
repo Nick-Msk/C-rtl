@@ -24,9 +24,18 @@ CREATE TABLE IF NOT EXISTS base_commit (
     first_dt    TEXT NOT NULL
 );
 
+-- Actors: specific operations (pipeline step / Python method)
+-- that transition an issue between statuses. Excludes ai-check,
+-- which creates 'added' directly (INSERT) rather than performing a transition.
+CREATE TABLE actors (
+    name  TEXT PRIMARY KEY,
+    descr TEXT
+);
+
 CREATE TABLE IF NOT EXISTS llmruns (
     runid           INTEGER PRIMARY KEY AUTOINCREMENT,
     kind            TEXT NOT NULL CHECK (kind IN ('check','fix')),
+    actor           TEXT REFERENCES actors(name),  -- NULL = check run, no actor
     url             TEXT NOT NULL,
     name            TEXT,
     start_time      TEXT NOT NULL,
@@ -135,13 +144,6 @@ CREATE TABLE IF NOT EXISTS params (
     PRIMARY KEY (module, name)
 );
 
--- Actors: specific operations (pipeline step / Python method)
--- that transition an issue between statuses. Excludes ai-check,
--- which creates 'added' directly (INSERT) rather than performing a transition.
-CREATE TABLE actors (
-    name  TEXT PRIMARY KEY,
-    descr TEXT
-);
 
 -- Valid transitions. Step eligibility =
 --   SELECT DISTINCT status WHERE actor = ? AND allowed = 'y'.
