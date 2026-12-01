@@ -227,10 +227,24 @@ fs2_techdump_emergency(const fs2 *restrict s, const char *restrict name) {
     static _Thread_local char     path[FS2_DUMP_FILE_MAX_SIZE];
     static _Thread_local unsigned seq  = 0;
 
-    /* 1. Choose directory: FS2_DUMP_DIR > TMPDIR > /tmp */
+    /* 1. Choose directory: FS2_DUMP_DIR > TMPDIR > /tmp.
+     * Copy to local buffer: getenv is not thread-safe per C11; a concurrent
+     * setenv/putenv could invalidate the returned pointer mid-use. */
+    char     dirbuf[256] = "/tmp";
     const char *dir = getenv("FS2_DUMP_DIR");
-    if (!dir || !*dir) dir = getenv("TMPDIR");
-    if (!dir || !*dir) dir = "/tmp";
+    if (dir && *dir) {
+        size_t dl = strlen(dir);
+        if (dl >= sizeof dirbuf) dl = sizeof dirbuf - 1;
+        memcpy(dirbuf, dir, dl);
+        dirbuf[dl] = '\0';
+        dir = dirbuf;
+    } else if ((dir = getenv("TMPDIR")) && *dir) {
+        size_t dl = strlen(dir);
+        if (dl >= sizeof dirbuf) dl = sizeof dirbuf - 1;
+        memcpy(dirbuf, dir, dl);
+        dirbuf[dl] = '\0';
+        dir = dirbuf;
+    }
 
     /* 2. Sanitize name -> [A-Za-z0-9._-], everything else -> '_' */
     char safe[64] = "unnamed";
