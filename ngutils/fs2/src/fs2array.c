@@ -49,7 +49,7 @@ fs2arr_reserve(fs2array *a, size_t need) {
 
     if (need <= a->size)
         return logsimpleret(a->arr, 
-            "No need to realloc %zu > %zu", a->size, need);        
+            "No need to realloc: size %zu >= need %zu", a->size, need);        
 
     size_t newsz = need < FS2_MIN_ALLOC? FS2_MIN_ALLOC: need;
 
