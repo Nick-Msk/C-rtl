@@ -320,13 +320,15 @@ def validate_edits_propose(edits: list[dict], project: Path
         parsed.append((p, e))
     return parsed, None
 
-def validate_edits(edits: list[dict], project: Path,
+def validate_edits(edits: list[dict], 
+                   project: Path,
                    max_diff_lines: int = MAX_DIFF_LINES
                    ) -> tuple[list[tuple[Path, dict]] | None, str | None]:
     """Strict validation for the automatic fix path: 1 or 2 edits,
     two only as a paired .c/.h. Propose mode does NOT use this —
     it has validate_edits_propose() with no locality rails.
     """
+
     if not edits:
         return None, "no edits"
     if len(edits) > 2:
@@ -358,12 +360,17 @@ def validate_edits(edits: list[dict], project: Path,
         expected = int(e.get("count", 1))
         if expected < 1:
             return None, f"{rel}: count={expected}, must be >= 1"
+        
         n = src.count(old)
         if n != expected:
-            return None, (f"{rel}: old_snippet appears {n} times, "
-                          f"expected {expected}")
+            msg = f"{rel}: old_snippet appears {n} times, expected {expected}"
+            if n == 0:
+                msg += f"\n{_snippet_mismatch_detail(old, src)}"
+            return None, msg
+        
         if old == new:
             return None, f"{rel}: old_snippet == new_snippet"
+        
         old_h = {h for line in old.splitlines()
                  if (h := extract_function_header(line))}
         new_h = {h for line in new.splitlines()
