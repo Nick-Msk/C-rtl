@@ -8,11 +8,11 @@ Reconciliation runs first so a hand-merged branch is never re-merged.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 
 import db
 import gitutil
-import re
 from common import acquire_lock, release_lock
 
 

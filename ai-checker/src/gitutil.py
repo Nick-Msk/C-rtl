@@ -804,8 +804,8 @@ def merged_ref(fix_commit: str, base: str = "master",
         try:
             if is_ancestor(fix_commit, ref):
                 return ref
-        except Exception:  # noqa: BLE001
-            continue
+        except Exception as e:  # noqa: BLE001
+            print("Failed to check if %s is an ancestor of %s: %s", fix_commit, ref, e, file=sys.stderr)
     return None
 
 
