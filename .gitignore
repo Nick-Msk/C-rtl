@@ -28,4 +28,6 @@ reports/
 mergearea/
 #gitea
 GITEA_TOKEN
+#docker
+.docker-image-stamp
 

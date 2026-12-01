@@ -194,6 +194,10 @@ check-docker:
 build-docker: check-docker
 	$(DOCKER) build -f Dockerfile.dev -t $(DOCKER_IMAGE) .
 
+.docker-image-stamp: Dockerfile.dev | check-docker
+	$(DOCKER) build -f Dockerfile.dev -t $(DOCKER_IMAGE) .
+	@touch $@
+
 # Shared recipe for docker-based test runs.
 #
 # $(1) build dir label (appears in echo)
