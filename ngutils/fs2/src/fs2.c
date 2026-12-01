@@ -485,7 +485,7 @@ fs2_shrink(fs2 *s) {
  *
  * Frees whatever @p dst previously held (if ALLOC). After the call:
  * - @p dst   owns the former source buffer/pointer.
- * - @p src   is reset to FS2() (ALLOC, v=NULL), preserving its BODYALLOC.
+ * - @p src   is reset to FS2EMPTY (STATIC, v=""), preserving its BODYALLOC.
  *
  * The BODYALLOC flag of each side is independent and preserved.
  *
