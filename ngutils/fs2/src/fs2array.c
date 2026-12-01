@@ -124,7 +124,7 @@ fs2arr_synchwm(fs2array *a) {
 
     while (a->hwm > 0 && fs2_is_hole(&a->arr[a->hwm - 1]))
         a->hwm--;
-    return logsimpleret(a->hwm, "Hwn synced to %zu", a->hwm);
+    return logsimpleret(a->hwm, "Hwm synced to %zu", a->hwm);
 }
 
 size_t
@@ -181,7 +181,7 @@ fs2arr_shrink(fs2array *a) {
 
     if (a->hwm == a->size)
         return logsimpleret(true, 
-            "hwn equal size %zu, nothing to free", a->size);                        /* already tight */
+            "hwm equal size %zu, nothing to free", a->size);                        /* already tight */
 
     /* hwm == 0 (no live region, or synchwm already trimmed).
      * realloc(arr, 0) is impl-defined — free explicitly to get canonical. */
