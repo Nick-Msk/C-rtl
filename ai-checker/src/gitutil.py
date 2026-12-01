@@ -774,6 +774,55 @@ def delete_branch(name: str, force: bool = False) -> bool:
     git("branch", "-D" if force else "-d", name, check=False)
     return not branch_exists(name)
 
+
+def fetch_base(base: str = "master") -> str | None:
+    """Best-effort fetch of the remote `base` tracks; returns the
+    upstream ref ('origin/master') or None. Never raises: offline
+    means sync falls back to local refs, as before."""
+    try:
+        up = git("rev-parse", "--abbrev-ref",
+                 f"{base}@{{upstream}}").stdout.strip()
+    except Exception:  # noqa: BLE001
+        return None
+    if not up or "/" not in up:
+        return None
+    try:
+        git("fetch", "--quiet", up.split("/", 1)[0])
+    except Exception as exc:  # noqa: BLE001
+        print(f"[ai-merge] warn: fetch failed ({exc}); "
+              f"checking local refs only", file=sys.stderr)
+    return up
+
+
+def merged_ref(fix_commit: str, base: str = "master",
+               upstream: str | None = None) -> str | None:
+    """Which ref already contains the fix: local base first, then
+    its upstream. None = still pending everywhere we can see."""
+    for ref in (base, upstream):
+        if not ref:
+            continue
+        try:
+            if is_ancestor(fix_commit, ref):
+                return ref
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def merge_info(fix_commit: str, ref: str) -> tuple[str, str]:
+    """(merge_sha, full message) of the commit that brought the fix
+    into ref. Oldest merge on the ancestry path = the introducing
+    merge; ff/direct commits fall back to the fix commit itself."""
+    try:
+        merges = git("rev-list", "--ancestry-path", "--merges",
+                     f"{fix_commit}..{ref}").stdout.split()
+    except Exception:  # noqa: BLE001
+        merges = []
+    sha = merges[-1] if merges else fix_commit
+    msg = git("log", "-1", "--format=%B", sha).stdout.strip()
+    return sha, msg
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="ai-checker git artifacts: branch cleanup and worktree teardown")

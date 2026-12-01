@@ -12,21 +12,27 @@ import sys
 
 import db
 import gitutil
+import re
 from common import acquire_lock, release_lock
 
 
 def _key(r: dict) -> str:
     return f"{r['runid']}/{r['chunk_id']}/{r['local_id']}"
 
-def _notify_merged(r: dict, sha: str, base: str) -> None:
+
+def _notify_merged(r: dict, sha: str, base: str,
+                   msg: str = "", how: str = "ai-merge") -> None:
+    body = (f"Merged into `{base}` as `{sha}` via {how} "
+            f"(ai-checker key `{_key(r)}`).")
+    if msg:
+        quoted = "\n".join(f"> {ln}" for ln in msg.splitlines())
+        body += f"\n\n**Merge commit message:**\n{quoted}\n"
     try:
         import tracker_common
-        tracker_common.close_merged_ticket(
-            r["id"],
-            f"Merged into `{base}` as `{sha}` by ai-merge "
-            f"(ai-checker key `{_key(r)}`).")
+        tracker_common.close_merged_ticket(r["id"], body)
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: tracker close failed: {exc}", file=sys.stderr)
+
 
 def _cleanup_fix(r: dict, br: str, args) -> None:
     """Unmount worktree, then delete branch. Silent when the branch is
@@ -37,6 +43,33 @@ def _cleanup_fix(r: dict, br: str, args) -> None:
         r["project"], r["runid"], r["chunk_id"], r["local_id"]))
     if gitutil.branch_exists(br) and not gitutil.delete_branch(br):
         print(f"  warn: cannot delete branch {br}", file=sys.stderr)
+
+
+def _upstream(base: str) -> str | None:
+    """'origin/master' for a local base that tracks a remote, else None."""
+    res = gitutil.git("rev-parse", "--quiet", "--abbrev-ref",
+                      f"{base}@{{upstream}}", check=False)
+    up = res.stdout.strip() if res.returncode == 0 else ""
+    return up if "/" in up else None
+
+
+def _contains(fix_sha: str, ref: str) -> bool:
+    return gitutil.git("merge-base", "--is-ancestor", fix_sha, ref,
+                       check=False).returncode == 0
+
+
+def _merge_info(fix_sha: str, ref: str) -> tuple[str, str]:
+    """(short sha, full message) of the commit that introduced the fix
+    into ref: oldest merge on the ancestry path; ff/direct → the fix
+    commit itself."""
+    res = gitutil.git("rev-list", "--ancestry-path", "--merges",
+                      f"{fix_sha}..{ref}", check=False)
+    merges = res.stdout.split() if res.returncode == 0 else []
+    sha = merges[-1] if merges else fix_sha
+    short = gitutil.git("rev-parse", "--short", sha).stdout.strip()
+    msg = gitutil.git("log", "-1", "--format=%B", sha).stdout.strip()
+    return short, msg
+
 
 def run(args) -> int:
     rows = db.fixed_issues(args.project, latest_only=args.latest_only)
@@ -56,6 +89,15 @@ def run(args) -> int:
     if base == "HEAD":
         sys.exit("ERROR: detached HEAD, checkout a branch first")
     print(f"[ai-merge] base={base}  {len(rows)} fixed issue(s)")
+
+    upstream = _upstream(base)
+    if upstream and gitutil.git(
+            "fetch", "--quiet", upstream.split("/", 1)[0],
+            check=False).returncode != 0:
+        print("[ai-merge] warn: fetch failed; local refs only",
+              file=sys.stderr)
+        upstream = None
+
     targets = [t.strip() for t in
                db.get_param("fix", "verify_targets",
                             "test-{project},analyze-{project}").split(",")
@@ -80,17 +122,26 @@ def run(args) -> int:
                   f"(commit unreachable — never merged, branch deleted)")
             lost += 1
             continue
-        if gitutil.is_ancestor(fix_sha):
-            head = gitutil.git("rev-parse", "--short", "HEAD").stdout.strip()
+
+        ref = base if _contains(fix_sha, base) else (
+            upstream if upstream and _contains(fix_sha, upstream) else None)
+        if ref is not None:
+            short, msg = _merge_info(fix_sha, ref)
+            pr = re.search(r"Merge pull request #(\d+)", msg)
+            how = f"PR #{pr.group(1)}" if pr else "existing history"
             if not args.dry_run:
-                db.mark_merged(r["id"], head)
+                db.mark_merged(r["id"], short)
                 _cleanup_fix(r, br, args)
-                _notify_merged(r, head, base)
-            print(f"  RECORDED {key}  {fix_sha} already in {base}")
+                _notify_merged(r, short, ref, msg, how)
+            print(f"  RECORDED {key}  {short} already in {ref}")
+            if ref != base:
+                print(f"    note: local {base} is behind {ref}; "
+                      f"git pull to catch up")
             reconciled += 1
             continue
         if args.sync_only:
-            print(f"  PENDING  {key}  {fix_sha} (not in {base})")
+            where = base + (f" / {upstream}" if upstream else "")
+            print(f"  PENDING  {key}  {fix_sha} (not in {where})")
             continue
         if args.dry_run:
             print(f"  WOULD    {key}  git merge --no-ff {fix_sha}")
@@ -110,6 +161,7 @@ def run(args) -> int:
             failed += 1
             continue
         db.mark_merged(r["id"], sha)
+        msg = gitutil.git("log", "-1", "--format=%B", sha).stdout.strip()
         _notify_merged(r, sha, base)
         print(f"  MERGED   {key}  {sha}")
         merged += 1
