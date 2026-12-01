@@ -464,6 +464,7 @@ def _db_set(report_path: Path, finding: dict, status: str, *,
             actor: str, **kw) -> None:
     """Пишет статус ТОЛЬКО если (cur -[actor]-> status) легален по
     transition_status. нелегальный переход — warning, без записи."""
+
     try:
         cur = db.get_status(report_path, finding) or db.STATUS_ADDED
     except Exception:  # noqa: BLE001
@@ -496,11 +497,17 @@ def _db_set(report_path: Path, finding: dict, status: str, *,
         import tracker_common
         iid = db.issue_id_by_key(report_path, finding)
         if iid is not None:
-            tracker_common.comment_status(iid, status,
-                f"{reason_txt}\n\nNext: {props}" if props else reason_txt)
+            if status == db.STATUS_REJECTED:
+                tracker_common.close_ticket_with_reason(
+                    iid, terminal_status=status,
+                    reason=reason_txt,
+                    comment=kw.get("comment", ""))
+            else:
+                tracker_common.comment_status(iid, status,
+                    f"{reason_txt}\n\nNext: {props}" if props else reason_txt)
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: tracker comment failed: {exc}",
-                file=sys.stderr)
+              file=sys.stderr)
 
 def _clear_proposal(report_path: Path, finding: dict) -> None:
     """Best-effort proposal cleanup. Currently unused in _handle_finding

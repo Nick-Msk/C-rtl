@@ -286,7 +286,9 @@ def comment_ticket(issue_id: int, text: str, *, new_status: str = "") -> bool:
     print(f"[tracker] COMMENT {name}:{link['remote_id']}")
     return True
 
-def close_merged_ticket(issue_id: int, comment: str) -> bool:
+
+def close_merged_ticket(issue_id: int, comment: str, *,
+                        label: str = "merged") -> bool:
     """Forward-sync on merge: close the ticket with a 'merged as <sha>'
     comment. Uses the backend the ticket ACTUALLY lives in.
     Best-effort: never raises into the caller."""
@@ -310,7 +312,7 @@ def close_merged_ticket(issue_id: int, comment: str) -> bool:
         print(f"[tracker] {name}: {err}", file=sys.stderr)
         return False
     if mode == "dry" or be.force_dry():
-        print(f"[tracker] WOULD CLOSE {name}:{link['remote_id']} (merged)")
+        print(f"[tracker] WOULD CLOSE {name}:{link['remote_id']} ({label})")
         return True
     err, was_closed = be.close(link, comment)
     if err:
@@ -319,8 +321,54 @@ def close_merged_ticket(issue_id: int, comment: str) -> bool:
         return False
     db.mark_remote_closed(issue_id, name, be.closed_status)
     print(f"[tracker] {'already closed' if was_closed else 'CLOSED'} "
-          f"{name}:{link['remote_id']} (merged)")
+          f"{name}:{link['remote_id']} ({label})")
     return True
+
+
+def close_ticket_with_reason(issue_id: int, *, terminal_status: str,
+                           reason: str = "", comment: str = "") -> bool:
+    """Close the remote ticket for a terminal status transition.
+    Composes a body with Reason + optional user Comment.
+    Uses the backend the ticket actually lives in.
+    Idempotent: already-closed tickets are left as-is."""
+
+    mode = str(db.get_param("track", "mode", "off")).strip().lower()
+    if mode not in ("dry", "live"):
+        return False
+    link = db.remote_link(issue_id)
+    if not link or link["dry"] or not link["remote_id"]:
+        return False
+    name = link["backend"]
+    try:
+        be = load(name)
+    except (ImportError, AttributeError) as exc:
+        print(f"[tracker] unknown backend {name!r}: {exc}", file=sys.stderr)
+        return False
+    if link.get("closed"):
+        return False
+    err = be.configure()
+    if err:
+        print(f"[tracker] {name}: {err}", file=sys.stderr)
+        return False
+    body = f"**ai-checker: {terminal_status}**\n\n"
+    if reason:
+        body += f"**Reason:** {reason}\n\n"
+    if comment:
+        body += f"**Comment:** {comment}\n"
+    if mode == "dry" or be.force_dry():
+        print(f"[tracker] WOULD CLOSE {name}:{link['remote_id']} "
+              f"({terminal_status})")
+        return True
+    err, was_closed = be.close(link, body)
+    if err:
+        print(f"[tracker] FAILED close {name}:{link['remote_id']}: {err}",
+              file=sys.stderr)
+        return False
+    db.mark_remote_closed(issue_id, name, be.closed_status)
+    print(f"[tracker] {'already closed' if was_closed else 'CLOSED'} "
+          f"{name}:{link['remote_id']} ({terminal_status})")
+    return True
+
 
 def marker(r: dict) -> str:
     """Status suffix for ai-status:

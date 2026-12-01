@@ -12,7 +12,6 @@ import db
 import db_status
 import gitutil
 
-
 def _discard_git(r: dict) -> None:
     """A rejected fix must not leave a branch + worktree behind: git
     refuses `branch -D` while a worktree holds the branch."""
@@ -72,6 +71,25 @@ def run(args) -> int:
             rc = 1
             continue
         print(f"{r['project']:<8} {r['key']:<14} {msg}")
+
+        try:
+            import tracker_common
+            if args.status == db.STATUS_REJECTED:
+                body = f"**ai-checker: {args.status}**\n\n"
+                if args.reason:
+                    body += f"**Reason:** {args.reason}\n\n"
+                if args.comment:
+                    body += f"**Comment:** {args.comment}\n"
+                tracker_common.close_merged_ticket(r["id"], body,
+                                                   label=args.status)
+            else:
+                body = args.reason or ""
+                if args.comment:
+                    body += f"\n\n**Comment:** {args.comment}"
+                tracker_common.comment_status(r["id"], args.status, body)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  warn: tracker notify failed: {exc}", file=sys.stderr)
+
         if args.status == db.STATUS_REJECTED and r["fix_branch"]:
             _discard_git(r)
     return rc
@@ -79,6 +97,7 @@ def run(args) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+
     ap.add_argument("--status", required=True,
                     choices=["rejected", "no-action", "added"])
     ap.add_argument("--only", default="", help="FIXLIST, same syntax as ai-fix")
@@ -88,6 +107,9 @@ def main() -> int:
                     help="allow a bulk change across every project")
     ap.add_argument("keys", nargs="*",
                     help="positional full keys (shorthand for --only)")
+    ap.add_argument("--comment", default="",
+                help="extra comment attached when closing the ticket")
+    
     args = ap.parse_args()
     if args.keys and not args.only:
         args.only = ",".join(args.keys)     # backward compat: decide.py 93/1/2

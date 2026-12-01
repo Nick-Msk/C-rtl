@@ -25,6 +25,7 @@ AI_FIX_BASE   = $(if $(FIXLIST),--only "$(FIXLIST)",) \
                 $(if $(AI_FIX_LIMIT),--limit $(AI_FIX_LIMIT),) \
                 $(if $(AI_FIX_REFETCH),--refetch,) \
                 $(if $(AI_FIX_REPROCESS),--reprocess,)
+AI_COMMENT   ?=
 AI_FIX_ARGS   = $(AI_FIX_BASE)
 AI_FIX_COMMIT = $(AI_FIX_BASE) --apply
 AI_MERGE_ARGS = $(if $(DRY_RUN),--dry-run,) $(if $(KEEP),--keep,) \
@@ -32,6 +33,7 @@ AI_MERGE_ARGS = $(if $(DRY_RUN),--dry-run,) $(if $(KEEP),--keep,) \
 
 AI_DECIDE_ARGS = $(if $(FIXLIST),--only "$(FIXLIST)",) \
                  $(if $(REASON),--reason "$(REASON)",) \
+				 $(if $(AI_COMMENT),--comment "$(AI_COMMENT)",) \
                  $(if $(ALL_PROJECTS),--all-projects,)
 
 AI_STATUS_ARGS = $(if $(FIXLIST),--only "$(FIXLIST)")
