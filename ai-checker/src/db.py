@@ -1602,7 +1602,8 @@ _TOKENS_SELECT = (
     "       COALESCE(SUM(processed_chars), 0) AS processed_chars, "
     "       COALESCE(SUM(processed_lines), 0) AS processed_lines, "
     "       CAST(COALESCE(SUM((julianday(end_time) - julianday(start_time)) "
-    "            * 86400), 0) AS INT) AS secs "
+    "            * 86400), 0) AS INT) AS secs ,"
+    "       COUNT(CASE WHEN requests > 0 THEN 1 END) AS successful_runs "
     "FROM llmruns ")
 
 def project_tokens_by_baseline(project: str, limit: int) -> list[dict]:
@@ -1626,7 +1627,7 @@ def project_tokens_by_baseline(project: str, limit: int) -> list[dict]:
                 (rid,)).fetchone()
             fx = con.execute(
                 _TOKENS_SELECT + "WHERE kind = 'fix' AND baseline_runid = ?",
-                (rid,)).fetchone()
+            (rid,)).fetchone()
             out.append({"runid": rid,
                         "check": dict(base) if base and base["runs"] else None,
                         "fix": dict(fx) if fx and fx["runs"] else None})
