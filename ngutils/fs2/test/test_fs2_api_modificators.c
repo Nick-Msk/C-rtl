@@ -5070,8 +5070,8 @@ Test(fs2_api, concatall_src_aliases_dst_raise) {
     }
     err_resetenv();
 
-    cr_assert(!caught, "guard fired");
-    CHECK_STR_EQ("doubled", "qwertyqwertyb", dst.v);
+    cr_assert(caught, "guard fired");
+    CHECK_STR_EQ("origin", "qwerty", dst.v);
     
     fs2_free(&dst);
     fs2_free(&b);
@@ -5268,6 +5268,48 @@ Test(fs2_api_modificators, concatall_local_dst) {
     fs2_free(&b);
     fs2_free(&d);
     assert_balanced();
+}
+
+Test(fs2_api, concatall_src0_alias_raises) {
+    __fs2_checkreset();
+    err_resetenv();
+    fs2 dst = fs2_fromstr("a");
+    fs2 b   = fs2_fromstr("b");
+    const fs2 *src[] = { &dst, &b, NULL };
+    bool caught = false;
+    TRY() { fs2_concatall(&dst, NULL, src); } else { caught = true; }
+    err_resetenv();
+    cr_assert(caught, "src[0] == dst must be rejected");
+    CHECK_STR_EQ("dst intact", "a", dst.v);
+    fs2_free(&dst); fs2_free(&b); assert_balanced();
+}
+
+/* The "double, then continue" pattern — via explicit fs2_cat, no aliasing */
+Test(fs2_api, concatall_double_via_explicit_cat) {
+    __fs2_checkreset();
+    fs2 dst = fs2_fromstr("a");
+    fs2 b   = fs2_fromstr("b");
+    fs2_cat(&dst, &dst);                      /* "aa" */
+    const fs2 *src[] = { &b, NULL };
+    fs2_concatall(&dst, NULL, src);           /* "aab" */
+    CHECK_STR_EQ("doubled explicitly", "aab", dst.v);
+    fs2_free(&dst); fs2_free(&b); assert_balanced();
+}
+
+/* src[0] == dst with delim — current behavior is garbage, must be rejected */
+Test(fs2_api, concatall_src0_alias_with_delim_raises) {
+    __fs2_checkreset();
+    err_resetenv();
+    fs2 dst = fs2_fromstr("a");
+    fs2 b   = fs2_fromstr("b");
+    fs2 d   = fs2_fromstr("|");
+    const fs2 *src[] = { &dst, &b, NULL };
+    bool caught = false;
+    TRY() { fs2_concatall(&dst, &d, src); } else { caught = true; }
+    err_resetenv();
+    cr_assert(caught, "src[0] == dst with delim must be rejected");
+    CHECK_STR_EQ("dst intact", "a", dst.v);
+    fs2_free(&dst); fs2_free(&b); fs2_free(&d); assert_balanced();
 }
 
 /* =========================================================================
