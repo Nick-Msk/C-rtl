@@ -800,7 +800,7 @@ fs2_pos_parse_ulong(const fs2 *restrict s, size_t pos,
         return false;
 
     if (ull > ULONG_MAX)
-        return logsimpleerr(false, "Parsed int is out of bound %llu <= %lu", ull, ULONG_MAX);
+        return logsimpleerr(false, "Parsed unsigned long out of range: %llu > %lu", ull, ULONG_MAX);
 
     if (out)
         *out = (unsigned long)ull;
@@ -831,7 +831,7 @@ fs2_pos_parse_uint(const fs2 *restrict s, size_t pos,
         return false;
 
     if (ull > UINT_MAX)
-        return logsimpleerr(false, "Parsed int is out of bound %llu <= %u", ull, UINT_MAX);
+        return logsimpleerr(false, "Parsed unsigned int out of range: %llu > %u", ull, UINT_MAX);
 
     if (out)
         *out = (unsigned) ull;
@@ -1729,7 +1729,7 @@ fs2_concatall(fs2 *dst, const fs2 *delim, const fs2 * const *src) {
              "delim aliases dst (delimiter would grow each iteration)");
 
     const fs2 * const *iter = src;
-    size_t             total = 0UL, delimlenth = fs2_orempty(delim)->len;
+    size_t             total = 0UL, delimlen = fs2_orempty(delim)->len;
     bool               wrote_any = (dst->len > 0);   // TODO: skeleton can be here!
     // cacl total length
     while (*iter) {   // TODO: rewite via fs2array function iterator
@@ -1742,7 +1742,7 @@ fs2_concatall(fs2 *dst, const fs2 *delim, const fs2 * const *src) {
                  iter - src);
         total += (*iter)->len;
         if (delim && iter != src)
-            total += delimlenth;
+            total += delimlen;
         iter++;
     }
     fs2_reserve(dst, total + dst->len + 1);
