@@ -4,12 +4,12 @@ on:
   push:
     branches: [master]
     paths:
-      - 'ngutils/ai-checker/**'
+      - 'ai-checker/**'
       - '.github/workflows/lint-ai.yml'
   pull_request:
     branches: [master]
     paths:
-      - 'ngutils/ai-checker/**'
+      - 'ai-checker/**'
       - '.github/workflows/lint-ai.yml'
 
 jobs:
@@ -24,6 +24,6 @@ jobs:
           enable-cache: true
 
       - name: ruff check
-        working-directory: ngutils/ai-checker/
+        working-directory: ai-checker
         run: uv run ruff check src/
 
