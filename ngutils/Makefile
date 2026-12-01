@@ -78,10 +78,6 @@ help:
 	@echo "  make asan_leak    				ASan + LSan (Linux only; error skipped)"
 	@echo ""
 	@$(MAKE) --no-print-directory ai-help
-# 	@echo "AI (ai-checker):"
-# 	@grep -hE '^ai-[a-zA-Z0-9_-]+:.*##' $(MAKEFILE_LIST) | \
-# 	    sed 's/:.*## /\t/' | sort -u | \
-# 	    awk -F'\t' '{gsub(/%/,"<n>",$$1); printf "  make %-28s %s\n",$$1,$$2}'
 	@echo ""
 	@echo "  make ai-help              full AI help (knobs, examples)"
 	@echo ""
@@ -200,15 +196,16 @@ build-docker: check-docker
 
 # Shared recipe for docker-based test runs.
 #
-# $(1) and $(2) are labels only — they appear in the echo for humans,
-#      nothing else uses them.
-# $(3) is the env prefix passed to the inner 'make test' in the
-#      container (SANITIZE=..., BUILD_DIR=..., REQUIRE_CRITERION=1).
+# $(1) build dir label (appears in echo)
+# $(2) sanitize label (appears in echo)
+# $(3) env prefix for inner 'make test'
+# $(4) list of projects to test (overrides PROJECTS)
 define docker-test-recipe
 	@if [ $(words $(PROJECTS)) -gt 100 ]; then \
 	    echo "too many projects for a single docker run" >&2; \
 	    exit 1; \
 	fi
+	@echo "==> docker [$(DOCKER_IMAGE) $(if $(2),$(2),plain)] make $(4)"
 	@mkdir -p $(DOCKER_BUILD_DIR)
 	@$(foreach p,$(PROJECTS),mkdir -p $(DOCKER_BUILD_DIR)/$(p);)
 	@$(DOCKER) run --rm \
@@ -217,22 +214,38 @@ define docker-test-recipe
 		$(foreach p,$(PROJECTS),-v $(DOCKER_BUILD_DIR)/$(p):/work/$(p)/build) \
 		-v $(DOCKER_BUILD_DIR):/work/build \
 		-w /work $(DOCKER_IMAGE) \
-		sh -c '$(3) make test'
+		sh -c 'echo "    [container: $$(uname -sm)]"; $(3) make $(4)'
 endef
+
+# Global (all projects) — existing behavior preserved
+test-docker: check-docker
+	$(call docker-test-recipe,build,,REQUIRE_CRITERION=1,test)
+
+test-docker-ub: check-docker
+	$(call docker-test-recipe,build/asan-ubsan,asan,SANITIZE=asan BUILD_DIR=build/asan-ubsan REQUIRE_CRITERION=1,test)
+
+test-docker-leak: check-docker
+	$(call docker-test-recipe,build/asan-lsan,lsan,SANITIZE=lsan BUILD_DIR=build/asan-lsan REQUIRE_CRITERION=1,test)
 
 test-docker-all: check-docker
 	@$(MAKE) test-docker
 	@$(MAKE) test-docker-ub
 	@$(MAKE) test-docker-leak
 
-test-docker: check-docker
-	$(call docker-test-recipe,build,,REQUIRE_CRITERION=1)
+# Single-project variants: PROJECT=<name> or <name> from the target stem
+$(addprefix test-docker-,$(PROJECTS)): test-docker-%: check-docker
+	$(call docker-test-recipe,build,,REQUIRE_CRITERION=1,test-$*)
 
-test-docker-ub: check-docker
-	$(call docker-test-recipe,build/asan-ubsan,asan,SANITIZE=asan BUILD_DIR=build/asan-ubsan REQUIRE_CRITERION=1)
+$(addprefix test-docker-ub-,$(PROJECTS)): test-docker-ub-%: check-docker
+	$(call docker-test-recipe,build/asan-ubsan,asan,SANITIZE=asan BUILD_DIR=build/asan-ubsan REQUIRE_CRITERION=1,test-$*)
 
-test-docker-leak: check-docker
-	$(call docker-test-recipe,build/asan-lsan,lsan,SANITIZE=lsan BUILD_DIR=build/asan-lsan REQUIRE_CRITERION=1)
+$(addprefix test-docker-leak-,$(PROJECTS)): test-docker-leak-%: check-docker
+	$(call docker-test-recipe,build/asan-lsan,lsan,SANITIZE=lsan BUILD_DIR=build/asan-lsan REQUIRE_CRITERION=1,test-$*)
+
+test-docker-all-%: check-docker
+	@$(MAKE) test-docker-$*
+	@$(MAKE) test-docker-ub-$*
+	@$(MAKE) test-docker-leak-$*
 
 clean-docker:
 	@rm -rf $(DOCKER_BUILD_DIR)
