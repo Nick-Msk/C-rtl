@@ -2,143 +2,171 @@
 
 All notable changes to the `ai-checker` tool. Format:
 [Keep a Changelog](https://keepachangelog.com/). Versioning of this
-file is independent of `ngutils`.
+file is independent of `ngutils`. No tagged releases yet; everything
+below lives under `[Unreleased]`.
 
-## [Unreleased]
+## [Unreleased] — last updated 2026-12-02
 
 ### Added
 
-- `check.py` — AI code review pipeline. Sends project sources to a
-  local LM Studio instance (OpenAI-compatible API), streams the
-  response, writes Markdown reports to `build/ai-checker/<proj>/`,
-  and ingests findings into `config/check.db`. Large projects are
-  chunked; a `_types.h` digest of all `struct`/`union`/`enum`/
-  `typedef` declarations (from headers **and** sources) is
-  prepended to every chunk so the model always sees the types it
-  needs — even types defined in `.c` files.
-- `fix.py` — AI code fixer. Reads the latest check report, asks the
-  LLM to classify each finding as *local* (safe in-place fix) or
-  *needs_review* (requires human thought). Applies only the *local*
-  ones; everything else is listed for review with a suggested
-  direction, never auto-applied.
-- Local-fix validation:
-  - at most 2 files; if 2, they must be a paired source/header
-    with the same stem in the same directory (`.c`/`.h`,
-    `.cpp`/`.hpp`, `.cc`/`.hpp`);
-  - edits confined to one function body per file (or one
-    `#include` line, one macro, one comment block attached to a
-    declaration);
-  - no signature change, no new symbol, no struct layout change,
-    no public rename, no new `#include`;
-  - idempotent; weighted diff ≤ `fix.max_diff_lines` (default 20);
-  - `count` field for uniform replacements — same change applied to
-    N occurrences of an identical snippet, verified against actual
-    occurrence count before apply.
-- One git commit per fix on a dedicated branch
-  `ai-checker-<proj>-fix<N>-<seq>/<chunk>-<local>`. Requires a
-  clean working tree. Commit subject follows conventional commits:
-  `fix(ngutils/<proj>): <english subject> (<branch>)`. Accept with
-  `git merge --no-ff`, reject with `git branch -D`.
-- Dry-run by default. `ai-fix-*` prints diffs and caches validated
-  proposals in `proposal_commit`; `ai-fix-commit-*` applies them.
-  `AI_FIX_REFETCH=1` forces a fresh LLM call;
-  `AI_FIX_REPROCESS=1` re-processes terminal findings.
-- `FIXLIST` selection syntax: `1/1` (exact), `1/1-5` (range),
-  `1/1001-1011` (table rows), `1/*` (whole chunk), `*`
-  (everything). Unmatched selectors print the available ranges.
-- `ai-checker/config/check.db` (SQLite, gitignored) — persists
-  findings, cached proposals, statuses, and tunable params.
-  Schema v6. Auto-migration on first `connect()`; version mismatch
-  refuses to proceed. Survives `make clean`.
-- Issue lifecycle: `added` → `proposed-to-fix` / `analyze-by-dev` /
-  `failed` → `fixed` / `rejected`. `fixed`, `rejected`, and
-  `analyze-by-dev` are terminal; subsequent `ai-fix-*` runs skip
-  them unless `--reprocess`.
-- `ai-status` / `ai-status-<proj>` — inspect findings from
-  `check.db` (summary / per-finding / `--status <s>` / `--key`
-  for FIXLIST-ready output / `--json`). For `fixed` findings the
-  status column shows `fixed(<short-sha>)` and the branch line is
-  omitted once the branch is merged and deleted.
-- `ai-config` / `ai-config-set` — tune `check.max_chars` (default
-  80 000), `fix.max_source_chars` (100 000), `fix.default_limit`
-  (50), `fix.max_diff_lines` (20). Stored in `params` table.
-- `ai-del-branches` / `ai-del-branches-<proj>` — delete merged
-  `ai-checker-*` branches. `FORCE=1` also deletes unmerged;
-  `DRY_RUN=1` previews. Uses `git merge-base --is-ancestor` to
-  classify merged vs unmerged.
-- Review-side targets: `ai-models`, `ai-check`, `ai-check-notest`,
-  `ai-check-file`, `ai-checker-arch`.
-- Fix-side targets: `ai-fix`, `ai-fix-file`, `ai-fix-commit`,
-  `ai-fix-commit-file`.
-- Single-instance lock via `flock(2)` on
-  `build/ai-checker/.lock` — `ai-check` and `ai-fix` cannot run
-  simultaneously; the lock is released on process exit (including
-  `SIGKILL`), no stale locks to clean up.
-- Module layout with enforced invariants: all SQL in `db.py`, all
-  git in `gitutil.py`, all sysinfo in `sysinfo.py` — no
-  `sqlite3.connect`, no `subprocess.run(["git", ...])`, no
-  `platform.system` outside those modules.
-- Report header (both check and fix reports): model, endpoint,
-  duration, per-chunk durations, prompt/completion/total tokens,
-  completion throughput, host, OS, CPU, RAM, Python version.
+**Review (`check.py`)**
+- AI code review over a local LM Studio instance (OpenAI-compatible
+  API): streams the answer, writes Markdown reports, ingests findings
+  into `config/check.db` as issues (`added`). Large projects are split
+  into `## Part i/n` chunks (`check.max_chars`).
+- Type context: a `_types.h` digest of `struct/union/enum/typedef`
+  declarations plus `[[core]]`/`[[constructor]]` tagged bodies
+  (`bytag`, budget `check.tag_context_chars`) is prepended to every
+  chunk and dumped to `reports/<proj>/_types.h` for inspection.
+  `--full-headers` sends headers verbatim instead.
+- Scope control: `--exclude-dir` (repeatable) excludes any directory;
+  `ai-check-notest-<p>` is a plain alias for `--exclude-dir=test`.
+  Exclusions are stored in `report.excluded_dirs` and encoded in the
+  report name (`_excluded_<dirs>`), so the fixer inherits the scope.
+  Scanned extensions come from `check.extensions` (default `.c,.h`).
+- History awareness: previously rejected / no-action findings become a
+  suppression hint and are carried over as `suppressed`
+  (`check.suppress_hint`); `REFRESH=1` / `--no-carry` ignores history.
+- Period close: a new check marks older issues `stale`, closes their
+  tickets, and cleans old baselines / merged branches.
+- Per-run volume accounting (see Statistics) and a machine snapshot
+  (`_machine.json`) in every report header.
 
-- `modules(name, descr)` table — registry of param namespaces. Each
-  `params` row now carries `module TEXT REFERENCES modules(name)`
-  instead of a `CHECK (category IN (...))` constraint. Adding a new
-  param namespace is `INSERT INTO modules`, not a schema migration.
-  `ai-config --modules` lists the registry, `ai-config --long`
-  groups params by module and shows the description.
-- `ai-config-set` now takes `MODULE=` (was `CATEGORY=`). The
-  migration from schema v6 to v7 renames the column and preserves
-  any custom values set via the old CLI.
+**Fix (`fix.py`, `testbuild.py`)**
+- Three LLM actors: `classify` (strict rails), `propose`
+  (`--propose` / `--force-propose`, locality and size limits lifted,
+  human-reviewed patch), `commit` (applies cached proposals only).
+- Strict local-fix validation: ≤2 files (paired `X.c`+`X.h` only), one
+  function body / include / macro / doc comment per file, no signature
+  / layout / symbol / `#include` changes, idempotent, weighted diff ≤
+  `fix.max_diff_lines`, exact `count` of snippet occurrences.
+- Proposals cached in `proposal_commit`; dry-run by default,
+  `--apply` commits one fix per branch. `AI_FIX_REFETCH=1` forces a
+  fresh call; `AI_FIX_REPROCESS=1` bypasses the cache only.
+- Verify + retry on commit: `make test-<proj>` / `make analyze-<proj>`
+  (`fix.verify_targets`); on failure the commit is rolled back and the
+  model re-asked with compiler output and pristine baseline content,
+  up to `llm.retry_rebuild_count` (default 2) extra attempts.
+- Actor boundary: `commit` never creates a proposal — a finding without
+  one is skipped with a hint pointing at `ai-fix-propose-*` / `ai-fix-*`.
+- Snippet-mismatch diagnostics (line/column, expected vs closest actual
+  line, `repr()` so whitespace is visible) on every validation path.
 
-- `llm.py` — single HTTP client for LM Studio. All `POST
-  /v1/chat/completions` and `GET /v1/models` calls go through it;
-  `check.py` and `fix.py` no longer import `requests` directly.
-  `llm.resolve_url()` and `llm.resolve_model()` consult (in order)
-  explicit CLI arg → `llm.url` / `llm.model_name` DB params →
-  `LMSTUDIO_URL` / `QWEN_MODEL` env vars → hard-coded default, so
-  existing env-var workflows keep working.
+**State machine (`db_status.py`, schema)**
+- `actors` and `transition_status` tables: every status change is a
+  named-actor transition validated against a DB-owned matrix
+  (`allowed` flag). Step eligibility = allowed source statuses.
+- `statuses.proposals`: English next-step guidance per status
+  (`<project>`, `<keys>` placeholders), printed on skip and appended to
+  tracker comments as `Next: …`.
+- `issue_history` audit (insert/update triggers) + `issue_history_full`
+  view for litecli.
 
-- New `llm` module (module table) with params `llm.url` and
-  `llm.model_name`, plus `check.temperature` (0.2) and
-  `fix.temperature` (0.0). These were previously hard-coded in
-  `check.py` / `fix.py`. Adjust with `make ai-config-set
-  MODULE=llm NAME=url VALUE=http://192.168.1.10:1234`.
+**Human decisions (`decide.py`)**
+- `ai-reject`, `ai-no-action`, `ai-reopen` with `FIXLIST`, `REASON` and
+  `AI_COMMENT`; reject discards the fix branch + worktree and closes
+  the ticket; a hand-merged fix cannot be rejected (record via merge).
 
-- `ai-del-branches --check-run N` (`AI_DEL_CHECK_RUN=N`) — filter
-  to branches whose name contains `-c<N>-`, i.e. fixes produced
-  from check-run N. Useful when a single project has accumulated
-  branches across several check periods and you only want to clean
-  up the current one.
+**Merge (`merge.py`)**
+- `ai-merge` / `ai-merge-sync`: reconcile first (local base **and** its
+  upstream after a fetch), then merge in a per-fix worktree with verify
+  (`fix.verify_on_merge`). Records the *introducing* merge commit and
+  quotes its full message (PR number, human merge comment) into the
+  closing ticket comment. `DRY_RUN=1`, `KEEP=1`, `KEY=<FIXLIST>`.
+
+**Tracker (`tracker_common.py`, `tracker_gitea.py`, `tracker_jira.py`)**
+- Backend contract + Gitea / Jira implementations; `track.mode`
+  off/dry/live, `track.backend`, `track.autoupload`.
+- Tickets created at review (or explicit `ai-push[-<p>]`), then kept in
+  sync: status-transition journal comments, real git patch on commit,
+  close on merge/reject, force-close of superseded tickets on a new
+  baseline. Gitea boards/labels/milestones; Jira workflow transitions.
+- `issue_remote` links (dry rows re-pushable in live mode);
+  `FIXLIST=^<id>` / `#<id>` / `^<backend>:<id>` resolve to local keys.
+
+**Statistics & inspection (`status.py`)**
+- `llmruns` volume columns (`origin_*`, `processed_*`), `baseline_runid`
+  chaining and `actor` (FK to `actors`).
+- `ai-status-<p>` footer and `ai-stat[-<p>]` (per baseline, newest
+  first, depth `stats.count`) show three aligned buckets:
+  `check`, `fix` (classify+commit), `proposal` (propose runs).
+  `incoming` = on-disk reviewed scope; `processed` = everything sent to
+  the model; `fix (ok/total runs)` when some attempts never reached the
+  model; tok/s = (in+out)/wall time.
+- `ai-runs`, `ai-tokens[-<p>]`, `--key`, `--json`, `--status`,
+  `--unmerged`.
+
+**Configuration (`params.py`)**
+- `params`/`modules` registry; `ai-config`, `ai-config-set MODULE=…`.
+- Transition policy CLI: `ai-config-transitions`, `ai-config-disable`,
+  `ai-config-enable`, `ai-config-reset-transitions`.
+- `ai-config-save` / `ai-config-restore` (DB-owned config as SQL).
+
+**Cleanup & infra**
+- `ai-del-branches[-<p>]` (merged only, `FORCE=1`, `DRY_RUN=1`,
+  `--check-run N`), `ai-mergearea-clean`, `ai-clean[-<p>]`.
+- Baselines `ai-baseline/<proj>-c<runid>`; per-fix worktrees.
+- `llm.py` single HTTP client; `resolve_url`/`resolve_model` precedence
+  CLI → DB params → env → default.
+- Single-instance `flock(2)` on `reports/.lock`.
+- Module invariants: all SQL in `db.py`, all git in `gitutil.py`, all
+  sysinfo in `sysinfo.py`, tracker I/O in `tracker_*`.
+- `ensure_report` adopts on-disk reports with no LLM cost; reports
+  rotate into `hist/` and outlive the DB.
+- Schema v11: `statuses`, `actors`, `transition_status`, `llmruns`,
+  `report`, `issue`, `issue_history`(+view), `proposal_commit`,
+  `base_commit`, `params`/`modules`, `tracker_mapping`, `issue_remote`,
+  `trackers`, `tracker_params`, `tracker_labels`, `tracker_milestones`.
+  Incremental guarded migrations on first connect.
+- Repo: GitHub Actions ruff workflow for `ai-checker/`; README rewrite
+  with static badges.
 
 ### Changed
 
-- Schema version bumped to v7; `params.category` renamed to
-  `params.module` with FK to `modules(name)`.
-- `make clean` now preserves `build/ai-checker/` and
-  `build/ai-checker-reports*.tar.zst` — review history survives
-  routine cleaning.
-- Branch name format: `ai-checker-<proj>-c<check_runid>-f<fix_runid>-<seq>/<chunk>-<local>`.
-  `c<N>` is the check-run that produced the report; `f<N>` is the
-  fix-run (llmruns.runid, kind='fix'). Both are real llmruns.runid
-  values, not local counters — `git branch --list 'ai-checker-bool-c1-*'`
-  now shows exactly the fixes from check-run 1.
-  Old branches (`...-fix<N>-<seq>/...`) still listed and deletable,
-  just not created anymore.
-- `close_period` returns `fix_branch` refs from BOTH stale and fixed
-  issues. Caller (`check.py`) auto-deletes merged ones via
-  `git branch -d` (safe), prints a hint for unmerged. Fixes the
-  "merged weeks ago, branch still here" bug where 'fixed' issues
-  were skipped from branch collection.
-- `check.py` prints the unmerged cleanup hint after every run, not
-  just on error.
-- `ai-del-branches --check-run N` (`AI_DEL_CHECK_RUN=N`) filters
-  branches by check-run marker `-cN-` in the name.
+- Reports moved from `build/ai-checker/` to `ai-checker/reports/`
+  (`AI_CHECKER_OUT` override); still preserved by `make clean`.
+- Branch name: `ai-checker-<proj>-t<ticket>-c<check>-f<fix>-<seq>/<chunk>-<local>`
+  (real `llmruns.runid` values, ticket id when linked).
+- FIXLIST: full `<runid>/<chunk>/<local>` keys, ranges, wildcards,
+  `R/*/*`, `C/L`, `*`, plus tracker-ticket selectors.
+- `params.category` → `params.module` (FK to `modules`); knob renamed
+  `CATEGORY=` → `MODULE=`.
+- `AI_FIX_REPROCESS` no longer reopens terminal statuses — it only
+  bypasses the proposal cache; terminals go through `ai-reopen`.
+- `gather_files` scans the whole project tree by extension (no
+  hardcoded subdirs); `wc_files` is the single volume-measurement helper.
+- Statistics semantics: footer describes the **latest baseline only**;
+  `ai-stat` carries history; propose runs accounted separately from
+  classify/commit via `llmruns.actor` (not a third `kind`).
+- Terminal statuses (`merged`, `rejected`, `stale`, `suppressed`) are
+  never overwritten by automation; policy lives in `statuses.terminal`.
+
+### Fixed
+
+- Merge reconcile now fetches the remote base, so fixes merged on
+  GitHub/Gitea are recognised while local `master` is behind; the
+  closing comment quotes the real merge-commit message (PR + human
+  comment) instead of a template.
+- `ai-reject` closes the tracker ticket with reason + comment.
+- Mass `ai-fix-commit` no longer re-classifies `failed` findings that
+  carry no proposal (previously burned tokens inside a "commit" run).
+- `ai-status` footer no longer crashes when the latest baseline has no
+  fix runs; empty attempts render as `fix (0/N runs)`.
+- `ensure_report`/`ingest_report` plumb `excluded_dirs` end to end.
+- Strict `validate_edits` reports snippet-mismatch detail on 0 matches.
+- Stats column alignment (fixed-width labels, right-aligned numbers,
+  centered `baseline:` header, blank line between baselines).
+- CI workflow paths follow the tool's move to the repo root.
 
 ### Removed
 
-- `gitutil.make_run_id` — was a local counter, replaced by
-  `db.llmrun_start()` returning a real `llmruns.runid`.
-
+- `gitutil.make_run_id` (local counter) — replaced by `db.llmrun_start`.
+- `fix.include_tests` param and the `include_tests` context flag —
+  replaced by `report.excluded_dirs` / `ctx["exclude_dirs"]`.
+- The `--no-tests` magic flag — `ai-check-notest-*` is now a plain
+  `--exclude-dir=test` alias in the Makefile.
+- Hardcoded `("src","test","include")` fallback scan in
+  `gather_context_files` — now goes through `gather_files`.
+- `_origin_delta` per-finding origin accounting — origin is measured
+  once per run over the reviewed scope.
 
