@@ -231,7 +231,10 @@ def _print_tokens(project: str) -> None:
         if successful == 0 and total > 0:
             print(_tokens_line(f"fix (0/{total} runs)", None))
         else:
-            print(_tokens_line(f"fix ({successful} runs)", fx))
+            label = (f"fix ({successful}/{total} runs)" if successful < total
+                 else f"fix ({successful} runs)")
+            print(_tokens_line(label, fx))
+            # print(_tokens_line(f"fix ({successful} runs)", fx))
     else:
         print(_tokens_line("fix", None))
 
