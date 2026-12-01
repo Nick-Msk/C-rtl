@@ -1715,9 +1715,12 @@ fs2_removeall_new(const fs2 *restrict s, const fs2 *restrict chars) {
  * @param delim Non-NULL fs2 delimiter (NULL or empty → no delimiter).
  * @param src   NULL-terminated array of non-NULL fs2 pointers.
  * @return      @p dst.
+ * @warning For FS2LOCAL dst with insufficient capacity, aborts
+ *          (SIGABRT) via fs2_prepare_growth — not userraise.
+ *          Size the local buffer for the worst case, or use ALLOC.
  */
 fs2 *
-fs2_concatall(fs2 *restrict dst, const fs2 *delim, const fs2 * const *restrict src) {
+fs2_concatall(fs2 *dst, const fs2 *delim, const fs2 * const *src) {
     if (fs2_cant_realloc(dst) || src == NULL)
         return dst;     // unable to write, static non-empty or nothing to do (src is null)
     
@@ -1730,6 +1733,13 @@ fs2_concatall(fs2 *restrict dst, const fs2 *delim, const fs2 * const *restrict s
     bool               wrote_any = (dst->len > 0);   // TODO: skeleton can be here!
     // cacl total length
     while (*iter) {   // TODO: rewite via fs2array function iterator
+        /* "double, then continue" operation fs2_cat permits explicitly.
+        * src[i] == dst for i >= 1 is nonsense: by then dst has grown, so
+        * src[i] points at the accumulated prefix, not the original value. */
+       if (*iter == dst)
+            userraise(NULL, ERR_WRONG_INPUT_PARAMETERS,
+                 "src[%td] aliases dst (dst already grown by then)",
+                 iter - src);
         total += (*iter)->len;
         if (delim && iter != src)
             total += delimlenth;

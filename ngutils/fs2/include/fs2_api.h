@@ -2682,7 +2682,7 @@ fs2_removeall_new_str(const fs2 *restrict s, const char *restrict chars) {
  * @return      @p dst.
  */
 extern fs2 *
-fs2_concatall(fs2 *restrict dst, const fs2 *delim, const fs2 * const *restrict src);
+fs2_concatall(fs2 *dst, const fs2 *delim, const fs2 * const *src);
 
 // macro support
 /**
