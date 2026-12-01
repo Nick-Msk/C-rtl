@@ -12,6 +12,7 @@
 ![Jira](https://img.shields.io/badge/tracker-Jira-0052CC?logo=jira&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey?logo=apple&logoColor=white)
 ![Local](https://img.shields.io/badge/runs-100%25%20local-success)
+![License](https://img.shields.io/badge/license-MIT-blue)
 
 AI-assisted code review, local auto-fix and fix lifecycle management for
 `ngutils`-style C/C++ projects. Talks to a locally running LM Studio
