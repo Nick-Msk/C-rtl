@@ -1,5 +1,18 @@
 # ai-checker
 
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-3%20%C2%B7%20schema%20v11-003B57?logo=sqlite&logoColor=white)
+![uv](https://img.shields.io/badge/uv-managed-DE5FE9?logo=uv&logoColor=white)
+![Ruff](https://img.shields.io/badge/lint-ruff-D7FF64?logo=ruff&logoColor=black)
+![LM Studio](https://img.shields.io/badge/LLM-LM%20Studio-111111)
+![Qwen](https://img.shields.io/badge/model-Qwen%20%C2%B7%20any%20chat-615CED)
+![C/C++](https://img.shields.io/badge/reviews-C%2FC%2B%2B-00599C?logo=cplusplus&logoColor=white)
+![Git](https://img.shields.io/badge/VCS-git-F05032?logo=git&logoColor=white)
+![Gitea](https://img.shields.io/badge/tracker-Gitea-609926?logo=gitea&logoColor=white)
+![Jira](https://img.shields.io/badge/tracker-Jira-0052CC?logo=jira&logoColor=white)
+![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey?logo=apple&logoColor=white)
+![Local](https://img.shields.io/badge/runs-100%25%20local-success)
+
 AI-assisted code review, local auto-fix and fix lifecycle management for
 `ngutils`-style C/C++ projects. Talks to a locally running LM Studio
 instance over the OpenAI-compatible HTTP API and keeps the whole
