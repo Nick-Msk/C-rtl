@@ -533,21 +533,51 @@ def _print_finding_header(finding: dict, idx: int, total: int,
     print(f"  {finding['text'][:200].replace(chr(10), ' ')}...")
     return full_key
 
-def _resolve_edits(finding: dict, full_key: str, project: Path,
-                   report_path: Path, files: list[Path],
-                   args, model: str, ctx: dict,
-                   needs_review: list[dict], skipped: list[str]):
+def _resolve_edits(finding: dict, 
+                   full_key: str, 
+                   project: Path,
+                   report_path: Path, 
+                   files: list[Path],
+                   args, model: str, 
+                   ctx: dict,
+                   needs_review: list[dict], 
+                   skipped: list[str]):
     """Return outcome dict, or None if this finding was already
-    recorded (skip / failed / needs_review)."""
+    recorded (skip / failed / needs_review).
 
-    if not (args.refetch or args.reprocess or getattr(args, "propose", False)):
+    Actor boundary: commit APPLIES an existing proposal and never
+    creates one. No proposal -> skip with a hint, no LLM call, no
+    status write. Creating proposals is classify/propose's job.
+    """
+    bypass = (args.refetch or args.reprocess
+              or getattr(args, "propose", False))
+    if not bypass:
         pending = _load_pending(report_path, finding)
         if pending is not None:
             return _validate_cached(pending, finding, full_key,
                                     project, report_path, args, ctx, skipped)
         
-    return _classify_with_llm(finding, full_key, project, report_path, files,
-                               args, model, ctx, needs_review, skipped)
+    if db_status.fix_actor(args) == db_status.ACT_COMMIT:
+        why = ("proposal bypassed by --refetch/--reprocess" if bypass
+               else "no cached proposal")
+        print(f"  SKIP: {why} — commit applies proposals, "
+              f"it does not create them")
+        print(f"    make ai-fix-propose-{project.name} "
+              f"FIXLIST=\"{full_key}\"    # or ai-fix-{project.name} "
+              f"for a strict re-classify")
+        skipped.append(f"{full_key}: {why}")
+        return None
+    
+    return _classify_with_llm(finding, 
+                              full_key, 
+                              project, 
+                              report_path, 
+                              files,
+                              args, 
+                              model, 
+                              ctx, 
+                              needs_review, 
+                              skipped)
 
 def _resolve_cached_edits(edits: list[dict], project: Path
                           ) -> tuple[list[tuple[Path, dict]] | None, str | None]:
