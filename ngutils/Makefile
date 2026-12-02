@@ -198,6 +198,9 @@ build-docker: check-docker
 	$(DOCKER) build -f Dockerfile.dev -t $(DOCKER_IMAGE) .
 	@touch $@
 
+DOCKER_HEAD   := $(shell git rev-parse --short HEAD 2>/dev/null || echo '?')
+DOCKER_BRANCH := $(shell git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?')
+
 # Shared recipe for docker-based test runs.
 #
 # $(1) build dir label (appears in echo)
@@ -210,6 +213,7 @@ define docker-test-recipe
 	    exit 1; \
 	fi
 	@echo "==> docker [$(DOCKER_IMAGE) $(if $(2),$(2),plain)] make $(4)"
+	@echo "    tree: $(CURDIR)  @ $(DOCKER_HEAD) ($(DOCKER_BRANCH))"
 	@mkdir -p $(DOCKER_BUILD_DIR)
 	@$(foreach p,$(PROJECTS),mkdir -p $(DOCKER_BUILD_DIR)/$(p);)
 	@$(DOCKER) run --rm \
@@ -218,7 +222,7 @@ define docker-test-recipe
 		$(foreach p,$(PROJECTS),-v $(DOCKER_BUILD_DIR)/$(p):/work/$(p)/build) \
 		-v $(DOCKER_BUILD_DIR):/work/build \
 		-w /work $(DOCKER_IMAGE) \
-		sh -c 'echo "    [container: $$(uname -sm)]"; $(3) make $(4)'
+		sh -c 'echo "    [container: $$(uname -sm)] commit $(DOCKER_HEAD)"; $(3) make $(4)'
 endef
 
 # Global (all projects) — existing behavior preserved

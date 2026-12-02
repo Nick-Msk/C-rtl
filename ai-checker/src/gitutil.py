@@ -501,7 +501,11 @@ def make_verifier(project: str, targets: list[str],
         for tpl in targets:
             target = tpl.format(project=project)
             print(f"  VERIFY   make {target}  [{wt.name}]", file=sys.stderr)
-            r = subprocess.run(["make", target], check=False, cwd=wt / sub,
+            
+            cmd = ["make", target]
+            if target.startswith("test-docker"):
+                cmd.append(f"DOCKER_BUILD_DIR={wt / '.docker-build'}")
+            r = subprocess.run(cmd, check=False, cwd=wt / sub,
                                text=True, capture_output=True)
             out = (r.stdout or "") + (r.stderr or "")
             if log_dir is not None:
