@@ -38,8 +38,8 @@ fs2arr_sort(fs2array *a, pointer_comparator_t cmp) {
     invfatal(ERR_NULL_INPUT, a != NULL && cmp != NULL, 
         "Null fs2array or comparator (%p %p)", a, cmp);
 
-    if (!a->arr || a->count < 2)
-        return;                                /* 0 or 1 live — already sorted */
+    if (!a->arr || a->hwm < 2)
+        return;                                /* 0 or 1 slot — already sorted */
     
     /* Sort full logical range [0, hwm). If the array has holes, @p cmp must
      * handle v==NULL (use fs2_cmp_nullbefore_wrap / fs2_cmp_nullafter_wrap).
