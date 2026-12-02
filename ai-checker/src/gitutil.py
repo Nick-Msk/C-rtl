@@ -24,6 +24,41 @@ MERGE_AREA = Path(os.environ.get("AI_CHECKER_MERGEAREA")
 
 FIX_LOG_SUBDIR = Path("logs") / "result"
 
+
+def _keep_failed() -> bool:
+    try:
+        import db
+        return bool(db.get_param("fix", "keep_failed_worktree", False))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def quarantine_fix_worktree(wt: Path, branch: str, sha: str) -> Path:
+    """Keep a failed fix worktree for inspection: harvest logs, detach
+    HEAD (failed commit stays reachable inside the quarantine), move
+    the dir aside so retries recreate the original path and reuse the
+    branch. Drop later: git worktree remove --force <path>."""
+    for p in harvest_fix_logs(wt):
+        print(f"  LOG      {rel_display(p)}", file=sys.stderr)
+    git_in(wt, "checkout", "--detach", check=False)
+    dst = wt.with_name(wt.name + "-failed")
+    i = 1
+    while dst.exists():
+        dst = wt.with_name(f"{wt.name}-failed.{i}")
+        i += 1
+    r = git("worktree", "move", "--force", str(wt), str(dst), check=False)
+    if r.returncode != 0:
+        print(f"  warn: worktree move failed ({r.stderr.strip()}); "
+              f"removing instead", file=sys.stderr)
+        remove_fix_worktree(wt)
+        git("branch", "-D", branch, check=False)
+        return wt
+    print(f"  KEPT     {rel_display(dst)} @ {sha or '?'} — inspect: "
+          f"git -C \"{dst}\" log -p; drop: git worktree remove "
+          f"--force \"{dst}\"", file=sys.stderr)
+    return dst
+
+
 def baseline_branch_name(project: str, runid: int) -> str:
     return f"ai-baseline/{project}-c{runid}"      # НЕ 'ai-checker-...'
 
@@ -355,6 +390,7 @@ def commit_one_fix(project: str, runid: int, chunk_id: int, local_id: int,
                              branch_name, base_sha=base_sha)
     ok = False
     prefix = work_prefix()
+    sha = ""
     try:
         targets: list[Path] = []
         for path, old, new in edits:
@@ -377,13 +413,20 @@ def commit_one_fix(project: str, runid: int, chunk_id: int, local_id: int,
         if not sha:
             raise RuntimeError("commit made but cannot resolve sha")
         if verify is not None:
-            verify(wt)          #Raises -> ok stays False -> rollback
+            try:
+                verify(wt)          # Raises -> ok stays False -> rollback
+            except RuntimeError as exc:
+                raise RuntimeError(
+                    f"commit {sha} on {branch_name}: {exc}") from None
         ok = True
         return sha, wt
     finally:
         if not ok:
-            remove_fix_worktree(wt)
-            git("branch", "-D", branch_name, check=False)
+            if _keep_failed():
+                quarantine_fix_worktree(wt, branch_name, sha)
+            else:
+                remove_fix_worktree(wt)
+                git("branch", "-D", branch_name, check=False)
 
 
 def branch_exists(name: str) -> bool:
