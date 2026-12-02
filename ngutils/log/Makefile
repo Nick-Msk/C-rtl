@@ -1,6 +1,6 @@
 PROJNAME = log
 
 REQUIRES = common
-TEST_LOG = 0
+TEST_LOG = 1
 
 include ../Makefile.common

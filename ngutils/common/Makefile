@@ -1,7 +1,6 @@
-# replace to real project name
 PROJNAME = common
 
 REQUIRES = log
-TEST_LOG = 0
+TEST_LOG = 1
 
 include ../Makefile.common
