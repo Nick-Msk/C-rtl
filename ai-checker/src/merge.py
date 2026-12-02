@@ -72,7 +72,8 @@ def _merge_info(fix_sha: str, ref: str) -> tuple[str, str]:
 
 
 def run(args) -> int:
-    rows = db.fixed_issues(args.project, latest_only=args.latest_only)
+    latest_only = not args.all_baselines
+    rows = db.fixed_issues(args.project, latest_only=latest_only)
     if args.key:
         matcher = db.fixlist_matcher(args.key, project=args.project)
         if matcher is None:
@@ -82,6 +83,7 @@ def run(args) -> int:
         if not rows:
             print(f"[ai-merge] nothing matches --key {args.key!r}")
             return 0
+
     if not rows:
         print("nothing awaiting merge")
         return 0
@@ -183,8 +185,8 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--keep", action="store_true",
                     help="keep the fix branch after merge (default: delete)")
-    ap.add_argument("--latest-only", action="store_true",
-                help="only fixes from the newest report per project")
+    ap.add_argument("--all-baselines", action="store_true",
+                    help="include fixes from ALL baselines (default: latest only)")
     args = ap.parse_args()
 
     if args.project:
