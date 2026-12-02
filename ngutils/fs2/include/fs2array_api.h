@@ -85,6 +85,13 @@ fs2_split_toarray_str(const fs2 *restrict s, const char *restrict delim) {
  *
  * @pre cmp != NULL. If cmp is fs2_cmp_wrap/fs2_cmp_desc_wrap, additionally
  *      hwm == count (no holes in [0, hwm)).
+ * @note Sorts `a->hwm` slots. Holes participate according to @p cmp
+ *       ordering (null-before → holes to front, null-after → to back).
+ *       After sorting, live elements and holes are contiguous.
+ *
+ * @note count<2 with hwm>count still sorts — a single live element
+ *       moves to its null-safe position, holes fill the rest. Early
+ *       exit only when hwm<2 (≤1 slot total).
  */
 extern void
 fs2arr_sort(fs2array *a, pointer_comparator_t cmp);
