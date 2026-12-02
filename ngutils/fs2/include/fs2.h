@@ -1116,6 +1116,9 @@ fs2_stacktoheap(fs2 *src);
  * non-BODYALLOC values: after freeing an ALLOC buffer the state is
  * canonical empty (v=NULL, len=0, sz=0), so a second call is harmless.
  *
+ * @warning  `userraise` (ERR_FS2SLICE_BORROWED) if `s->borrow != 0`
+ *           (active slices still reference this fs2). Free all slices
+ *           before calling `fs2_free`.
  * @param s  Pointer to fs2, or NULL (no-op).
  */
 void        
