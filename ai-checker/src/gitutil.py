@@ -41,6 +41,11 @@ def quarantine_fix_worktree(wt: Path, branch: str, sha: str) -> Path:
     for p in harvest_fix_logs(wt):
         print(f"  LOG      {rel_display(p)}", file=sys.stderr)
     git_in(wt, "checkout", "--detach", check=False)
+    git("branch", "-D", branch, check=False)   # label free for retry
+    if branch_exists(branch):
+        print(f"  warn: branch {branch} still holds the failed commit; "
+              f"delete manually: git branch -D {branch}", file=sys.stderr)
+        
     dst = wt.with_name(wt.name + "-failed")
     i = 1
     while dst.exists():
@@ -53,9 +58,10 @@ def quarantine_fix_worktree(wt: Path, branch: str, sha: str) -> Path:
         remove_fix_worktree(wt)
         git("branch", "-D", branch, check=False)
         return wt
-    print(f"  KEPT     {rel_display(dst)} @ {sha or '?'} — inspect: "
-          f"git -C \"{dst}\" log -p; drop: git worktree remove "
-          f"--force \"{dst}\"", file=sys.stderr)
+    print(f"  KEPT     {rel_display(dst)} @ {sha or '?'} — "
+          f"inspect: git show {sha or '?'}; "
+          f"drop: git worktree remove --force \"{dst}\"",
+          file=sys.stderr)
     return dst
 
 
