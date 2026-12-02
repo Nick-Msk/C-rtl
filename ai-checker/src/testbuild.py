@@ -162,13 +162,14 @@ def _retry_edits(finding: dict, project: Path,
         parsed.append((p, e))
     return parsed, verdict.get("commit_subject", ""), None
 
-
 def _is_verify_failure(msg: str, project_name: str,
                        targets: list[str]) -> bool:
     """Only build/test/analyze failures are retryable; snippet/apply
-    errors are not (they need a refetch, not a rebuild)."""
+    errors are not (they need a refetch, not a rebuild).
+    Substring, not prefix: commit_one_fix wraps verify errors as
+    'commit <sha> on <branch>: <target> failed:'."""
     first = msg.splitlines()[0] if msg else ""
-    return any(first.startswith(f"{t.format(project=project_name)} failed")
+    return any(f"{t.format(project=project_name)} failed" in first
                for t in targets)
 
 
