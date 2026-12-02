@@ -737,6 +737,62 @@ Test(fs2_array_sort, sortasc_idempotent) {
     assert_balanced();
 }
 
+Test(fs2array, sort_count_lt_hwm_nullbefore) {
+    __fs2_checkreset();
+
+    /* Build [live("a"), hole, live("c")]:
+     *   - FS2ARRFROMSTR("a") → slot 0 live, hwm=1, count=1, size >= MIN_ALLOC
+     *   - setat(2, "c")      → slot 2 live (was hole), hwm=max(1,3)=3, count=2
+     *   - slot 1 stays a hole (never touched, invariant [count,hwm) ∩ untouched = holes)
+     *
+     * This matches what fs2arr_remove(slot 1) would produce. */
+    fs2array a = FS2ARRFROMSTR("a");
+    fs2 tmp = fs2_fromstr("c");
+    fs2arr_setat(&a, 2, &tmp);
+
+    cr_assert_eq(a.hwm,   3, "expected hwm 3");
+    cr_assert_eq(a.count, 2, "expected count 2");
+    cr_assert(fs2_is_hole(&a.arr[1]), "slot 1 must be hole");
+
+    /* Pre-fix: `count < 2`? no — count==2. Use count==1 for the bug case. */
+    fs2arr_sort(&a, fs2_cmp_nullbefore_wrap);
+
+    /* null-before: hole sorts first → [hole, "a", "c"] */
+    CHECK_TRUE ("arr[0] hole", fs2_is_hole(&a.arr[0]));
+    CHECK_STR_EQ("arr[1]",     "a", a.arr[1].v);
+    CHECK_STR_EQ("arr[2]",     "c", a.arr[2].v);
+
+    fs2arr_free(&a);
+    assert_balanced();
+}
+
+Test(fs2array, sort_one_live_one_hole_nullbefore) {
+    __fs2_checkreset();
+
+    /* [live("b"), hole] — count=1, hwm=2.
+     * Build [live("b"), live("x")], then free slot 1 and mark as hole.
+     * (No fs2arr_remove visible in fs2array_api.h — this is test-fixture
+     * manipulation, matching what a lower-layer remove would do.) */
+    fs2array a = FS2ARRFROMSTR("b", "x");
+    fs2_free(&a.arr[1]);
+    a.arr[1]  = (fs2){ .flags = FS2_NULL_ARRAY_ELEMENT };
+    a.count   = 1;
+    /* hwm stays 2 */
+
+    cr_assert_eq(a.hwm,   2);
+    cr_assert_eq(a.count, 1);
+    cr_assert(fs2_is_hole(&a.arr[1]));
+
+    fs2arr_sort(&a, fs2_cmp_nullbefore_wrap);
+
+    /* null-before: hole at 0, live at 1 */
+    CHECK_TRUE ("arr[0] hole", fs2_is_hole(&a.arr[0]));
+    CHECK_STR_EQ("arr[1] live", "b", a.arr[1].v);
+
+    fs2arr_free(&a);
+    assert_balanced();
+}
+
 /* =========================================================================
  * fs2arr_compact — nominal
  * ========================================================================= */
