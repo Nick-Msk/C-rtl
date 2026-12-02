@@ -554,8 +554,8 @@ fs2_exch(fs2 *a, fs2 *b)
     if (a == b)
         return;
 
-    invfatal(!(fs2_is_local(a) || fs2_is_local(b) ), 
-        ERR_UNSUPPORTED_TYPE, "fs2_exch does not support LOCAL");
+    invfatal(ERR_UNSUPPORTED_TYPE, !(fs2_is_local(a) || fs2_is_local(b)),
+             "fs2_exch does not support LOCAL");
 
     fs2 tmp = FS2();
     fs2_move(&tmp, a);
