@@ -239,7 +239,10 @@ FORCE:
 
 define REQ_RULE
 ../$(1)/$(BUILD_DIR)/debug/lib$(1).a: FORCE
-	@$$(MAKE) -C ../$(1) lib BUILD_DIR=$$(BUILD_DIR) SANITIZE=$$(SANITIZE)
+	@if ! $$(MAKE) -q -C ../$(1) lib BUILD_DIR=$$(BUILD_DIR) SANITIZE=$$(SANITIZE) >/dev/null 2>&1; then \
+	    echo "    [dep] building $(1)"; \
+	    $$(MAKE) -C ../$(1) lib BUILD_DIR=$$(BUILD_DIR) SANITIZE=$$(SANITIZE); \
+	fi
 endef
 
 $(foreach req,$(REQUIRES),$(eval $(call REQ_RULE,$(req))))
