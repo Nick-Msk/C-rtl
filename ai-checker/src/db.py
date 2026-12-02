@@ -30,41 +30,42 @@ CONFIG_TABLES = ("statuses", "params", "transition_status")
 
 
 DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
-    ("check", "max_chars"):         80_000,
-    ("check", "temperature"):       0.2,
-    ("check", "tag_context_chars"): 20_000,
-    ("check", "carry_statuses"):    "rejected,no-action",
-    ("check", "carry_similarity"):  0.80,
-    ("check", "suppress_hint"):     True,
-    ("check", "extensions"):       ".c,.h",  # "source extensions reviewed by ai-check (comma-separated)"),
-    ("fix",   "max_source_chars"):  100_000,
-    ("fix",   "default_limit"):     50,
-    ("fix",   "max_diff_lines"):    20,
-    ("fix",   "temperature"):       0.0,
-    ("fix",   "verify_targets"):    "test-{project},analyze-{project}",
-    ("fix",   "verify_on_merge"):   False,
-    ("fix",   "verify_on_commit"):  True,
-    ("llm",   "url"):               "http://127.0.0.1:1234",
-    ("llm",   "model_name"):        "",
-    ("llm",   "retry_rebuild_count"): "2",
-    ("track", "mode"):              "off",     # off | dry | live
-    ("track", "backend"):           "jira",    # jira | gitea
-    ("track", "jira_link"):         "",
-    ("track", "jira_project"):      "",
-    ("track", "jira_token"):        "",
-    ("track", "jira_auth"):         "bearer",  # bearer | basic
-    ("track", "jira_user"):         "",
-    ("track", "jira_issuetype"):    "Bug",
-    ("track", "jira_api"):          "rest",    # rest | plain (json-server)
-    ("track", "jira_dry_run"):      True,
-    ("track", "gitea_link"):        "",
-    ("track", "gitea_owner"):       "",
-    ("track", "gitea_repo"):        "",
-    ("track", "gitea_token"):       "",
-    ("track", "gitea_labels"):      "",
-    ("track", "gitea_dry_run"):     True,
-    ("track", "autoupload"):        False,   # ai-check auto-pushes at end; ai-push ignores this
-    ("stats", "count"):             "5", #"how many recent baselines ai-stat-<proj> shows (newest first)",
+    ("check", "max_chars"):             80_000,
+    ("check", "temperature"):           0.2,
+    ("check", "tag_context_chars"):     20_000,
+    ("check", "carry_statuses"):        "rejected,no-action",
+    ("check", "carry_similarity"):      0.80,
+    ("check", "suppress_hint"):         True,
+    ("check", "extensions"):            ".c,.h",  # "source extensions reviewed by ai-check (comma-separated)"),
+    ("fix",   "max_source_chars"):      100_000,
+    ("fix",   "default_limit"):         50,
+    ("fix",   "max_diff_lines"):        20,
+    ("fix",   "temperature"):           0.0,
+    ("fix",   "verify_targets"):        "test-{project},analyze-{project}",
+    ("fix",   "verify_on_merge"):       False,
+    ("fix",   "verify_on_commit"):      True,
+    ("fix",   "keep_failed_worktree"):  "1", # "on verify failure keep the fix worktree aside (<name>-failed, detached HEAD) for inspection")
+    ("llm",   "url"):                   "http://127.0.0.1:1234",
+    ("llm",   "model_name"):            "",
+    ("llm",   "retry_rebuild_count"):   "2",
+    ("track", "mode"):                  "off",     # off | dry | live
+    ("track", "backend"):               "jira",    # jira | gitea
+    ("track", "jira_link"):             "",
+    ("track", "jira_project"):          "",
+    ("track", "jira_token"):            "",
+    ("track", "jira_auth"):             "bearer",  # bearer | basic
+    ("track", "jira_user"):             "",
+    ("track", "jira_issuetype"):        "Bug",
+    ("track", "jira_api"):              "rest",    # rest | plain (json-server)
+    ("track", "jira_dry_run"):          True,
+    ("track", "gitea_link"):            "",
+    ("track", "gitea_owner"):           "",
+    ("track", "gitea_repo"):            "",
+    ("track", "gitea_token"):           "",
+    ("track", "gitea_labels"):          "",
+    ("track", "gitea_dry_run"):         True,
+    ("track", "autoupload"):            False,   # ai-check auto-pushes at end; ai-push ignores this
+    ("stats", "count"):                 "5", #"how many recent baselines ai-stat-<proj> shows (newest first)",
 }
 
 
