@@ -170,7 +170,7 @@ docs:
 
 DOCKER 				?= docker
 DOCKER_IMAGE 		:= ngutils-dev
-DOCKER_BUILD_DIR 	:= /tmp/ngutils-docker-build
+DOCKER_VOL_PREFIX 	:= ngutils-docker-build
 # Strip jobserver flags that are host-specific and meaningless in a container
 DOCKER_MAKEFLAGS 	 = $(filter-out --jobserver%,$(MAKEFLAGS))
 
@@ -214,13 +214,11 @@ define docker-test-recipe
 	fi
 	@echo "==> docker [$(DOCKER_IMAGE) $(if $(2),$(2),plain)] make $(4)"
 	@echo "    tree: $(CURDIR)  @ $(DOCKER_HEAD) ($(DOCKER_BRANCH))"
-	@mkdir -p $(DOCKER_BUILD_DIR)
-	@$(foreach p,$(PROJECTS),mkdir -p $(DOCKER_BUILD_DIR)/$(p);)
 	@$(DOCKER) run --rm \
 		-e MAKEFLAGS="$(DOCKER_MAKEFLAGS)" \
 		-v "$(CURDIR):/work" \
-		$(foreach p,$(PROJECTS),-v $(DOCKER_BUILD_DIR)/$(p):/work/$(p)/build) \
-		-v $(DOCKER_BUILD_DIR):/work/build \
+		$(foreach p,$(PROJECTS),-v $(DOCKER_VOL_PREFIX)-$(p):/work/$(p)/build) \
+		-v $(DOCKER_VOL_PREFIX)-root:/work/build \
 		-w /work $(DOCKER_IMAGE) \
 		sh -c 'echo "    [container: $$(uname -sm)] commit $(DOCKER_HEAD)"; $(3) make $(4)'
 endef
@@ -256,8 +254,8 @@ test-docker-all-%: check-docker
 	@$(MAKE) test-docker-leak-$*
 
 clean-docker:
-	@rm -rf $(DOCKER_BUILD_DIR)
-	@echo "Cleaned: $(DOCKER_BUILD_DIR)"
+	@$(DOCKER) volume rm -f $(DOCKER_VOL_PREFIX)-root $(foreach p,$(PROJECTS),$(DOCKER_VOL_PREFIX)-$(p)) >/dev/null 2>&1 || true
+	@echo "Cleaned: docker volumes ($(DOCKER_VOL_PREFIX)-*)"
 
 delete-docker:
 	@running=$$($(DOCKER) ps -q --filter ancestor=$(DOCKER_IMAGE)); \
