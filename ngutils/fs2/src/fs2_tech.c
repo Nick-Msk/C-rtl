@@ -34,10 +34,10 @@ fs2_validate(FILE *restrict out, const fs2 *restrict s)
     if (!s)
         return LOGNPRINTF(out, "null pointer");
 
-    fs2_flags FS2_ALL_FLAGS = (FS2_CONST | FS2_STATIC | FS2_LOCAL | FS2_ALLOC | FS2_BODYALLOC);
+    const fs2_flags all_flags = (FS2_CONST | FS2_STATIC | FS2_LOCAL | FS2_ALLOC | FS2_BODYALLOC);
     
     /* 1. No unknown bits. */
-    if (s->flags & ~FS2_ALL_FLAGS)
+    if (s->flags & ~all_flags)
         return LOGNPRINTF(out, "unknown flag bits in 0x%x", (unsigned)s->flags);
 
     /* 2. Exactly one of STATIC / LOCAL / ALLOC. */
