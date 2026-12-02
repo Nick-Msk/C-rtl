@@ -4539,3 +4539,52 @@ Test(fs2_comparators, qsort_desc_nullafter_nulls_first_desc) {
 
     for (size_t i = 0; i < n; i++) fs2_free(&arr[i]);
 }
+
+// fs2_free_if_unborrowed
+
+Test(fs2, free_if_unborrowed_returns_true_on_clear) {
+    __fs2_checkreset();
+    fs2 s = fs2_fromstr("hi");
+    CHECK_TRUE("freed", fs2_free_if_unborrowed(&s));
+    assert_balanced();
+}
+
+Test(fs2, free_if_unborrowed_returns_false_on_borrow) {
+    __fs2_checkreset();
+    fs2 s = fs2_fromstr("hi");
+    fs2slice sl = fs2slice_new(&s, 0, 2);
+
+    CHECK_FALSE("refused", fs2_free_if_unborrowed(&s));
+    CHECK_EQ("still borrowed", 1, s.borrow);
+    CHECK_NOT_NULL("buffer alive", s.v);
+
+    fs2slice_free(&sl);
+    CHECK_TRUE("now freed", fs2_free_if_unborrowed(&s));
+    assert_balanced();
+}
+
+Test(fs2, free_if_unborrowed_null_noop) {
+    CHECK_TRUE("null ok", fs2_free_if_unborrowed(NULL));
+}
+
+Test(fs2, free_if_unborrowed_static_noop) {
+    fs2 s = FS2EMPTY;
+    CHECK_TRUE("static ok", fs2_free_if_unborrowed(&s));
+    /* no-op, no borrow check needed */
+}
+
+/* atexit-shaped: must not raise even if borrowed */
+Test(fs2, free_if_unborrowed_no_raise_in_cleanup) {
+    __fs2_checkreset();
+    err_resetenv();
+    fs2 s = fs2_fromstr("hi");
+    fs2slice sl = fs2slice_new(&s, 0, 2);
+
+    /* No TRY — if this raises, test crashes */
+    bool ok = fs2_free_if_unborrowed(&s);
+    CHECK_FALSE("refused, no raise", ok);
+
+    fs2slice_free(&sl);
+    fs2_free(&s);
+    assert_balanced();
+}

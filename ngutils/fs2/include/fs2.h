@@ -1124,6 +1124,35 @@ fs2_stacktoheap(fs2 *src);
 void        
 fs2_free(fs2 *s);
 
+/**
+ * @brief Non-raising free: skips free if the fs2 is borrowed.
+ *
+ * For cleanup paths where raising is unsafe: destructors, atexit
+ * handlers, TRY-blocks already handling another error, library
+ * error-paths.
+ *
+ * @param s  fs2 to free (NULL ok).
+ * @return   true  — freed, or no-op (NULL / STATIC / LOCAL / already freed).
+ *           false — still borrowed; **NOT freed**. Caller decides:
+ *                   leak deliberately, retry after freeing slices,
+ *                   or propagate ERR_FS2SLICE_BORROWED itself.
+ *
+ * @warning Returning false and ignoring it accepts a **leak**. There
+ *          is no way to safely free ALLOC/BODYALLOC while slices
+ *          reference it — this is intentional.
+ *
+ * @note Unlike fs2_free, safe to call from atexit.
+ */
+static inline bool
+fs2_free_if_unborrowed(fs2 *s) {
+    if (!s)
+        return true;
+    if ((fs2_is_alloc(s) || fs2_is_bodyalloc(s)) && s->borrow != 0)
+        return false;
+    fs2_free(s);                       /* borrow == 0 → no raise */
+    return true;
+}
+
 /* ─────────────────────────────────────────────────────────────────────────
  * Utilities
  * ───────────────────────────────────────────────────────────────────────── */
