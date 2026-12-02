@@ -875,6 +875,6 @@ fs2_checkleak(int *restrict alloc, int *restrict freed, int * restrict bodyalloc
  */
 void   __fs2_checkreset(void) {
     logsimple("Reset allocation counters!!!");
-    g_free_cnt = g_alloc_cnt = g_alloc_body_cnt = g_free_body_cnt;
+    g_free_cnt = g_alloc_cnt = g_alloc_body_cnt = g_free_body_cnt = 0;
 }
 #endif /* FS2TEST */
