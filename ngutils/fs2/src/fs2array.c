@@ -220,7 +220,9 @@ fs2arr_compact(fs2array *a) {
         }
         write++;
     }
-
+    if (write != a->count)
+        userraise(0, ERR_OUT_OF_RANGE, 
+            "count %zu != live %zu (corruption)", a->count, write);
     a->hwm = write;   /* trim logical end to last live; [hwm, old_hwm) → padding */
 }
 

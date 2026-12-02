@@ -236,7 +236,7 @@ fs2arr_shrink(fs2array *a);
  *
  * Canonical (`arr == NULL`) — no-op.
  *
- * @warning `invfatal` (SIGABRT) if a is NULL, or if internal `count`
+ * @warning `invfatal` (SIGABRT) if a is NULL, userraise if internal `count`
  *          doesn't match actual live slots (array corruption).
  */
 extern void
