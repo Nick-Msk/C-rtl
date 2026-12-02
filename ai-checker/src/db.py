@@ -1217,9 +1217,9 @@ def llmrun_start(kind: str,
         raise ValueError(f"unknown kind {kind!r}")
     with connect() as con:
         cur = con.execute(
-            "INSERT INTO llmruns (kind, url, name, start_time, status) "
-            "VALUES (?, ?, ?, ?, 'running')",
-            (kind, url, name or None, _now_iso()))
+            "INSERT INTO llmruns (kind, url, name, actor, start_time, status) "
+            "VALUES (?, ?, ?, ?, ?, 'running')",
+            (kind, url, name or None, actor, _now_iso()))
         return cur.lastrowid
 
 
