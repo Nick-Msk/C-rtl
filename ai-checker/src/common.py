@@ -16,8 +16,20 @@ import workspace as _ws
 # ── Paths ────────────────────────────────────────────────────────────
 AI_ROOT = Path(__file__).resolve().parent.parent      # .../ai-checker
 _WS = _ws.resolve()
-ROOT = _WS.root_path if _WS else Path.cwd()
-OUT_ROOT = Path(os.environ.get("AI_CHECKER_OUT") or (AI_ROOT / "reports"))
+
+_TESTING = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
+if _TESTING:
+    _tr = os.environ.get("AI_CHECKER_TEST_ROOT", "").strip()
+    if not _tr:
+        sys.exit("ERROR: TESTING=1 without AI_CHECKER_TEST_ROOT; "
+                 "run via tests/runner.py (make ai-selftest)")
+    ROOT = Path(_tr).resolve()
+else:
+    ROOT = _WS.root_path if _WS else Path.cwd()
+
+OUT_ROOT = Path(os.environ.get("AI_CHECKER_OUT")
+                or (ROOT / "reports" if _TESTING else AI_ROOT / "reports"))
+
 LOCK_PATH = OUT_ROOT / ".lock"
 FIX_DIR = OUT_ROOT / "fixes"
 
@@ -82,6 +94,7 @@ FILE_REF_RE = re.compile(
 
 ARTIFACT_NAMES = {"_types.h", "_machine.json"}
 
+
 def _artifact_only(text: str) -> bool:
     """True if every file reference in the finding is a tool-generated
     cache: the model reviewed our own scratch file, not project code."""
@@ -107,6 +120,9 @@ if _WS is None:
 
 
 def discover_projects() -> list[Path]:
+    if _TESTING:
+        return sorted(p for p in ROOT.iterdir()
+                      if p.is_dir() and (p / "src").is_dir())
     if _WS is None:
         sys.exit(f"ERROR: no workspace descriptor. Create <name>{_ws.SUFFIX} "
                  f"in the repo you review, or set AI_CHECKER_WORKSPACE.")

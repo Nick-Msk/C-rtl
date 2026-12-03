@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -66,18 +67,27 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("track", "gitea_dry_run"):         True,
     ("track", "autoupload"):            False,   # ai-check auto-pushes at end; ai-push ignores this
     ("stats", "count"):                 "5", #"how many recent baselines ai-stat-<proj> shows (newest first)",
+    ("test", "db"):                     "config/test_check.db",
+    ("test", "root"):                   "tests/artifacts/{run}/repo",
+    ("test", "out"):                    "tests/artifacts/{run}/reports",
+    ("test", "mergearea"):              "tests/artifacts/{run}/mergearea",
+    ("test", "projects"):               "tests/projects",
+    ("test", "fixtures"):               "tests/fixtures",
+    ("test", "journal"):                "tests/artifacts/emulate.jsonl",
+    ("test", "emulate"):                False,
 }
 
 
 MODULES: dict[str, str] = {
-    "check":  "AI review pipeline: chunk size, model, prompt budget",
-    "fix":    "AI fix pipeline: prompt budget, diff limit, default count",
-    "db":     "Database: schema, migrations, queries",
-    "llm":    "LM Studio endpoint and model selection",
-    "common": "Shared constants, regexes, parser, lock",
-    "report": "Report header formatting",
-    "track":  "Tracker related params",
-    "stats":  "Common statistics info"
+    "check":    "AI review pipeline: chunk size, model, prompt budget",
+    "fix":      "AI fix pipeline: prompt budget, diff limit, default count",
+    "db":       "Database: schema, migrations, queries",
+    "llm":      "LM Studio endpoint and model selection",
+    "common":   "Shared constants, regexes, parser, lock",
+    "report":   "Report header formatting",
+    "track":    "Tracker related params",
+    "stats":    "Common statistics info",
+    "test":     "Self-test machine: isolation paths (templates, {run} substituted)",
 }
 
 STATUS_ADDED        = "added"
@@ -208,6 +218,46 @@ _TOKENS_AGG = (
     "COALESCE(SUM(processed_lines), 0) AS processed_lines, "
     "CAST(COALESCE(SUM((julianday(end_time) - julianday(start_time)) "
     "     * 86400), 0) AS INT) AS secs")
+
+# id -> (category, name, descr, positive). descr code-owned, rest DB-owned.
+TESTCASES_META: dict[int, tuple[str, str, str, int]] = {
+    1: ("simulation", "testprj1",
+        "happy path: adopt -> classify -> commit -> merge", 1),
+}
+# (case, seq, expected_result, descr); seq = step number checked AFTER it.
+TEST_EXPECTED: list[tuple[int, int, str, str]] = [
+    (1, 1, "status 1/1 = proposed-to-fix", "local proposal cached"),
+    (1, 1, "status 1/2 = analyze-by-dev", "non-local verdict"),
+    (1, 1, "status 1/1001 = no-action", "not-a-defect verdict"),
+    (1, 1, "calls classify = 3", "one emulated call per finding"),
+    (1, 2, "status 1/1 = fixed", "commit landed on fix branch"),
+    (1, 2, "calls classify = 3", "commit must not call the LLM"),
+    (1, 2, "branch ai-checker-testprj1-* count = 1", "one fix branch"),
+    (1, 3, "status 1/1 = merged", "merge recorded"),
+    (1, 3, "master contains Check fopen result in parse_int", "subject on master"),
+    (1, 3, "branch ai-checker-testprj1-* count = 0", "branch deleted after merge"),
+    (1, 3, "file testprj1/src/main.c contains if (!f)", "patch really in tree"),
+]
+
+_TESTING = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _test_db_path() -> Path:
+    """test.db lives in MAIN params (source of truth). Raw read:
+    DB_PATH is not chosen yet, connect() must not be used here."""
+    try:
+        con = sqlite3.connect(_CONFIG / "check.db")
+        row = con.execute("SELECT value FROM params "
+                          "WHERE module='test' AND name='db'").fetchone()
+        con.close()
+    except sqlite3.Error:
+        row = None
+    raw = (row[0] if row else "") or "config/test_check.db"
+    p = Path(raw)
+    return p if p.is_absolute() else _HERE.parent / p
+
+
+DB_PATH = _test_db_path() if _TESTING else _CONFIG / "check.db"
 
 
 def _tokens_bucket(con, where: str, params: tuple) -> dict | None:
@@ -1692,4 +1742,71 @@ def mark_remote_reopened(issue_id: int, backend: str) -> None:
         con.execute("UPDATE issue_remote SET closed = 0 "
                     "WHERE issue_id = ? AND backend = ?",
                     (issue_id, backend))
-        
+
+
+def _seed_testcases(con: sqlite3.Connection) -> None:
+    now = _now_iso()
+    for cid, (cat, name, descr, positive) in TESTCASES_META.items():
+        con.execute(
+            "INSERT INTO testcases (id, category, name, descr, positive, dt) "
+            "VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET descr = excluded.descr",
+            (cid, cat, name, descr, positive, now))
+
+
+def _seed_testexpected(con: sqlite3.Connection) -> None:
+    for cid, seq, expr, descr in TEST_EXPECTED:
+        con.execute(
+            "INSERT INTO testexpected (id, seq, expected_result, descr) "
+            "VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(id, seq) DO UPDATE SET descr = excluded.descr",
+            (cid, seq, expr, descr))
+
+
+def ensure_test_db() -> Path:
+    """Same DDL (check.sql) + same _seed_all as prod, then the test
+    catalog. Existing expectations/positive edits survive (OR IGNORE)."""
+    path = _test_db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    global DB_PATH
+    old = DB_PATH
+    DB_PATH = path
+    try:
+        with connect() as con:
+            _seed_testcases(con)
+            _seed_testexpected(con)
+    finally:
+        DB_PATH = old
+    return path
+
+
+@contextmanager
+def connect_test():
+    con = sqlite3.connect(_test_db_path())
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    try:
+        yield con
+        con.commit()
+    finally:
+        con.close()
+
+
+def test_set_param(name: str, value: str) -> None:
+    with connect_test() as con:
+        con.execute("UPDATE params SET value = ?, dt = ? "
+                    "WHERE module = 'test' AND name = ?",
+                    (value, _now_iso(), name))
+
+
+def test_cases() -> list[dict]:
+    with connect_test() as con:
+        return [dict(r) for r in con.execute(
+            "SELECT * FROM testcases ORDER BY id")]
+
+
+def test_expectations(case_id: int, seq: int) -> list[dict]:
+    with connect_test() as con:
+        return [dict(r) for r in con.execute(
+            "SELECT expected_result, descr FROM testexpected "
+            "WHERE id = ? AND seq = ? ORDER BY rowid", (case_id, seq))]

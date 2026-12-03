@@ -230,8 +230,8 @@ ai-tokens:  ## token spend per project: check baseline + all fix runs
 ai-tokens-%:  ## token spend of one project
 	@$(AI_RUN) src/status.py --project $* --tokens $(AI_STATUS_ARGS)
 
-ai-selftest:  ## run the self-test machine (SCENARIO=s01_happy_path optional)
-	@$(AI_RUN) tests/runner.py $(SCENARIO)
+ai-selftest:  ## run the DB-driven self-test suite (CASE=testprj1 optional)
+	@$(AI_RUN) tests/runner.py $(CASE)
 
 
 install-completion:  ## install shell completion (auto-detects zsh/bash)

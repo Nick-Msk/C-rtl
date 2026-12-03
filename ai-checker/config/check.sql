@@ -271,3 +271,20 @@ CREATE TABLE IF NOT EXISTS tracker_milestones (
     PRIMARY KEY (tracker, milestone_name)
 );
 
+CREATE TABLE IF NOT EXISTS testcases (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    category TEXT NOT NULL DEFAULT 'simulation',
+    name     TEXT NOT NULL,
+    descr    TEXT,
+    positive INTEGER NOT NULL DEFAULT 1 CHECK (positive IN (0, 1)),
+    dt       TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS testexpected (
+    id              INTEGER NOT NULL REFERENCES testcases(id) ON DELETE CASCADE,
+    seq             INTEGER NOT NULL,
+    expected_result TEXT NOT NULL,
+    descr           TEXT,
+    PRIMARY KEY (id, seq)
+);
+
+

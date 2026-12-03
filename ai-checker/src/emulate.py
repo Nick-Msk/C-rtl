@@ -14,31 +14,33 @@ so scenarios can assert 'the LLM was called exactly N times'.
 """
 from __future__ import annotations
 
+import db
 import json
 import os
 from pathlib import Path
+from common import AI_ROOT
 
 _TRUTHY = {"1", "true", "yes", "on"}
+
+_TESTING = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def enabled() -> bool:
+    return _TESTING or bool(db.get_param("test", "emulate", False))
+
+
+def fixtures_dir() -> Path:
+    p = Path(str(db.get_param("test", "fixtures", "tests/fixtures")))
+    return p if p.is_absolute() else AI_ROOT / p
+
+
+def journal_path() -> Path:
+    p = Path(str(db.get_param("test", "journal", "tests/artifacts/emulate.jsonl")))
+    return p if p.is_absolute() else AI_ROOT / p
 
 
 class MissingFixture(Exception):
     """No fixture for this project/finding — surfaces as an LLM error."""
-
-
-def enabled() -> bool:
-    return os.environ.get("AI_CHECKER_EMULATE_LLM", "").strip().lower() in _TRUTHY
-
-
-def fixtures_dir() -> Path:
-    env = os.environ.get("AI_CHECKER_FIXTURES", "").strip()
-    if env:
-        return Path(env)
-    return Path(__file__).resolve().parent.parent / "tests" / "fixtures"
-
-
-def journal_path() -> Path | None:
-    env = os.environ.get("AI_CHECKER_EMULATE_JOURNAL", "").strip()
-    return Path(env) if env else None
 
 
 def _journal(entry: dict) -> None:
