@@ -497,17 +497,14 @@ def _db_set(report_path: Path, finding: dict, status: str, *,
         import tracker_common
         iid = db.issue_id_by_key(report_path, finding)
         if iid is not None:
-            if status == db.STATUS_REJECTED:
-                tracker_common.close_ticket_with_reason(
-                    iid, terminal_status=status,
-                    reason=reason_txt,
-                    comment=kw.get("comment", ""))
-            else:
+            if status in (db.STATUS_REJECTED, db.STATUS_NO_ACTION):
+                tracker_common.close_decision_ticket(
+                    iid, status, reason_txt, comment=kw.get("comment", ""))
+            elif status in (db.STATUS_FAILED, db.STATUS_ANALYZE):
                 tracker_common.comment_status(iid, status,
                     f"{reason_txt}\n\nNext: {props}" if props else reason_txt)
     except Exception as exc:  # noqa: BLE001
-        print(f"  warn: tracker comment failed: {exc}",
-              file=sys.stderr)
+        print(f"  warn: tracker comment failed: {exc}", file=sys.stderr)
 
 def _clear_proposal(report_path: Path, finding: dict) -> None:
     """Best-effort proposal cleanup. Currently unused in _handle_finding

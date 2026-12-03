@@ -91,6 +91,10 @@ class Tracker:
         Jira: workflow transition). Return error string, or None."""
         raise NotImplementedError
 
+    def reopen(self, link: dict, comment: str) -> str | None:
+        """Reopen a closed ticket and append `comment`."""
+        raise NotImplementedError
+
 def _request(method: str, url: str, payload: dict | None,
              headers: dict | None = None, timeout: int = 15) -> tuple[object, str]:
     hdr = {"Accept": "application/json"}
@@ -284,6 +288,81 @@ def comment_ticket(issue_id: int, text: str, *, new_status: str = "") -> bool:
         if rs:
             db.mark_remote_status(issue_id, name, rs)
     print(f"[tracker] COMMENT {name}:{link['remote_id']}")
+    return True
+
+
+def close_decision_ticket(issue_id: int, status: str, reason: str = "",
+                          comment: str = "") -> bool:
+    """Close the remote ticket for a no-work human/automated decision:
+    rejected (won't fix) or no-action (not a defect). The ticket
+    mirrors 'is work pending', not the local terminal axis."""
+    mode = str(db.get_param("track", "mode", "off")).strip().lower()
+    if mode not in ("dry", "live"):
+        return False
+    link = db.remote_link(issue_id)
+    if not link or link["dry"] or not link["remote_id"] or link.get("closed"):
+        return False
+    name = link["backend"]
+    try:
+        be = load(name)
+    except (ImportError, AttributeError) as exc:
+        print(f"[tracker] unknown backend {name!r}: {exc}", file=sys.stderr)
+        return False
+    err = be.configure()
+    if err:
+        print(f"[tracker] {name}: {err}", file=sys.stderr)
+        return False
+    wording = ("rejected — won't fix" if status == db.STATUS_REJECTED
+               else "no-action — not a defect, no change needed")
+    body = f"**ai-checker: {wording}**\n\n**Reason:** {reason or '(none)'}\n"
+    if comment:
+        body += f"\n**Comment:** {comment}\n"
+    if mode == "dry" or be.force_dry():
+        print(f"[tracker] WOULD CLOSE {name}:{link['remote_id']} ({status})")
+        return True
+    err, was_closed = be.close(link, body)
+    if err:
+        print(f"[tracker] FAILED close {name}:{link['remote_id']}: {err}",
+              file=sys.stderr)
+        return False
+    db.mark_remote_closed(issue_id, name, be.closed_status)
+    print(f"[tracker] {'already closed' if was_closed else 'CLOSED'} "
+          f"{name}:{link['remote_id']} ({status})")
+    return True
+
+
+def reopen_ticket(issue_id: int, reason: str = "") -> bool:
+    """ai-reopen reversed the local decision — the remote ticket must
+    not stay closed and lie about pending work."""
+    mode = str(db.get_param("track", "mode", "off")).strip().lower()
+    if mode not in ("dry", "live"):
+        return False
+    link = db.remote_link(issue_id)
+    if not link or link["dry"] or not link["remote_id"]:
+        return False
+    if not link.get("closed"):
+        return True
+    name = link["backend"]
+    try:
+        be = load(name)
+    except (ImportError, AttributeError) as exc:
+        print(f"[tracker] unknown backend {name!r}: {exc}", file=sys.stderr)
+        return False
+    err = be.configure()
+    if err:
+        print(f"[tracker] {name}: {err}", file=sys.stderr)
+        return False
+    body = f"**ai-checker: reopened**\n\n**Reason:** {reason or '(none)'}\n"
+    if mode == "dry" or be.force_dry():
+        print(f"[tracker] WOULD REOPEN {name}:{link['remote_id']}")
+        return True
+    err = be.reopen(link, body)
+    if err:
+        print(f"[tracker] FAILED reopen {name}:{link['remote_id']}: {err}",
+              file=sys.stderr)
+        return False
+    db.mark_remote_reopened(issue_id, name)
+    print(f"[tracker] REOPENED {name}:{link['remote_id']}")
     return True
 
 

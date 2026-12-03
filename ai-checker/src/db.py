@@ -1685,4 +1685,11 @@ def llmrun_add_volume(runid: int, origin_chars: int, origin_lines: int,
             "WHERE runid = ?",
             (origin_chars, origin_lines,
              processed_chars, processed_lines, runid))
+
+
+def mark_remote_reopened(issue_id: int, backend: str) -> None:
+    with connect() as con:
+        con.execute("UPDATE issue_remote SET closed = 0 "
+                    "WHERE issue_id = ? AND backend = ?",
+                    (issue_id, backend))
         

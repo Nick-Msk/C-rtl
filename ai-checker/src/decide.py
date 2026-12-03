@@ -62,6 +62,15 @@ def run(args) -> int:
                 and gitutil.is_ancestor(r["fix_commit"])):
             print(f"{r['project']:<8} {r['key']:<14} already in HEAD — "
                   f"run ai-merge to record it", file=sys.stderr)
+            try:
+                import tracker_common
+                if args.status == db.STATUS_ADDED:
+                    tracker_common.reopen_ticket(r["id"], args.reason)
+                else:
+                    tracker_common.close_decision_ticket(
+                        r["id"], args.status, args.reason, args.comment)
+            except Exception as exc:  # noqa: BLE001
+                print(f"  warn: tracker notify failed: {exc}", file=sys.stderr)
             rc = 1
             continue
         with db.connect() as con:

@@ -220,6 +220,16 @@ class GiteaTracker(Tracker):
             f"{link['remote_id']}/move",
             {"column_id": col["id"]}, self._headers())
         return err
+
+    def reopen(self, link: dict, comment: str) -> str | None:
+        base, hdr = self._base(), self._headers()
+        _, err = patch_json(f"{base}/issues/{link['remote_id']}",
+                            {"state": "open"}, hdr)
+        if err:
+            return err
+        _, err = post_json(f"{base}/issues/{link['remote_id']}/comments",
+                           {"body": comment}, hdr)
+        return err
     
 
 def tracker() -> Tracker:

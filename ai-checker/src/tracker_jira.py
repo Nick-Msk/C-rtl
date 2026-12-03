@@ -157,5 +157,33 @@ class JiraTracker(Tracker):
             {"transition": {"id": target["id"]}}, hdr)
         return err
 
+    def reopen(self, link: dict, comment: str) -> str | None:
+        if self.api == "plain":
+            _, err = patch_json(f"{self.link}/issues/{link['remote_id']}",
+                                {"state": "open"}, self._headers())
+            return err
+        hdr = self._headers()
+        data, err = get_json(
+            f"{self.link}/rest/api/2/issue/{link['remote_id']}/transitions", hdr)
+        if err:
+            return err
+        trans = data.get("transitions", []) if isinstance(data, dict) else []
+        back = next((t for t in trans if t.get("to", {})
+                     .get("statusCategory", {}).get("key") in ("todo", "new")),
+                    next((t for t in trans if t.get("to", {})
+                          .get("statusCategory", {}).get("key") != "done"),
+                         None))
+        if back is None:
+            return "no open-category transition available"
+        _, err = post_json(
+            f"{self.link}/rest/api/2/issue/{link['remote_id']}/transitions",
+            {"transition": {"id": back["id"]}}, hdr)
+        if err:
+            return err
+        _, err = post_json(
+            f"{self.link}/rest/api/2/issue/{link['remote_id']}/comment",
+            {"body": comment}, hdr)
+        return err
+
 def tracker() -> Tracker:
     return JiraTracker()
