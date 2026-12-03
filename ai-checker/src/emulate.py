@@ -14,10 +14,11 @@ so scenarios can assert 'the LLM was called exactly N times'.
 """
 from __future__ import annotations
 
-import db
 import json
 import os
 from pathlib import Path
+
+import db
 from common import AI_ROOT
 
 _TRUTHY = {"1", "true", "yes", "on"}
