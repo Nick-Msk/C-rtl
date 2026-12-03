@@ -1173,6 +1173,22 @@ def _load_proposed(report_path: Path) -> set[tuple[int, int]]:
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: db query failed: {exc}", file=sys.stderr)
         return set()
+
+
+def _confirm_selection(findings: list[dict], args) -> bool:
+    """Optional human gate between selection and the first LLM call.
+    Prompts only on a tty; scripts/CI pass through untouched."""
+    if not getattr(args, "confirm", False):
+        return True
+    if not sys.stdin.isatty():
+        print("  warn: --confirm requested but stdin is not a tty; "
+              "proceeding without prompt", file=sys.stderr)
+        return True
+    try:
+        ans = input(f"  proceed with {len(findings)} finding(s)? [Y/n] ")
+    except EOFError:
+        return True
+    return ans.strip().lower() not in ("n", "no")
     
 
 def _filter_findings(report_path: Path, args) -> list[dict]:
@@ -1237,7 +1253,17 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
                 print(f"    {st}: {text}", file=sys.stderr)
     if not kept:
         print(f"  nothing eligible for '{actor}'")
+
+    if kept:
+        print(f"  selected {len(kept)} finding(s) for '{actor}':")
+        for f in kept:
+            k = _issue_key_or_none(f)
+            key = f"{rid}/{k[0]}/{k[1]}" if k else "?"
+            st = statuses.get(k, db.STATUS_ADDED) if k else db.STATUS_ADDED
+            title = f["text"].splitlines()[0][:72] if f.get("text") else ""
+            print(f"    {key:<12} {st:<14} [{f['section']}] {title}")
     return kept
+
 
 def _build_ctx(label: str, args, model: str, state: dict) -> dict:
     """Per-project accumulator + params from DB."""
@@ -1470,6 +1496,12 @@ def _run(args, jobs: list[tuple[str, Path, Path]]) -> tuple[int, dict]:
         if not findings:
             continue                      # LLM ещё не трогали
 
+        findings = _filter_findings(report_path, args)
+        if not findings:
+            continue                      # LLM ещё не трогали
+        if not _confirm_selection(findings, args):
+            raise SystemExit(130)         # как ctrl-c: до llmrun_start
+
         try:
             report_runid = db.report_runid(report_path) or 0
         except Exception as exc:  # noqa: BLE001
@@ -1605,6 +1637,9 @@ def main() -> int:
                          "no-action findings (failed stays manual)")
     ap.add_argument("--refetch", action="store_true",
                     help="ignore cached proposal; re-query the LLM")
+    ap.add_argument("--confirm", action="store_true",
+                    help="after printing the FIXLIST selection, pause "
+                         "for [Y/n] on a tty before any LLM call")
     
     args = ap.parse_args()
     args.base_url = llm.resolve_url(args.base_url)   # без сети

@@ -20,11 +20,14 @@ AI_FIX_REPROCESS ?=
 AI_CHECK_EXTRA   ?=
 AI_STATUS_ARGS 	 ?=
 AI_CONFIG_ARGS   ?=
+AI_FIX_CONFIRM   ?=
 
 AI_FIX_BASE   = $(if $(FIXLIST),--only "$(FIXLIST)",) \
                 $(if $(AI_FIX_LIMIT),--limit $(AI_FIX_LIMIT),) \
                 $(if $(AI_FIX_REFETCH),--refetch,) \
-                $(if $(AI_FIX_REPROCESS),--reprocess,)
+                $(if $(AI_FIX_REPROCESS),--reprocess,) \
+				$(if $(AI_FIX_CONFIRM),--confirm,)
+
 AI_COMMENT   ?=
 AI_FIX_ARGS   = $(AI_FIX_BASE)
 AI_FIX_COMMIT = $(AI_FIX_BASE) --apply
