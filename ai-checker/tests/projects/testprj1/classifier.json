@@ -1,0 +1,26 @@
+{
+  "1/1": {
+    "class": "local",
+    "reason": "Verified: fopen result is used unchecked; one-line guard in one function",
+    "commit_subject": "Check fopen result in parse_int",
+    "edits": [
+      {
+        "file": "testprj1/src/main.c",
+        "old_snippet": "    FILE *f = fopen(path, \"r\");\n    char c = fgetc(f);",
+        "new_snippet": "    FILE *f = fopen(path, \"r\");\n    if (!f)\n        return -1;\n    char c = fgetc(f);",
+        "explanation": "Add NULL check after fopen",
+        "count": 1
+      }
+    ]
+  },
+  "1/2": {
+    "class": "needs_review",
+    "reason": "Signature change ripples to all callers",
+    "direction": "Decide the version contract (int vs string), update callers"
+  },
+  "1/1001": {
+    "class": "no_action",
+    "reason": "Checked main.h and main.c: the comment matches the code"
+  }
+}
+

@@ -560,7 +560,9 @@ def _stream_chunk(args, chunk, i: int, n: int,
 
 # ── persistence ────────────────────────────────────────────────────
 
-def _ingest_and_write(ctx: dict, state: dict, args, runid: int,
+def _ingest_and_write(ctx: dict, 
+                      state: dict, 
+                      args, runid: int,
                       total_dur: float) -> None:
     """Parse findings -> DB, write the .md, rotate older reports."""
 

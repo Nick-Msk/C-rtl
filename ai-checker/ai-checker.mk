@@ -52,6 +52,8 @@ AI_TRANS_ARGS = $(if $(ACTOR),--actor "$(ACTOR)",) \
 REFRESH ?=
 AI_CHECK_REFRESH = $(if $(REFRESH),--no-carry,)
 
+SCENARIO ?=
+
 define require_actor
 	@test -n "$(ACTOR)" || { \
 	    echo "ERROR: ACTOR is required for $@"; \
@@ -227,6 +229,10 @@ ai-tokens:  ## token spend per project: check baseline + all fix runs
 
 ai-tokens-%:  ## token spend of one project
 	@$(AI_RUN) src/status.py --project $* --tokens $(AI_STATUS_ARGS)
+
+ai-selftest:  ## run the self-test machine (SCENARIO=s01_happy_path optional)
+	@$(AI_RUN) tests/runner.py $(SCENARIO)
+
 
 install-completion:  ## install shell completion (auto-detects zsh/bash)
 	$(if $(SHELL_KIND),--shell=$(SHELL_KIND),)

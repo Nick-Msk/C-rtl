@@ -803,8 +803,11 @@ def _classify_with_llm(finding, full_key, project, report_path, files,
             "source": "llm", "dt": None}
 
 
-def _ask_classifier(finding: dict, project: Path, files: list[Path],
-                    args, model: str, ctx: dict):
+def _ask_classifier(finding: dict, 
+                    project: Path, 
+                    files: list[Path],
+                    args, model: str, 
+                    ctx: dict):
     """Return (verdict_dict, None) or (None, error_string)."""
 
     if emulate.enabled():
