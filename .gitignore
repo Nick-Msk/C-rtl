@@ -28,4 +28,6 @@ mergearea/
 GITEA_TOKEN
 #docker
 .docker-image-stamp
+#test suite
+*/tests/repo
 
