@@ -163,17 +163,18 @@ def run_case(row: dict) -> None:
     journal.unlink(missing_ok=True)
     db.test_set_param("test", "journal", str(journal))
     env = _child_env()
-    for i, tpl in enumerate(STEPS[row["category"]], 1):
-        target = tpl.format(name=name)
+    for reply in db.test_replies(row["category"]):
+        target = reply["target"].format(name=name)
         r = subprocess.run(["make", target], cwd=TOOL, env=env,
                            text=True, capture_output=True)
         if r.returncode != 0 and row["positive"]:
-            raise AssertionError(f"step {i} make {target} rc={r.returncode}\n"
-                                 f"{r.stdout}\n{r.stderr}")
-        for e in db.test_expectations(row["id"], i):
+            raise AssertionError(f"reply {reply['replyid']} make {target} "
+                                 f"rc={r.returncode}\n{r.stdout}\n{r.stderr}")
+        for e in db.test_expectations(row["id"], reply["replyid"]):
             ok, detail = _eval(e["expected_result"], name, journal)
             if not ok:
                 raise AssertionError(
+                    f"case {row['id']} reply {reply['replyid']} seq {e['seq']} "
                     f"expect[{e['expected_result']}] ({e['descr']}): {detail}")
     with db.connect_test() as con:
         statuses = {r["status"] for r in con.execute(

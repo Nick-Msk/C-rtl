@@ -1851,8 +1851,16 @@ def test_cases() -> list[dict]:
             "SELECT * FROM testcases ORDER BY id")]
 
 
-def test_expectations(case_id: int, seq: int) -> list[dict]:
+def test_replies(category: str) -> list[dict]:
     with connect_test() as con:
         return [dict(r) for r in con.execute(
-            "SELECT expected_result, descr FROM testexpected "
-            "WHERE id = ? AND seq = ? ORDER BY rowid", (case_id, seq))]
+            "SELECT * FROM testreplies WHERE category = ? ORDER BY seq",
+            (category,))]
+
+
+def test_expectations(case_id: int, replyid: int) -> list[dict]:
+    with connect_test() as con:
+        return [dict(r) for r in con.execute(
+            "SELECT seq, expected_result, descr FROM testexpected "
+            "WHERE id = ? AND replyid = ? ORDER BY seq", (case_id, replyid))]
+    
