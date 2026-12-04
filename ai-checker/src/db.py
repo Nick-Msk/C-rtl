@@ -1819,11 +1819,11 @@ def connect_test():
         con.close()
 
 
-def test_set_param(name: str, value: str) -> None:
+def test_set_param(mod: str, name: str, value: str) -> None:
     with connect_test() as con:
         con.execute("UPDATE params SET value = ?, dt = ? "
-                    "WHERE module = 'test' AND name = ?",
-                    (value, _now_iso(), name))
+                    "WHERE module = ? AND name = ?",
+                    (value, _now_iso(), mod, name))
 
 
 def test_cases() -> list[dict]:
