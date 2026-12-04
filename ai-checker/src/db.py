@@ -68,6 +68,7 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("track", "autoupload"):            False,   # ai-check auto-pushes at end; ai-push ignores this
     ("stats", "count"):                 "5", #"how many recent baselines ai-stat-<proj> shows (newest first)",
     ("test", "db"):                     "config/test_check.db",
+    ("test", "repo"):                   "tests/repo",
     ("test", "root"):                   "tests/artifacts/{run}/repo",
     ("test", "out"):                    "tests/artifacts/{run}/reports",
     ("test", "mergearea"):              "tests/artifacts/{run}/mergearea",
@@ -200,7 +201,28 @@ _RESOLVED_SQL = "status IN (SELECT name FROM statuses WHERE resolved = 1)"
 
 _HERE           = Path(__file__).resolve().parent        # .../ai-checker/src
 _CONFIG         = _HERE.parent / "config"                # .../ai-checker/config
-DB_PATH         = _CONFIG / "check.db"
+_TESTING = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
+
+def _test_db_path() -> Path:
+    """test.db lives in MAIN params. Raw read: DB_PATH not chosen yet."""
+    try:
+        con = sqlite3.connect(_CONFIG / "check.db")
+        row = con.execute("SELECT value FROM params "
+                          "WHERE module='test' AND name='db'").fetchone()
+        con.close()
+    except sqlite3.Error:
+        row = None
+    raw = (row[0] if row else "") or "config/test_check.db"
+    p = Path(raw)
+    return p if p.is_absolute() else _HERE.parent / p
+
+
+def test_db_path() -> Path:
+    return _test_db_path()
+
+
+DB_PATH = _test_db_path() if _TESTING else _CONFIG / "check.db"
+
 SCHEMA_PATH     = _CONFIG / "check.sql"
 _CODE_SPAN_RE   = re.compile(r"`([^`]+)`")
 _IDENT_RE       = re.compile(r"[A-Za-z_]\w*")
@@ -238,9 +260,6 @@ TEST_EXPECTED: list[tuple[int, int, str, str]] = [
     (1, 3, "branch ai-checker-testprj1-* count = 0", "branch deleted after merge"),
     (1, 3, "file testprj1/src/main.c contains if (!f)", "patch really in tree"),
 ]
-
-_TESTING = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
-
 
 def _test_db_path() -> Path:
     """test.db lives in MAIN params (source of truth). Raw read:
@@ -1764,10 +1783,12 @@ def _seed_testexpected(con: sqlite3.Connection) -> None:
 
 
 def ensure_test_db() -> Path:
-    """Same DDL (check.sql) + same _seed_all as prod, then the test
-    catalog. Existing expectations/positive edits survive (OR IGNORE)."""
+    """Same check.sql + _seed_all as prod, then the test catalog.
+    test.* values carried from MAIN (source of truth)."""
     path = _test_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    carried = [(r["module"], r["name"], r["value"])
+               for r in all_params() if r["module"] == "test"]
     global DB_PATH
     old = DB_PATH
     DB_PATH = path
@@ -1775,6 +1796,12 @@ def ensure_test_db() -> Path:
         with connect() as con:
             _seed_testcases(con)
             _seed_testexpected(con)
+            for mod, name, value in carried:
+                con.execute(
+                    "INSERT INTO params(module,name,value,default_value,dt) "
+                    "VALUES (?,?,?,?,?) ON CONFLICT(module,name) "
+                    "DO UPDATE SET value=excluded.value",
+                    (mod, name, value, value, _now_iso()))
     finally:
         DB_PATH = old
     return path

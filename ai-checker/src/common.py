@@ -15,17 +15,18 @@ import workspace as _ws
 
 # ── Paths ────────────────────────────────────────────────────────────
 AI_ROOT = Path(__file__).resolve().parent.parent      # .../ai-checker
-_WS = _ws.resolve()
 
 _TESTING = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
 if _TESTING:
-    _tr = os.environ.get("AI_CHECKER_TEST_ROOT", "").strip()
-    if not _tr:
-        sys.exit("ERROR: TESTING=1 without AI_CHECKER_TEST_ROOT; "
-                 "run via tests/runner.py (make ai-selftest)")
-    ROOT = Path(_tr).resolve()
+    _tw = os.environ.get("AI_CHECKER_WORKSPACE", "").strip()
+    if not _tw:
+        sys.exit("ERROR: TESTING=1 without AI_CHECKER_WORKSPACE; "
+                 "run via make ai-selftest (tests/runner.py)")
+    _WS = _ws.resolve(_tw)          # explicit: no fallback search into prod
 else:
-    ROOT = _WS.root_path if _WS else Path.cwd()
+    _WS = _ws.resolve()
+
+ROOT = _WS.root_path if _WS else Path.cwd()
 
 OUT_ROOT = Path(os.environ.get("AI_CHECKER_OUT")
                 or (ROOT / "reports" if _TESTING else AI_ROOT / "reports"))

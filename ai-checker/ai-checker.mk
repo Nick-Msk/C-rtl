@@ -230,7 +230,10 @@ ai-tokens:  ## token spend per project: check baseline + all fix runs
 ai-tokens-%:  ## token spend of one project
 	@$(AI_RUN) src/status.py --project $* --tokens $(AI_STATUS_ARGS)
 
-ai-selftest:  ## run the DB-driven self-test suite (CASE=testprj1 optional)
+ai-init-selftest:  ## create/reset the self-test sandbox (repo + test DB + seeds)
+	@$(AI_RUN) tests/runner.py --init
+
+ai-selftest:  ## run DB-driven self-test cases (CASE=testprj1 optional)
 	@$(AI_RUN) tests/runner.py $(CASE)
 
 
