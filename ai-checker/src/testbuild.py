@@ -45,8 +45,7 @@ def build_commit_msg(finding: dict, rel: str, reason: str,
                      explanation: str, *,
                      commit_subject: str = "",
                      project_name: str = "",
-                     branch: str = "",
-                     local_id: int = 0) -> str:
+                     branch: str = "") -> str:
     """fix(ngutils/<proj>): <english subject> (<branch>)."""
     subject = (commit_subject or explanation).splitlines()[0].strip()
     subject = subject.rstrip(" .,;:!?()[]")
@@ -187,7 +186,7 @@ def commit_with_retries(*, project: Path, finding: dict, args, ctx: dict,
     commit_msg = build_commit_msg(
         finding, ", ".join(files), reason, explanation,
         commit_subject=subject, project_name=project.name,
-        branch=branch, local_id=local_id)
+        branch=branch)
 
     for attempt in range(retries + 1):
         triples = [(p, e["old_snippet"], e["new_snippet"])
@@ -220,7 +219,7 @@ def commit_with_retries(*, project: Path, finding: dict, args, ctx: dict,
             commit_msg = build_commit_msg(
                 finding, ", ".join(files), reason, explanation,
                 commit_subject=subject, project_name=project.name,
-                branch=branch, local_id=local_id)
+                branch=branch)
             print(f"  retry {attempt + 1}/{retries}: corrected patch "
                   f"({len(edits)} edit(s): {', '.join(files)})",
                   file=sys.stderr)

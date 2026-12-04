@@ -68,9 +68,16 @@ def init() -> None:
     names = sorted(p.name for p in src.iterdir() if p.is_dir())
     for n in names:
         shutil.copytree(src / n, REPO / n)
+    # ↓ вот сюда: имена проектов уже известны, sandbox ещё не в git
+    for n in names:
+        for f in ("check.md", "classifier.json"):
+            p = TESTS / "fixtures" / n / f
+            if not p.is_file():
+                raise AssertionError(f"missing fixture: {p}")
     (REPO / WS_NAME).write_text(
         "workspace.projects(" + ", ".join(repr(n) for n in names) + ")\n",
         encoding="utf-8")
+    
     _git(REPO, "init", "-q", "-b", "master")
     _git(REPO, "add", "-A")
     _git(REPO, "-c", "user.name=selftest", "-c", "user.email=t@t",
@@ -169,6 +176,42 @@ def _dump(name: str, last) -> None:
                   f"{r['status']}: {(r['reason'] or '')[:300]}",
                   file=sys.stderr)
 
+def exec_step(row: dict, reply: dict, name: str, journal: Path,
+              env: dict) -> None:
+    """One scenario reply: run the make target, then evaluate every
+    testexpected row bound to (case, reply). On any failure the
+    assertion carries the full make output — a rc=0 run with failed
+    findings must not hide its reason."""
+    target = reply["target"].format(name=name)
+    r = subprocess.run(["make", target], cwd=TOOL, env=env,
+                       text=True, capture_output=True)
+    label = f"case {row['id']} reply {reply['replyid']} make {target}"
+    if r.returncode != 0 and row["positive"]:
+        raise AssertionError(f"{label} rc={r.returncode}\n"
+                             f"{r.stdout}\n{r.stderr}")
+    for e in db.test_expectations(row["id"], reply["replyid"]):
+        ok, detail = _eval(e["expected_result"], name, journal)
+        if not ok:
+            raise AssertionError(
+                f"{label} seq {e['seq']} "
+                f"expect[{e['expected_result']}] ({e['descr']}): {detail}\n"
+                f"-- make stdout --\n{r.stdout}\n"
+                f"-- make stderr --\n{r.stderr}")
+
+
+def _verdict(row: dict, name: str) -> None:
+    """Coarse end-of-chain gate; the details live in testexpected."""
+    with db.connect_test() as con:
+        statuses = {r["status"] for r in con.execute(
+            "SELECT i.status FROM issue i JOIN report r ON r.id=i.report_id "
+            "WHERE r.project=?", (name,))}
+    if row["positive"]:
+        assert "merged" in statuses, f"positive case not merged: {statuses}"
+    else:
+        assert "merged" not in statuses and statuses & {"failed", "rejected"}, \
+            f"negative case wrong end: {statuses}"
+
+
 def run_case(row: dict) -> None:
     before = _fingerprint()
     name = row["name"]
@@ -180,27 +223,8 @@ def run_case(row: dict) -> None:
     db.test_set_param("test", "journal", str(journal))
     env = _child_env()
     for reply in db.test_replies(row["category"]):
-        target = reply["target"].format(name=name)
-        r = subprocess.run(["make", target], cwd=TOOL, env=env,
-                           text=True, capture_output=True)
-        if r.returncode != 0 and row["positive"]:
-            raise AssertionError(f"reply {reply['replyid']} make {target} "
-                                 f"rc={r.returncode}\n{r.stdout}\n{r.stderr}")
-        for e in db.test_expectations(row["id"], reply["replyid"]):
-            ok, detail = _eval(e["expected_result"], name, journal)
-            if not ok:
-                raise AssertionError(
-                    f"case {row['id']} reply {reply['replyid']} seq {e['seq']} "
-                    f"expect[{e['expected_result']}] ({e['descr']}): {detail}")
-    with db.connect_test() as con:
-        statuses = {r["status"] for r in con.execute(
-            "SELECT i.status FROM issue i JOIN report r ON r.id=i.report_id "
-            "WHERE r.project=?", (name,))}
-    if row["positive"]:
-        assert "merged" in statuses, f"positive case not merged: {statuses}"
-    else:
-        assert "merged" not in statuses and statuses & {"failed", "rejected"}, \
-            f"negative case wrong end: {statuses}"
+        exec_step(row, reply, name, journal, env)
+    _verdict(row, name)
     after = _fingerprint()
     if after != before:
         raise AssertionError(f"MAIN REPO TOUCHED:\n{before}\n---\n{after}")
