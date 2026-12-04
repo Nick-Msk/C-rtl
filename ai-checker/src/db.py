@@ -246,21 +246,29 @@ TESTCASES_META: dict[int, tuple[str, str, str, int]] = {
     1: ("simulation", "testprj1",
         "happy path: adopt -> classify -> commit -> merge", 1),
 }
-# (case, seq, expected_result, descr); seq = step number checked AFTER it.
-TEST_EXPECTED: list[tuple[int, int, str, str]] = [
-    (1, 1, "status 1/1 = proposed-to-fix", "local proposal cached"),
-    (1, 1, "status 1/2 = analyze-by-dev", "non-local verdict"),
-    (1, 1, "status 1/1001 = no-action", "not-a-defect verdict"),
-    (1, 1, "calls classify = 3", "one emulated call per finding"),
-    (1, 2, "status 1/1 = fixed", "commit landed on fix branch"),
-    (1, 2, "calls classify = 3", "commit must not call the LLM"),
-    (1, 2, "branch ai-checker-testprj1-* count = 1", "one fix branch"),
-    (1, 3, "status 1/1 = merged", "merge recorded"),
-    (1, 3, "master contains Check fopen result in parse_int", "subject on master"),
-    (1, 3, "branch ai-checker-testprj1-* count = 0", "branch deleted after merge"),
-    (1, 3, "file testprj1/src/main.c contains if (!f)", "patch really in tree"),
+
+# replyid -> (category, seq, target, descr)
+TESTREPLIES_META: dict[int, tuple[str, int, str, str]] = {
+    1: ("simulation", 1, "ai-fix-{name}",        "classify (emulated)"),
+    2: ("simulation", 2, "ai-fix-commit-{name}", "commit cached proposals"),
+    3: ("simulation", 3, "ai-merge-{name}",      "merge into sandbox master"),
+}
+# (case, replyid, seq, expected_result, descr)
+TEST_EXPECTED: list[tuple[int, int, int, str, str]] = [
+    (1, 1, 1, "status 1/1 = proposed-to-fix", "local proposal cached"),
+    (1, 1, 2, "status 1/2 = analyze-by-dev", "non-local verdict"),
+    (1, 1, 3, "status 1/1001 = no-action", "not-a-defect verdict"),
+    (1, 1, 4, "calls classify = 3", "one emulated call per finding"),
+    (1, 2, 1, "status 1/1 = fixed", "commit landed on fix branch"),
+    (1, 2, 2, "calls classify = 3", "commit must not call the LLM"),
+    (1, 2, 3, "branch ai-checker-testprj1-* count = 1", "one fix branch"),
+    (1, 3, 1, "status 1/1 = merged", "merge recorded"),
+    (1, 3, 2, "master contains Check fopen result in parse_int", "subject on master"),
+    (1, 3, 3, "branch ai-checker-testprj1-* count = 0", "branch deleted after merge"),
+    (1, 3, 4, "file testprj1/src/main.c contains if (!f)", "patch really in tree"),
 ]
 
+        
 def _test_db_path() -> Path:
     """test.db lives in MAIN params (source of truth). Raw read:
     DB_PATH is not chosen yet, connect() must not be used here."""
@@ -1773,13 +1781,23 @@ def _seed_testcases(con: sqlite3.Connection) -> None:
             (cid, cat, name, descr, positive, now))
 
 
-def _seed_testexpected(con: sqlite3.Connection) -> None:
-    for cid, seq, expr, descr in TEST_EXPECTED:
+
+def _seed_testreplies(con: sqlite3.Connection) -> None:
+    for rid, (cat, seq, target, descr) in TESTREPLIES_META.items():
         con.execute(
-            "INSERT INTO testexpected (id, seq, expected_result, descr) "
-            "VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(id, seq) DO UPDATE SET descr = excluded.descr",
-            (cid, seq, expr, descr))
+            "INSERT INTO testreplies (replyid, category, seq, target, descr) "
+            "VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT(replyid) DO UPDATE SET descr = excluded.descr",
+            (rid, cat, seq, target, descr))
+
+
+def _seed_testexpected(con: sqlite3.Connection) -> None:
+    for cid, rid, seq, expr, descr in TEST_EXPECTED:
+        con.execute(
+            "INSERT INTO testexpected (id, replyid, seq, expected_result, descr) "
+            "VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT(id, replyid, seq) DO UPDATE SET descr = excluded.descr",
+            (cid, rid, seq, expr, descr))
 
 
 def ensure_test_db() -> Path:
@@ -1795,6 +1813,7 @@ def ensure_test_db() -> Path:
     try:
         with connect() as con:
             _seed_testcases(con)
+            _seed_testreplies(con)
             _seed_testexpected(con)
             for mod, name, value in carried:
                 con.execute(

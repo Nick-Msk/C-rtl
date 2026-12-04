@@ -279,12 +279,22 @@ CREATE TABLE IF NOT EXISTS testcases (
     positive INTEGER NOT NULL DEFAULT 1 CHECK (positive IN (0, 1)),
     dt       TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS testexpected (
-    id              INTEGER NOT NULL REFERENCES testcases(id) ON DELETE CASCADE,
-    seq             INTEGER NOT NULL,
-    expected_result TEXT NOT NULL,
-    descr           TEXT,
-    PRIMARY KEY (id, seq)
+
+CREATE TABLE IF NOT EXISTS testreplies (
+    replyid  INTEGER PRIMARY KEY AUTOINCREMENT,
+    category TEXT NOT NULL DEFAULT 'simulation',
+    seq      INTEGER NOT NULL,          -- порядок шага внутри категории
+    target   TEXT NOT NULL,             -- make-таргет; '{name}' подставляется
+    descr    TEXT,
+    UNIQUE (category, seq)
 );
 
+CREATE TABLE IF NOT EXISTS testexpected (
+    id              INTEGER NOT NULL REFERENCES testcases(id) ON DELETE CASCADE,
+    replyid         INTEGER NOT NULL REFERENCES testreplies(replyid) ON DELETE CASCADE,
+    seq             INTEGER NOT NULL,   -- номер проверки внутри шага
+    expected_result TEXT NOT NULL,
+    descr           TEXT,
+    PRIMARY KEY (id, replyid, seq)
+);
 
