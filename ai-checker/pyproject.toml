@@ -3,8 +3,13 @@ name = "ai-checker"
 version = "0.1.0"
 description = "AI code review for ngutils via LM Studio (OpenAI-compatible API)"
 requires-python = ">=3.10"
-dependencies = ["requests>=2.31"]
+dependencies = [
+    "requests>=2.31",
+]
 
 [dependency-groups]
-dev = ["ruff>=0.8"]
+dev = [
+    "ruff>=0.8",
+    "vulture>=2.16",
+]
 
