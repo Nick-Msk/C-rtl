@@ -1,209 +1,214 @@
-"""Self-test orchestrator. Isolation is PHYSICAL, not env-based:
+"""Self-test orchestrator: real make targets against an isolated sandbox.
 
-  <run>/repo/                  fresh `git init` (the only git the tool sees)
-    ai-checker/src/            copy of the real src/ (tests current code)
-    ai-checker/config/         EMPTY -> check.db created fresh by schema
-    testws/testprj1..3         copies of tests/projects/*
-    ai-checker.workspace.py    generated descriptor, absolute sandbox paths
-    mergearea/                 worktrees of the sandbox repo only
+All sandbox paths come from MAIN params test.*:
+  test.repo       tests/repo         local git repo (projects copied in)
+  test.out        tests/reports      AI_CHECKER_OUT for children
+  test.mergearea  tests/mergearea    worktrees of the sandbox repo
+  test.db         config/test_check.db (children bootstrap via TESTING=1)
 
-No env override of ROOT/DB is assumed to exist in common.py/db.py:
-the copy reproduces the real relative layout, so every default
-(config/, reports/, workspace lookup) lands inside the sandbox.
-The main repo is fingerprinted before/after; any change = failure.
+make ai-init-selftest -> --init: full reset (repo + DB + seeds + tag).
+make ai-selftest      -> per case: reset repo to tag selftest-base,
+clean project rows, install check.md, run make steps with TESTING=1,
+check testexpected after each step. Prod repo fingerprinted before/
+after every case: any change = failure.
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import shutil
-import sqlite3
 import subprocess
 import sys
-import time
 from datetime import datetime
 from pathlib import Path
 
 TOOL = Path(__file__).resolve().parent.parent
 TESTS = TOOL / "tests"
-ARTIFACTS = TESTS / "artifacts"
-KEEP = int(os.environ.get("SELFTEST_KEEP", "5"))
+sys.path.insert(0, str(TOOL / "src"))
+import db  # noqa: E402
+
+STEPS = {"simulation": ["ai-fix-{name}", "ai-fix-commit-{name}", "ai-merge-{name}"]}
+TESTDB = db.test_db_path()
+
+
+def _p(name: str) -> Path:
+    p = Path(str(db.get_param("test", name, "")))
+    return p if p.is_absolute() else TOOL / p
+
+
+REPO, OUT, MERGE = _p("repo"), _p("out"), _p("mergearea")
+WS_NAME = str(db.get_param("test", "workspace", "selftest.workspace.py"))
+PROD = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"],
+                           cwd=TOOL, text=True, capture_output=True,
+                           check=True).stdout.strip())
 
 
 def _git(cwd: Path, *args: str) -> str:
-    r = subprocess.run(["git", *args], cwd=cwd, text=True,
-                       capture_output=True, check=False)
+    r = subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True)
+    if r.returncode != 0:
+        raise AssertionError(f"git {' '.join(args)} in {cwd}: {r.stderr.strip()}")
     return r.stdout.strip()
 
 
-def _fingerprint(repo: Path) -> str:
+def _fingerprint() -> str:
     return "\n".join([
-        _git(repo, "rev-parse", "HEAD"),
-        _git(repo, "for-each-ref", "--format=%(refname) %(objectname)"),
-        _git(repo, "worktree", "list", "--porcelain"),
+        _git(PROD, "rev-parse", "HEAD"),
+        _git(PROD, "for-each-ref", "--format=%(refname) %(objectname)"),
+        _git(PROD, "worktree", "list", "--porcelain"),
     ])
 
 
-class Harness:
-    def __init__(self, run: Path):
-        self.run = run
-        self.repo = run / "repo"
-        self.tool = self.repo / "ai-checker"
-        self.ws = self.repo / "testws"
-        self.db: Path | None = None
-        self.env = os.environ.copy()
-        for k in ("AI_CHECKER_DB", "AI_CHECKER_CONFIG", "AI_CHECKER_OUT",
-                  "AI_CHECKER_ROOT", "AI_CHECKER_WORKSPACE",
-                  "AI_CHECKER_PROJECTS_ROOT", "AI_CHECKER_MERGEAREA"):
-            self.env.pop(k, None)          # no half-known switches leak in
-        self.env.update({
-            "PYTHONPATH": str(self.tool / "src"),
-            "AI_CHECKER_EMULATE_LLM": "1",
-            "AI_CHECKER_FIXTURES": str(TESTS / "fixtures"),
-            "AI_CHECKER_EMULATE_JOURNAL": str(run / "emulate.jsonl"),
-            "AI_CHECKER_MERGEAREA": str(self.repo / "mergearea"),
-            "GIT_AUTHOR_NAME": "selftest", "GIT_AUTHOR_EMAIL": "t@t",
-            "GIT_COMMITTER_NAME": "selftest", "GIT_COMMITTER_EMAIL": "t@t",
-        })
-
-    def sh(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
-        cmd = [sys.executable, str(self.tool / "src" / args[0]), *args[1:]]
-        r = subprocess.run(cmd, cwd=self.repo, env=self.env,
-                           text=True, capture_output=True)
-        if check and r.returncode != 0:
-            raise AssertionError(f"{' '.join(args)} rc={r.returncode}\n"
-                                 f"-- stdout --\n{r.stdout}\n"
-                                 f"-- stderr --\n{r.stderr}")
-        return r
-
-    def git(self, *args: str) -> str:
-        return _git(self.repo, *args)
-
-    def find_db(self) -> Path:
-        if self.db is None:
-            hits = sorted(self.repo.rglob("*.db"))
-            if not hits:
-                raise AssertionError("no sqlite db created inside sandbox")
-            self.db = hits[0]
-        return self.db
-
-    def sql(self, query: str, params: tuple = ()) -> list[dict]:
-        con = sqlite3.connect(self.find_db())
-        con.row_factory = sqlite3.Row
-        try:
-            rows = [dict(r) for r in con.execute(query, params).fetchall()]
-            con.commit()
-            return rows
-        finally:
-            con.close()
-
-    def set_param(self, module: str, name: str, value: str) -> None:
-        self.sql("INSERT OR IGNORE INTO modules(name, descr) VALUES (?, '')",
-                 (module,))
-        self.sql("INSERT INTO params(module, name, value, default_value, dt) "
-                 "VALUES (?, ?, ?, ?, datetime('now')) "
-                 "ON CONFLICT(module, name) DO UPDATE SET value = excluded.value",
-                 (module, name, value, value))
-
-    def out_root(self) -> Path:
-        r = subprocess.run(
-            [sys.executable, "-c",
-             "from common import OUT_ROOT; print(OUT_ROOT)"],
-            cwd=self.repo, env=self.env, text=True,
-            capture_output=True, check=True)
-        return Path(r.stdout.strip())
-
-    def install_check_report(self, project: str) -> Path:
-        body = (TESTS / "fixtures" / project / "check.md").read_text("utf-8")
-        out = self.out_root() / project
-        out.mkdir(parents=True, exist_ok=True)
-        ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        p = out / f"{ts}_{project}.md"
-        p.write_text(body, encoding="utf-8")
-        return p
-
-    def journal(self) -> list[dict]:
-        p = Path(self.env["AI_CHECKER_EMULATE_JOURNAL"])
-        if not p.is_file():
-            return []
-        return [json.loads(ln) for ln in
-                p.read_text("utf-8").splitlines() if ln.strip()]
-
-    def status_of(self, key: str) -> str:
-        c, l = (int(x) for x in key.split("/"))
-        rows = self.sql("SELECT status FROM issue WHERE chunk_id=? "
-                        "AND local_id=? ORDER BY id DESC LIMIT 1", (c, l))
-        return rows[0]["status"] if rows else ""
-
-
-def _prepare(T: Harness) -> None:
-    T.run.mkdir(parents=True, exist_ok=True)
-    T.repo.mkdir()
-    shutil.copytree(TOOL / "src", T.tool / "src")
-    (T.tool / "config").mkdir()                 # EMPTY: fresh db, never prod
-    T.ws.mkdir()
-    for proj in sorted(p for p in (TESTS / "projects").iterdir() if p.is_dir()):
-        shutil.copytree(proj, T.ws / proj.name)
-    paths = ", ".join(repr(str(p)) for p in sorted(T.ws.iterdir()) if p.is_dir())
-    (T.repo / "ai-checker.workspace.py").write_text(
-        "from pathlib import Path\n"
-        f"def project_paths():\n    return [Path(p) for p in ({paths},)]\n",
+def init() -> None:
+    for d in (REPO, OUT, MERGE):
+        shutil.rmtree(d, ignore_errors=True)
+    for suffix in ("", "-wal", "-shm"):
+        Path(str(TESTDB) + suffix).unlink(missing_ok=True)
+    REPO.mkdir(parents=True)
+    src = _p("projects")
+    names = sorted(p.name for p in src.iterdir() if p.is_dir())
+    for n in names:
+        shutil.copytree(src / n, REPO / n)
+    (REPO / WS_NAME).write_text(
+        "workspace.projects(" + ", ".join(repr(n) for n in names) + ")\n",
         encoding="utf-8")
-    T.git("init", "-q", "-b", "master")
-    T.git("add", "-A")
-    T.git("commit", "-q", "-m", "baseline")
-    T.sh("status.py", "--json", check=False)    # force connect() -> schema
-    T.set_param("fix", "verify_on_commit", "0")
-    T.set_param("fix", "verify_on_merge", "0")
-    T.set_param("track", "mode", "off")
+    _git(REPO, "init", "-q", "-b", "master")
+    _git(REPO, "add", "-A")
+    _git(REPO, "-c", "user.name=selftest", "-c", "user.email=t@t",
+         "commit", "-q", "-m", "selftest baseline")
+    _git(REPO, "tag", "selftest-base")
+    db.ensure_test_db()
+    for mod, name, val in (("fix", "verify_on_commit", "0"),
+                           ("fix", "verify_on_merge", "0"),
+                           ("track", "mode", "off"),
+                           ("test", "emulate", "1")):
+        db.test_set_param(mod, name, val)
+    print(f"[selftest] init: repo={REPO} db={TESTDB} "
+          f"projects={','.join(names)}")
 
 
-def scenario_names() -> list[str]:
-    return sorted(p.stem for p in (TESTS / "scenarios").glob("s*.py"))
+def _child_env() -> dict:
+    e = os.environ.copy()
+    e.update({
+        "TESTING": "1",
+        "AI_CHECKER_DB": str(TESTDB),
+        "AI_CHECKER_WORKSPACE": str(REPO / WS_NAME),
+        "AI_CHECKER_OUT": str(OUT),
+        "AI_CHECKER_MERGEAREA": str(MERGE),
+        "GIT_AUTHOR_NAME": "selftest", "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "selftest", "GIT_COMMITTER_EMAIL": "t@t",
+    })
+    return e
 
 
-def run_one(name: str) -> Path:
-    main_repo = Path(_git(TOOL, "rev-parse", "--show-toplevel"))
-    before = _fingerprint(main_repo)
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run = ARTIFACTS / f"{stamp}_{name}"
-    T = Harness(run)
-    _prepare(T)
-    spec = importlib.util.spec_from_file_location(
-        f"scenario_{name}", TESTS / "scenarios" / f"{name}.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    t0 = time.perf_counter()
-    try:
-        mod.run(T)
-    finally:
-        after = _fingerprint(main_repo)
-        if after != before:
-            raise AssertionError(
-                f"MAIN REPO TOUCHED by {name}:\n{before}\n---\n{after}")
-    print(f"[selftest] {name}: OK ({time.perf_counter() - t0:.1f}s) "
-          f"artifacts: {run}")
-    _cleanup()
-    return run
+def _reset_case(name: str) -> None:
+    _git(REPO, "checkout", "-q", "-f", "master")
+    _git(REPO, "reset", "-q", "--hard", "selftest-base")
+    _git(REPO, "clean", "-qfd")
+    for b in _git(REPO, "for-each-ref", "--format=%(refname:short)",
+                  "refs/heads/").split():
+        if b.startswith(("ai-checker-", "ai-baseline/")):
+            _git(REPO, "branch", "-D", b)
+    _git(REPO, "worktree", "prune")
+    shutil.rmtree(MERGE, ignore_errors=True)
+    shutil.rmtree(OUT / name, ignore_errors=True)
+    with db.connect_test() as con:
+        con.execute("DELETE FROM report WHERE project = ?", (name,))
 
 
-def _cleanup() -> None:
-    if ARTIFACTS.is_dir():
-        for old in sorted(ARTIFACTS.iterdir(),
-                          key=lambda p: p.stat().st_mtime)[:-KEEP]:
-            shutil.rmtree(old, ignore_errors=True)
+def _install_report(name: str) -> None:
+    body = (TESTS / "fixtures" / name / "check.md").read_text("utf-8")
+    d = OUT / name
+    d.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    (d / f"{ts}_{name}.md").write_text(body, encoding="utf-8")
+
+
+def _eval(expr: str, name: str, journal: Path) -> tuple[bool, str]:
+    parts = expr.split()
+    if parts[0] == "status":
+        c, l = (int(x) for x in parts[1].split("/"))
+        with db.connect_test() as con:
+            row = con.execute(
+                "SELECT i.status FROM issue i JOIN report r "
+                "ON r.id = i.report_id WHERE r.project=? AND i.chunk_id=? "
+                "AND i.local_id=? ORDER BY r.id DESC LIMIT 1",
+                (name, c, l)).fetchone()
+        got = row["status"] if row else "(none)"
+        return got == parts[3], f"got {got}"
+    if parts[0] == "calls":
+        entries = ([json.loads(ln) for ln in
+                    journal.read_text("utf-8").splitlines() if ln.strip()]
+                   if journal.is_file() else [])
+        n = sum(1 for j in entries if j["kind"] == parts[1])
+        return n == int(parts[3]), f"got {n}"
+    if parts[0] == "branch":
+        names = _git(REPO, "branch", "--list", parts[1]).split()
+        return len(names) == int(parts[4]), f"got {names}"
+    if parts[0] == "master":
+        log = _git(REPO, "log", "--format=%B", "master")
+        return " ".join(parts[2:]) in log, "subject not on master"
+    if parts[0] == "file":
+        text = (REPO / parts[1]).read_text("utf-8")
+        return " ".join(parts[3:]) in text, "text not in file"
+    raise AssertionError(f"unknown expectation syntax: {expr}")
+
+
+def run_case(row: dict) -> None:
+    before = _fingerprint()
+    name = row["name"]
+    _reset_case(name)
+    _install_report(name)
+    journal = TESTS / "artifacts" / f"{name}.jsonl"
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    journal.unlink(missing_ok=True)
+    db.test_set_param("test", "journal", str(journal))
+    env = _child_env()
+    for i, tpl in enumerate(STEPS[row["category"]], 1):
+        target = tpl.format(name=name)
+        r = subprocess.run(["make", target], cwd=TOOL, env=env,
+                           text=True, capture_output=True)
+        if r.returncode != 0 and row["positive"]:
+            raise AssertionError(f"step {i} make {target} rc={r.returncode}\n"
+                                 f"{r.stdout}\n{r.stderr}")
+        for e in db.test_expectations(row["id"], i):
+            ok, detail = _eval(e["expected_result"], name, journal)
+            if not ok:
+                raise AssertionError(
+                    f"expect[{e['expected_result']}] ({e['descr']}): {detail}")
+    with db.connect_test() as con:
+        statuses = {r["status"] for r in con.execute(
+            "SELECT i.status FROM issue i JOIN report r ON r.id=i.report_id "
+            "WHERE r.project=?", (name,))}
+    if row["positive"]:
+        assert "merged" in statuses, f"positive case not merged: {statuses}"
+    else:
+        assert "merged" not in statuses and statuses & {"failed", "rejected"}, \
+            f"negative case wrong end: {statuses}"
+    after = _fingerprint()
+    if after != before:
+        raise AssertionError(f"MAIN REPO TOUCHED:\n{before}\n---\n{after}")
+    print(f"[selftest] case {row['id']} {name}: OK")
 
 
 def main() -> int:
+    args = sys.argv[1:]
+    if "--init" in args:
+        init()
+        return 0
+    if not REPO.is_dir() or not TESTDB.is_file():
+        print("[selftest] sandbox missing -> init")
+        init()
+    cases = db.test_cases()
+    if args:
+        cases = [c for c in cases if c["name"] in args or str(c["id"]) in args]
     failed = []
-    for n in sys.argv[1:] or scenario_names():
+    for row in cases:
         try:
-            run_one(n)
+            run_case(row)
         except BaseException as exc:  # noqa: BLE001
-            print(f"[selftest] {n}: {type(exc).__name__}: {exc}",
-                  file=sys.stderr)
-            failed.append(n)
+            print(f"[selftest] case {row['id']} {row['name']}: "
+                  f"{type(exc).__name__}: {exc}", file=sys.stderr)
+            failed.append(row["id"])
     return 1 if failed else 0
 
 
