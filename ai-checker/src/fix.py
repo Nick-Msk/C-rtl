@@ -1123,7 +1123,7 @@ def _write_fix_report(label: str, source_report: Path, started: datetime,
               f"-> {rel_display(out_dir)}/hist/", file=sys.stderr)
     return out_path
 
-def _prepare_run(args) -> dict:
+def _prepare_run(_args) -> dict:
     """One-time setup: base branch, machine snapshot, accumulator state."""
     base_branch = base_sha = None
 
@@ -1268,7 +1268,7 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
     return kept
 
 
-def _build_ctx(label: str, args, model: str, state: dict) -> dict:
+def _build_ctx(_label: str, args, model: str, state: dict) -> dict:
     """Per-project accumulator + params from DB."""
 
     db.seed_defaults()

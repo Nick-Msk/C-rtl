@@ -68,7 +68,7 @@ class Tracker:
         """POST payload; fill remote_id/remote_url, or error."""
         raise NotImplementedError
 
-    def ensure_project(self, project: str) -> str | None:
+    def ensure_project(self, _project: str) -> str | None:
         """Make sure the remote container for this ai-checker project
         exists (Gitea: a project board). Default: no-op. Return error
         string, or None."""
