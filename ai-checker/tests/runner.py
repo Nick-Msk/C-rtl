@@ -152,6 +152,22 @@ def _eval(expr: str, name: str, journal: Path) -> tuple[bool, str]:
         return " ".join(parts[3:]) in text, "text not in file"
     raise AssertionError(f"unknown expectation syntax: {expr}")
 
+def _dump(name: str, last) -> None:
+    print(f"[selftest] --- diagnostics: {name} ---", file=sys.stderr)
+    if last is not None:
+        print(f"[selftest] last: make {last.args[1]} rc={last.returncode}",
+              file=sys.stderr)
+        print((last.stdout or "")[-4000:], file=sys.stderr)
+        print((last.stderr or "")[-4000:], file=sys.stderr)
+    with db.connect_test() as con:
+        for r in con.execute(
+                "SELECT i.chunk_id, i.local_id, i.status, i.reason "
+                "FROM issue i JOIN report r ON r.id = i.report_id "
+                "WHERE r.project = ? ORDER BY i.chunk_id, i.local_id",
+                (name,)):
+            print(f"[selftest] issue {r['chunk_id']}/{r['local_id']} "
+                  f"{r['status']}: {(r['reason'] or '')[:300]}",
+                  file=sys.stderr)
 
 def run_case(row: dict) -> None:
     before = _fingerprint()
