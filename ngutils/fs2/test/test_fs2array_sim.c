@@ -820,7 +820,7 @@ assert_multiset_eq(const fs2array *a, const fs2array *expected, const char *op) 
     fs2array ce = fs2arr_clone(expected);
     fs2arr_sortasc(&ca);
     fs2arr_sortasc(&ce);
-    if (!fs2arr_eqexact(&ca, &ce)) {
+    if (!fs2arr_equalexact(&ca, &ce)) {
         fs2arr_techfprint(stderr, a,        "actual");
         fs2arr_techfprint(stderr, expected, "expected");
         cr_assert_fail("[%s] multiset mismatch", op);
