@@ -3030,7 +3030,7 @@ Test(fs2_api, shrink_alloc_grows_down) {
 
     fs2_shrink(&s);
 
-    CHECK_EQ("sz == 16 (floor)", s.sz, 6);
+    CHECK_EQ("sz == len+1 (exact fit)", s.sz, 6);
     CHECK_STR_EQ("content", s.v, "hello");
     CHECK_FS2VALID(1, &s);
 
