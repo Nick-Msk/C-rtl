@@ -1779,7 +1779,7 @@ fs2_nonspace_span(const fs2 *restrict s, size_t pos) {
  *
  * @note Overlapping matches count separately: "aaa" / "aa" with nth=2
  *       returns 1 (not -1), because "aa" occurs at positions 0 and 1.
- * @note Empty pattern is invalid: returns -1.
+ * @note Empty pattern matches at every position in [pos, str->len] (Python str.find semantics).
  */
 ptrdiff_t
 fs2_instr_pos_nth(const fs2 *restrict str, const fs2 *restrict pattern,
@@ -1796,7 +1796,7 @@ fs2_instr_pos_nth(const fs2 *restrict str, const fs2 *restrict pattern,
  *
  * @note Overlapping matches count separately: "aaa" / "aa" with nth=2
  *       returns 1 (not -1), because "aa" occurs at positions 0 and 1.
- * @note Empty pattern is invalid: returns -1.
+ * @note Empty pattern matches at every position in [pos, str->len] (Python str.find semantics).
  */              
 ptrdiff_t
 fs2_instr_pos_ci_nth(const fs2 *restrict str, const fs2 *restrict pattern,
