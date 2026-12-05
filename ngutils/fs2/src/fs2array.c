@@ -241,6 +241,8 @@ ptrdiff_t
 fs2arr_find_tillhwm(const fs2array *a) {
     invfatal(ERR_NULL_INPUT, a != NULL, 
         "fs2array is null %p", a);
+    if (!a->arr)
+        return -1;
 
     for (size_t i = 0; i < a->hwm; i++)
         if (fs2_is_hole(&a->arr[i]))
