@@ -341,7 +341,7 @@ Test(fs2_array_simulation, long_run_mixed_ops) {
     assert_balanced();
 }
 
-TestSuite(fs2_array_simulation, .init = test_setup, .fini = test_teardown);
+TestSuite(fs2_array_sim, .init = test_setup, .fini = test_teardown);
 
 /* =========================================================================
  * Helpers
