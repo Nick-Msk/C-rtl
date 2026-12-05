@@ -1724,7 +1724,7 @@ fs2_concatall(fs2 *dst, const fs2 *delim, const fs2 * const *src) {
     if (fs2_cant_realloc(dst) || src == NULL)
         return dst;     // unable to write, static non-empty or nothing to do (src is null)
     
-    if (delim == dst)
+    if (delim && delim == dst)
         userraise(NULL, ERR_WRONG_INPUT_PARAMETERS,
              "delim aliases dst (delimiter would grow each iteration)");
 
