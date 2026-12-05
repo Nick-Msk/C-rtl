@@ -420,6 +420,7 @@ Test(fs2_api, techdump_emergency_respects_env_dir) {
     const char *dir = "/tmp/fs2_dump_test_dir";
     mkdir(dir, 0755);   /* ok if exists */
 
+    /* Modifies process environ; safe only under sequential (non --parallel) execution. */
     setenv("FS2_DUMP_DIR", dir, 1);
 
     fs2 s = fs2_fromstr("x");
