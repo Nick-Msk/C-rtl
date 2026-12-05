@@ -181,11 +181,7 @@ Test(fs2, init_zero_does_not_crash) {
     fs2_free(&s);
 }
 
-Test(fs2, init_small_bumps_to_min) {
-    fs2 s = fs2_init(5);
-    CHECK_EQ("sz", s.sz, 16);
-    fs2_free(&s);
-}
+/* init_small_bumps_to_min removed: identical to init_is_power_of_two_rounded_up */
 
 /* -------------------------------------------------------------------------
  * fs2_free — negatives and idempotency
