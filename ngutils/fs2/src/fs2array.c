@@ -311,7 +311,7 @@ fs2arr_attach_dp(fs2array *a, fs2 **src, size_t idx) {
     *src = NULL;                     /* All validation passed — no raise below, safe to null and consume. */
 
     ptrdiff_t slot = fs2arr_plug(a, p, idx);
-    fs2_free(p);                     /* ← no-op for stack; frees struct for heap */
+    fs2_free(p);                     /* no-op for stack (non-BODYALLOC); frees struct for heap */
     return slot;
 }
 
