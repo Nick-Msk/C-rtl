@@ -639,6 +639,7 @@ Test(fs2_api, fromstr_empty_returns_fs2empty) {
     CHECK_STR_EQ("readable as empty", s.v, "");
     CHECK_FS2VALID(1, &s);
     /* fs2_free no-op for STATIC */
+    assert_balanced();
 }
 
 Test(fs2_api, fromstr_single_char) {
@@ -722,6 +723,7 @@ Test(fs2_api, fromstr_null_returns_fs2empty) {
     CHECK_EQ  ("sz", s.sz, 1);
     CHECK_STR_EQ("readable", s.v, "");
     CHECK_FS2VALID(1, &s);
+    assert_balanced();
 }
 #endif
 
@@ -877,6 +879,7 @@ Test(fs2_api, fromstrf_empty_fmt_returns_fs2empty) {
     CHECK_STR_EQ("readable", s.v, "");
     CHECK_FS2VALID(1, &s);
     /* fs2_free no-op for STATIC */
+    assert_balanced();
 }
 
 Test(fs2_api, fromstrf_empty_arg_returns_fs2empty) {
@@ -887,6 +890,7 @@ Test(fs2_api, fromstrf_empty_arg_returns_fs2empty) {
     CHECK_TRUE("STATIC", fs2_is_static(&s));
     CHECK_EQ  ("sz == 1", s.sz, 1);
     CHECK_FS2VALID(1, &s);
+    assert_balanced();
 }
 
 Test(fs2_api, fromstrf_zero_width_returns_fs2empty) {
@@ -896,6 +900,7 @@ Test(fs2_api, fromstrf_zero_width_returns_fs2empty) {
     CHECK_EQ  ("len", s.len, 0);
     CHECK_TRUE("STATIC", fs2_is_static(&s));
     CHECK_FS2VALID(1, &s);
+    assert_balanced();
 }
 
 Test(fs2_api, fromstrf_empty_matches_fromstr_empty) {
@@ -910,6 +915,7 @@ Test(fs2_api, fromstrf_empty_matches_fromstr_empty) {
     CHECK_TRUE("both STATIC", fs2_is_static(&a) && fs2_is_static(&b));
     CHECK_FS2VALID(1, &a);
     CHECK_FS2VALID(2, &b);
+    assert_balanced();
 }
 
 /* =========================================================================
@@ -1619,6 +1625,7 @@ Test(fs2_api, movefromstr_static) {
     CHECK_PTR_EQ("from reset", p, NULL);
     CHECK_FS2VALID(1, &s);
     /* fs2_free no-op */
+    assert_balanced();
 }
 
 Test(fs2_api, movefromstr_null_from_aborts, .signal = SIGABRT) {
@@ -2585,6 +2592,7 @@ Test(fs2_api, reserve_local_within_capacity_noop) {
     CHECK_STR_EQ("content", s.v, "hi");
     CHECK_TRUE("still LOCAL", fs2_is_local(&s));
     CHECK_FS2VALID(1, &s);
+    assert_balanced();
 }
 
 /* ⚠ Key: LOCAL growth → raise, not silent no-op */
@@ -2689,6 +2697,7 @@ Test(fs2_api, local_cat_within_capacity) {
     CHECK_EQ("len", s.len, 7);
     CHECK_TRUE("still LOCAL", fs2_is_local(&s));
     CHECK_FS2VALID(1, &s);
+    assert_balanced();
 }
 
 Test(fs2_api, local_cat_overflow_aborts, .signal = SIGABRT) {
@@ -3013,6 +3022,7 @@ Test(fs2_api, shrink_local_nonempty_noop) {
     CHECK_STR_EQ("content", s.v, "hi");
     CHECK_TRUE("still LOCAL", fs2_is_local(&s));
     CHECK_FS2VALID(1, &s);
+    assert_balanced();
 }
 
 /* ALLOC — effectively shrinks (unchanged) */
@@ -3047,6 +3057,7 @@ Test(fs2_api, shrink_empty_noop) {
     CHECK_FS2VALID(2, &empty);
 
     fs2_free(&canon);
+    assert_balanced();
 }
 
 Test(fs2_api, shrink_null_aborts, .signal = SIGABRT) {
@@ -3167,6 +3178,7 @@ Test(fs2, promote_local_noop) {
     CHECK_EQ   ("sz unchanged", s.sz, 16);
     CHECK_TRUE ("LOCAL preserved", fs2_is_local(&s));
     CHECK_FS2VALID(1, &s);
+    assert_balanced();
 }
 
 Test(fs2, promote_local_with_content_noop) {
@@ -3182,6 +3194,7 @@ Test(fs2, promote_local_with_content_noop) {
     CHECK_STR_EQ("content", s.v, "hi");
     CHECK_TRUE ("LOCAL preserved", fs2_is_local(&s));
     CHECK_FS2VALID(1, &s);
+    assert_balanced();
 }
 
 /* =========================================================================
@@ -3608,6 +3621,7 @@ Test(fs2, heaptostack_static_bodyalloc) {
     CHECK_TRUE ("STATIC axis", fs2_is_static(&s));
     CHECK_FALSE("no BODYALLOC", fs2_is_bodyalloc(&s));
     CHECK_FS2VALID(1, &s);
+    assert_balanced();
 }
 
 /* =========================================================================
@@ -3949,6 +3963,7 @@ Test(fs2, free_static_nonempty_preserves_content) {
     CHECK_STR_EQ("content", s.v, "hi");
     CHECK_TRUE("STATIC", fs2_is_static(&s));
     CHECK_FS2VALID(1, &s);
+    assert_balanced();
 }
 
 /* LOCAL — free no-op, buffer intact */
@@ -3965,6 +3980,7 @@ Test(fs2, free_local_preserves_buffer) {
     CHECK_STR_EQ("content", s.v, "hi");
     CHECK_TRUE("LOCAL", fs2_is_local(&s));
     CHECK_FS2VALID(1, &s);
+    assert_balanced();
 }
 
 /* ALLOC empty+buffer — buffer freed */
@@ -4016,6 +4032,7 @@ Test(fs2, cant_mutate_local_empty_skips) {
     __fs2_checkreset();
     FS2LOCAL(s, 16);
     CHECK_TRUE("skip", fs2_cant_mutate(&s));
+    assert_balanced();
 }
 
 Test(fs2, cant_mutate_literal_empty_skips) {
@@ -4044,6 +4061,7 @@ Test(fs2, cant_mutate_local_with_content_proceeds) {
     memcpy(s.v, "hi", 2);
     fs2_setlen(&s, 2);
     CHECK_FALSE("proceed", fs2_cant_mutate(&s));
+    assert_balanced();
 }
 
 /* =========================================================================
