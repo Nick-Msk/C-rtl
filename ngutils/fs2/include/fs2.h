@@ -852,6 +852,9 @@ fs2_adopt(char **str) {
  * fs2_free (which frees the buffer, the struct, or both, per flags).
  * ───────────────────────────────────────────────────────────────────────── */
 
+extern fs2 *
+fs2_heap_noraise(void);
+
 /**
  * @brief Allocate an empty fs2 on the heap (BODYALLOC set).
  *

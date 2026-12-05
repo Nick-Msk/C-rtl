@@ -67,7 +67,7 @@ static inline void fs2_freebody(fs2 *s);
  *
  * @return @p s (for chaining). If FS2_TRACE is defined, returns a log object.
  *
- * @warning `sysraise` (OOM) if `realloc` fails.
+ * @warning return null if `realloc` fails.
  * @note    After a successful realloc, any previously obtained pointer into
  *          the buffer is invalidated.
  */
@@ -85,7 +85,7 @@ increasesize(fs2 *s, size_t newsz, bool init) {
         if (!init || newsz > s->sz) {                   // !init -> realloc ANYWAY
                 char *v = realloc(s->v, newsz);
                 if (!v)
-                    sysraise(ERR_UNABLE_ALLOCATE, "Unable to allocate %zu bytes", newsz);
+                    return logsimpleerr(NULL, "Unable to allocate %zu bytes", newsz);
                 // now it's ok
                 if (s->v == 0)      // only in case of REALLY new allocation logauto(++g_alloc_cnt);
                     atomic_fetch_add(&g_alloc_cnt, 1); 
@@ -438,7 +438,9 @@ fs2_sizehelper(fs2 *s, size_t need, bool useallocator) {
         return s;
     
     bool was_null = (s->v == NULL);      /* after conversion — covers both cases */
-    increasesize(s, need, useallocator);
+    if (!increasesize(s, need, useallocator))
+        userraise(NULL, ERR_UNABLE_ALLOCATE, "%zu/%s", need, bool_str(useallocator));
+        
     if (was_null && s->v != NULL)
         fs2_clear(s);
     return s;
