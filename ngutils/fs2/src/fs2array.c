@@ -275,7 +275,7 @@ fs2arr_plug(fs2array *a, fs2 *src, size_t idx) {
         a->hwm = idx + 1;
 
     a->count++;
-    fs2_move(&a->arr[idx], src);             /* value in slot, p = FS2EMPTY|(body) */
+    fs2_move(&a->arr[idx], src);             /* value in slot; src → FS2EMPTY, shell NOT freed (caller owns) */
     return idx;
 }
 
