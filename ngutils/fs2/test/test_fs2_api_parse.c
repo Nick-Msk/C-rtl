@@ -3860,7 +3860,7 @@ Test(fs2_api, cspn_basic) {
 
 Test(fs2_api, cspn_from_pos) {
     __fs2_checkreset();
-    fs2 s = fs2_fromstr("aaabbbс");
+    fs2 s = fs2_fromstr("aaabbbс");   /* 'с' is Cyrillic U+0441 (2 UTF-8 bytes); intentional: len=8 so pos 7 is a non-ASCII byte */
 
     CHECK_EQ("from 0, stop at b", fs2_cspn(&s, 0, "b"), 3);
     CHECK_EQ("from 3, stop at b", fs2_cspn(&s, 3, "b"), 0);
@@ -3872,7 +3872,7 @@ Test(fs2_api, cspn_from_pos) {
 
 Test(fs2_api, cspn_from_pos_notfound) {
     __fs2_checkreset();
-    fs2 s = fs2_fromstr("aaabbbс");
+    fs2 s = fs2_fromstr("aaabbbс");   /* 'с' is Cyrillic U+0441 (2 UTF-8 bytes); intentional: len=8 so pos 7 is a non-ASCII byte */
 
     CHECK_EQ("from 0, stop at b", fs2_cspn(&s, 0, "b"), 3);
     CHECK_EQ("from 3, stop at b", fs2_cspn(&s, 3, "b"), 0);
