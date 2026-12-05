@@ -1445,7 +1445,6 @@ Test(fs2_api, composite_move_chain) {
     fs2_move(&a, &b);
     fs2_move(&b, &c);
 
-    CHECK_STR_EQ("a", "B", a.v);   /* careful: swap args in CHECK_STR_EQ */
     CHECK_STR_EQ("a content", a.v, "B");
     CHECK_STR_EQ("b content", b.v, "C");
     CHECK_PTR_EQ("b has c's buffer", b.v, c_v);
