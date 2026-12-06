@@ -103,8 +103,8 @@ fs2arr_concat(fs2array *dst, const fs2array *src) {
     if (!src->arr || src->count == 0)
         return logsimpleret(dst, "Nothing to concat %p %zu", src->arr, src->count);
 
-    /* Snapshot: if dst == src, dst->hwm grows as we push; we only want
-     * to process the ORIGINAL [0, hwm) slots. */
+    /* Snapshot: dst == src is supported (header @pre is outdated);
+     * dst->hwm grows as we push, so we only process ORIGINAL [0, hwm). */
     size_t src_hwm   = src->hwm;
     size_t src_count = src->count;
 
