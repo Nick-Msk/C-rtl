@@ -257,6 +257,14 @@ def exec_step(row: dict, reply: dict, name: str, journal: Path,
     if r.returncode != 0 and row["positive"]:
         raise AssertionError(f"{label} rc={r.returncode}\n"
                              f"{r.stdout}\n{r.stderr}")
+    else:
+        for stream in (r.stdout, r.stderr):
+            for ln in (stream or "").splitlines():
+                s = ln.strip()
+                if s.startswith(("VERIFY", "COMMITTED", "MERGED", "RECORDED",
+                                 "KEPT", "SKIP", "retry", "[tracker]")):
+                    print(f"[selftest]   {s}")
+                    
     for e in db.test_expectations(row["id"], reply["replyid"]):
         ok, detail = _eval(e["expected_result"], name, journal)
         if not ok:

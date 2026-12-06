@@ -567,6 +567,10 @@ def make_verifier(project: str, targets: list[str],
             if r.returncode != 0:
                 tail = "\n".join(out.splitlines()[-25:])
                 raise RuntimeError(f"{target} failed:\n{tail}")
+            ok = [ln for ln in out.splitlines()
+                  if ln.strip() and not ln.startswith("make[")]
+            if ok:
+                print(f"  VERIFY   ok {target}: {ok[-1]}", file=sys.stderr)
     return verify
 
 
