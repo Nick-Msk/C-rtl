@@ -28,10 +28,12 @@ TOOL = Path(__file__).resolve().parent.parent
 TESTS = TOOL / "tests"
 sys.path.insert(0, str(TOOL / "src"))
 
-SANDBOX_PARAMS = (("fix", "verify_on_commit", "0"),
-                  ("fix", "verify_on_merge", "0"),
-                  ("track", "mode", "off"),
-                  ("test", "emulate", "1"))
+SANDBOX_PARAMS = (("fix", "verify_on_commit", "1"),
+                    ("fix", "verify_on_merge", "1"),
+                    ("fix", "verify_targets", "all-{project},run-{project}"),
+                    ("fix", "keep_failed_worktree", "0"),
+                    ("track", "mode", "off"),
+                    ("test", "emulate", "1"))
 
 TESTDB = db.test_db_path()
 
@@ -104,10 +106,16 @@ def _install_projects() -> list[str]:
 
 
 def _git_baseline(names: list[str]) -> None:
-    """Descriptor + FRESH history: the old baseline died with the repo,
-    so 'selftest-base' can only point at code-only content."""
     (REPO / WS_NAME).write_text(
         "workspace.projects(" + ", ".join(repr(n) for n in names) + ")\n",
+        encoding="utf-8")
+    # build interface of the sandbox: mirrors ngutils' root Makefile
+    # (forwarding targets). MUST be committed — worktrees check out the
+    # baseline sha, a target absent there fails every verify.
+    (REPO / "Makefile").write_text(
+        "all-%:\n\t@$(MAKE) -C $* all\n"
+        "run-%:\n\t@$(MAKE) -C $* run\n"
+        "test-%:\n\t@$(MAKE) -C $* test\n",
         encoding="utf-8")
     _git(REPO, "init", "-q", "-b", "master")
     _git(REPO, "add", "-A")
@@ -141,6 +149,7 @@ def init() -> None:
     _git_baseline(names)
     _seed_sandbox_db()
     tracked = _baseline_files()
+    
     print(f"[selftest] init: repo={REPO} db={TESTDB} "
           f"projects={','.join(names)}")
     print(f"[selftest] baseline: {len(tracked)} file(s): "
@@ -185,6 +194,7 @@ def _install_report(name: str) -> None:
 
 
 def _eval(expr: str, name: str, journal: Path) -> tuple[bool, str]:
+    expr = expr.format(name=name)
     parts = expr.split()
     if parts[0] == "status":
         c, l = (int(x) for x in parts[1].split("/"))

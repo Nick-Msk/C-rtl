@@ -262,11 +262,11 @@ TEST_EXPECTED: list[tuple[int, int, int, str, str]] = [
     (1, 1, 4, "calls classify = 3", "one emulated call per finding"),
     (1, 2, 1, "status 1/1 = fixed", "commit landed on fix branch"),
     (1, 2, 2, "calls classify = 3", "commit must not call the LLM"),
-    (1, 2, 3, "branch ai-checker-testprj1-* count = 1", "one fix branch"),
+    (1, 2, 3, "branch ai-checker-{name}-* count = 1", "one fix branch"),
     (1, 3, 1, "status 1/1 = merged", "merge recorded"),
     (1, 3, 2, "master contains Check fopen result in parse_int", "subject on master"),
-    (1, 3, 3, "branch ai-checker-testprj1-* count = 0", "branch deleted after merge"),
-    (1, 3, 4, "file testprj1/src/main.c contains if (!f)", "patch really in tree"),
+    (1, 3, 3, "branch ai-checker-{name}-* count = 0", "branch deleted after merge"),
+    (1, 3, 4, "file {name}/src/main.c contains if (!f)", "patch really in tree"),
 ]
 
         
@@ -1772,28 +1772,43 @@ def mark_remote_reopened(issue_id: int, backend: str) -> None:
                     (issue_id, backend))
 
 
+# id -> (category, name, descr, positive).
+# structure code-owned (must match tests/projects, tests/fixtures and a
+# reply chain); descr code-owned; assertions live in testexpected (DB-owned).
 def _seed_testcases(con: sqlite3.Connection) -> None:
     now = _now_iso()
     for cid, (cat, name, descr, positive) in TESTCASES_META.items():
         con.execute(
             "INSERT INTO testcases (id, category, name, descr, positive, dt) "
             "VALUES (?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(id) DO UPDATE SET descr = excluded.descr",
+            "ON CONFLICT(id) DO UPDATE SET "
+            "  category = excluded.category, name = excluded.name, "
+            "  positive = excluded.positive, descr = excluded.descr",
             (cid, cat, name, descr, positive, now))
 
 
-
+# replyid -> (category, seq, target, descr). structure code-owned.
 def _seed_testreplies(con: sqlite3.Connection) -> None:
     for rid, (cat, seq, target, descr) in TESTREPLIES_META.items():
         con.execute(
             "INSERT INTO testreplies (replyid, category, seq, target, descr) "
             "VALUES (?, ?, ?, ?, ?) "
-            "ON CONFLICT(replyid) DO UPDATE SET descr = excluded.descr",
+            "ON CONFLICT(replyid) DO UPDATE SET "
+            "  category = excluded.category, seq = excluded.seq, "
+            "  target = excluded.target, descr = excluded.descr",
             (rid, cat, seq, target, descr))
 
 
 def _seed_testexpected(con: sqlite3.Connection) -> None:
+    case_cat = {r["id"]: r["category"] for r in
+                con.execute("SELECT id, category FROM testcases")}
+    reply_cat = {r["replyid"]: r["category"] for r in
+                 con.execute("SELECT replyid, category FROM testreplies")}
     for cid, rid, seq, expr, descr in TEST_EXPECTED:
+        if case_cat.get(cid) != reply_cat.get(rid):
+            raise ValueError(
+                f"testexpected({cid},{rid},{seq}): reply category "
+                f"{reply_cat.get(rid)!r} != case category {case_cat.get(cid)!r}")
         con.execute(
             "INSERT INTO testexpected (id, replyid, seq, expected_result, descr) "
             "VALUES (?, ?, ?, ?, ?) "
@@ -1910,4 +1925,3 @@ def schema_drift() -> list[str]:
         return out
     finally:
         fresh.close()
-        
