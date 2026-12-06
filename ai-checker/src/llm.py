@@ -101,7 +101,7 @@ def chat(base_url: str, model: str, messages: list[dict],
     }
     if stream:
         payload["stream_options"] = {"include_usage": True}
-        r = requests.post(
+    r = requests.post(
         url,
         json=payload,
         headers=_auth_headers(),

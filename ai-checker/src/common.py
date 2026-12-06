@@ -63,7 +63,9 @@ PART_RE = re.compile(r"^##[ \t]+Part[ \t]+(\d+)/\d+", re.MULTILINE)
 HEADER_NUM_RE = re.compile(r"^###[ \t]+(\d+)\.[ \t]*", re.MULTILINE)
 ITEM_SEP = re.compile(
     r"^(?:#{2,4}[ \t]+)?"
+    r"(?:\*\*|__)?"
     r"(?:\d+(?:[./]\d+)*[.)]|[-*])"   # 1.  1.1.  1/10.  1/10.1.  -  *
+    r"(?:\*\*|__)?"
     r"[ \t]+",
     re.MULTILINE,
 )
