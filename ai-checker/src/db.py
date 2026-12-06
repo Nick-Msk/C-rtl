@@ -48,6 +48,7 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("fix",   "keep_failed_worktree"):  "1", # "on verify failure keep the fix worktree aside (<name>-failed, detached HEAD) for inspection")
     ("llm",   "url"):                   "http://127.0.0.1:1234",
     ("llm",   "model_name"):            "",
+    ("llm",   "api-key"):               "",
     ("llm",   "retry_rebuild_count"):   "2",
     ("track", "mode"):                  "off",     # off | dry | live
     ("track", "backend"):               "jira",    # jira | gitea
@@ -76,6 +77,8 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("test", "journal"):                "tests/artifacts/emulate.jsonl",
     ("test", "report_fixture"):         "check.md",
     ("test", "classifier_fixture"):     "classifier.json",
+    ("test", "track_repo"):             "test-sandbox",
+    ("test", "track_owner"):            "skelet",
     ("test", "emulate"):                False,
 }
 
