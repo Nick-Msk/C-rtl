@@ -1499,9 +1499,6 @@ def _run(args, jobs: list[tuple[str, Path, Path]]) -> tuple[int, dict]:
         if not findings:
             continue                      # LLM ещё не трогали
 
-        findings = _filter_findings(report_path, args)
-        if not findings:
-            continue                      # LLM ещё не трогали
         if not _confirm_selection(findings, args):
             raise SystemExit(130)         # как ctrl-c: до llmrun_start
 
