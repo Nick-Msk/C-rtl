@@ -83,9 +83,12 @@ CREATE TABLE IF NOT EXISTS issue (
     direction       TEXT,
     fix_branch      TEXT,
     fix_commit      TEXT,
-    fix_runid       INTEGER,          -- run of ai-fix
-    merge_commit    TEXT,
     fix_subject     TEXT,
+    fix_runid       INTEGER,          -- run of ai-fix
+    carried_from    INTEGER REFERENCES issue(id),
+    carry_score     REAL,
+    merge_commit    TEXT,
+    merged_dt       TEXT,
     dt              TEXT NOT NULL,
     UNIQUE (report_id, chunk_id, local_id)
 );
