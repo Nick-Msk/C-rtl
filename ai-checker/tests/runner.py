@@ -22,19 +22,21 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import db
+
 TOOL = Path(__file__).resolve().parent.parent
 TESTS = TOOL / "tests"
 sys.path.insert(0, str(TOOL / "src"))
-import db  # noqa: E402
 
-STEPS = {"simulation": ["ai-fix-{name}", "ai-fix-commit-{name}", "ai-merge-{name}"]}
+SANDBOX_PARAMS = (("fix", "verify_on_commit", "0"),
+                  ("fix", "verify_on_merge", "0"),
+                  ("track", "mode", "off"),
+                  ("test", "emulate", "1"))
+
 TESTDB = db.test_db_path()
 
-
 def _p(name: str) -> Path:
-    p = Path(str(db.get_param("test", name, "")))
-    return p if p.is_absolute() else TOOL / p
-
+    return db.test_path(name)
 
 REPO, OUT, MERGE = _p("repo"), _p("out"), _p("mergearea")
 WS_NAME = str(db.get_param("test", "workspace", "selftest.workspace.py"))
@@ -44,7 +46,8 @@ PROD = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"],
 
 
 def _git(cwd: Path, *args: str) -> str:
-    r = subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True)
+    r = subprocess.run(["git", *args], check=False, cwd=cwd,
+                       text=True, capture_output=True)
     if r.returncode != 0:
         raise AssertionError(f"git {' '.join(args)} in {cwd}: {r.stderr.strip()}")
     return r.stdout.strip()
@@ -58,39 +61,90 @@ def _fingerprint() -> str:
     ])
 
 
-def init() -> None:
-    for d in (REPO, OUT, MERGE):
-        shutil.rmtree(d, ignore_errors=True)
+def _copy_project(src: Path, dst: Path) -> None:
+    fixtures = db.test_fixture_files()
+    stray = [n for n in fixtures if (src / n).exists()]
+    if stray:
+        raise AssertionError(
+            f"{', '.join(stray)} found in {src} — fixtures belong in "
+            f"{_p('fixtures') / src.name}/, not in the project tree")
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns(*fixtures))
+
+
+def _wipe_sandbox() -> None:
+    """Full reset. mergearea FIRST: its worktrees point into REPO/.git,
+    killing the repo first orphans them. No ignore_errors — a failed
+    wipe must abort, not silently reuse the previous sandbox."""
+    for d in (MERGE, OUT, REPO):
+        if d.exists():
+            shutil.rmtree(d)
     for suffix in ("", "-wal", "-shm"):
         Path(str(TESTDB) + suffix).unlink(missing_ok=True)
-    REPO.mkdir(parents=True)
+    shutil.rmtree(TESTS / "artifacts", ignore_errors=True)
+    if REPO.exists():
+        raise AssertionError(f"init: cannot wipe {REPO}")
+
+
+def _install_projects() -> list[str]:
+    """Code-only trees into the fresh repo + the matching fixtures must
+    exist. One pass over names; fixture filenames come from params."""
     src = _p("projects")
     names = sorted(p.name for p in src.iterdir() if p.is_dir())
+    if not names:
+        raise AssertionError(f"init: no projects in {src}")
+    REPO.mkdir(parents=True)
+    fixtures = db.test_fixture_files()
     for n in names:
-        shutil.copytree(src / n, REPO / n)
-    # ↓ вот сюда: имена проектов уже известны, sandbox ещё не в git
-    for n in names:
-        for f in ("check.md", "classifier.json"):
-            p = TESTS / "fixtures" / n / f
+        _copy_project(src / n, REPO / n)
+        for f in fixtures:
+            p = _p("fixtures") / n / f
             if not p.is_file():
                 raise AssertionError(f"missing fixture: {p}")
+    return names
+
+
+def _git_baseline(names: list[str]) -> None:
+    """Descriptor + FRESH history: the old baseline died with the repo,
+    so 'selftest-base' can only point at code-only content."""
     (REPO / WS_NAME).write_text(
         "workspace.projects(" + ", ".join(repr(n) for n in names) + ")\n",
         encoding="utf-8")
-    
     _git(REPO, "init", "-q", "-b", "master")
     _git(REPO, "add", "-A")
     _git(REPO, "-c", "user.name=selftest", "-c", "user.email=t@t",
          "commit", "-q", "-m", "selftest baseline")
     _git(REPO, "tag", "selftest-base")
+
+
+def _seed_sandbox_db() -> None:
     db.ensure_test_db()
-    for mod, name, val in (("fix", "verify_on_commit", "0"),
-                           ("fix", "verify_on_merge", "0"),
-                           ("track", "mode", "off"),
-                           ("test", "emulate", "1")):
+    drift = db.schema_drift()
+    if drift:
+        raise AssertionError("schema drift (check.sql vs MAIN):\n  "
+                             + "\n  ".join(drift))
+    for mod, name, val in SANDBOX_PARAMS:
         db.test_set_param(mod, name, val)
+
+
+def _baseline_files() -> list[str]:
+    """Prove the invariant on the real git index, not on the copy plan."""
+    tracked = _git(REPO, "ls-files").splitlines()
+    stray = [t for t in tracked if Path(t).name in db.test_fixture_files()]
+    if stray:
+        raise AssertionError(f"init: fixtures committed into sandbox: {stray}")
+    return tracked
+
+
+def init() -> None:
+    _wipe_sandbox()
+    names = _install_projects()
+    _git_baseline(names)
+    _seed_sandbox_db()
+    tracked = _baseline_files()
     print(f"[selftest] init: repo={REPO} db={TESTDB} "
           f"projects={','.join(names)}")
+    print(f"[selftest] baseline: {len(tracked)} file(s): "
+          f"{', '.join(tracked)}")
 
 
 def _child_env() -> dict:
@@ -122,8 +176,8 @@ def _reset_case(name: str) -> None:
         con.execute("DELETE FROM report WHERE project = ?", (name,))
 
 
-def _install_report(name: str) -> None:
-    body = (TESTS / "fixtures" / name / "check.md").read_text("utf-8")
+def _install_report(name: str) -> None:    
+    body = (_p("fixtures") / name / db.test_fixture("report")).read_text("utf-8")
     d = OUT / name
     d.mkdir(parents=True, exist_ok=True)
     ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
@@ -142,15 +196,19 @@ def _eval(expr: str, name: str, journal: Path) -> tuple[bool, str]:
                 (name, c, l)).fetchone()
         got = row["status"] if row else "(none)"
         return got == parts[3], f"got {got}"
+    
     if parts[0] == "calls":
         entries = ([json.loads(ln) for ln in
                     journal.read_text("utf-8").splitlines() if ln.strip()]
                    if journal.is_file() else [])
         n = sum(1 for j in entries if j["kind"] == parts[1])
         return n == int(parts[3]), f"got {n}"
+    
     if parts[0] == "branch":
-        names = _git(REPO, "branch", "--list", parts[1]).split()
+        names = _git(REPO, "branch", "--list", parts[1],
+                     "--format=%(refname:short)").split()
         return len(names) == int(parts[4]), f"got {names}"
+    
     if parts[0] == "master":
         log = _git(REPO, "log", "--format=%B", "master")
         return " ".join(parts[2:]) in log, "subject not on master"
@@ -183,7 +241,7 @@ def exec_step(row: dict, reply: dict, name: str, journal: Path,
     assertion carries the full make output — a rc=0 run with failed
     findings must not hide its reason."""
     target = reply["target"].format(name=name)
-    r = subprocess.run(["make", target], cwd=TOOL, env=env,
+    r = subprocess.run(["make", target], check=False, cwd=TOOL, env=env,
                        text=True, capture_output=True)
     label = f"case {row['id']} reply {reply['replyid']} make {target}"
     if r.returncode != 0 and row["positive"]:

@@ -69,12 +69,13 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("stats", "count"):                 "5", #"how many recent baselines ai-stat-<proj> shows (newest first)",
     ("test", "db"):                     "config/test_check.db",
     ("test", "repo"):                   "tests/repo",
-    ("test", "root"):                   "tests/artifacts/{run}/repo",
-    ("test", "out"):                    "tests/artifacts/{run}/reports",
-    ("test", "mergearea"):              "tests/artifacts/{run}/mergearea",
+    ("test", "out"):                    "tests/reports",
+    ("test", "mergearea"):              "tests/mergearea",
     ("test", "projects"):               "tests/projects",
     ("test", "fixtures"):               "tests/fixtures",
     ("test", "journal"):                "tests/artifacts/emulate.jsonl",
+    ("test", "report_fixture"):         "check.md",
+    ("test", "classifier_fixture"):     "classifier.json",
     ("test", "emulate"):                False,
 }
 
@@ -1851,6 +1852,29 @@ def test_cases() -> list[dict]:
             "SELECT * FROM testcases ORDER BY id")]
 
 
+def test_param(name: str):
+    """Typed test.* value; the default comes from DEFAULTS, so no
+    caller ever repeats a literal (works even before the row exists)."""
+    return get_param("test", name, DEFAULTS[("test", name)])
+
+
+def test_path(name: str) -> Path:
+    """Absolute sandbox path for a test.* path param; relative values
+    resolve against the tool root (same anchor as _test_db_path)."""
+    p = Path(str(test_param(name)))
+    return p if p.is_absolute() else _HERE.parent / p
+
+
+def test_fixture(kind: str) -> str:
+    """Fixture filename by role: 'report' | 'classifier'."""
+    return str(test_param(f"{kind}_fixture"))
+
+
+def test_fixture_files() -> list[str]:
+    """All fixture filenames — for the 'not in the project tree' guard."""
+    return [test_fixture("report"), test_fixture("classifier")]
+
+
 def test_replies(category: str) -> list[dict]:
     with connect_test() as con:
         return [dict(r) for r in con.execute(
@@ -1863,4 +1887,27 @@ def test_expectations(case_id: int, replyid: int) -> list[dict]:
         return [dict(r) for r in con.execute(
             "SELECT seq, expected_result, descr FROM testexpected "
             "WHERE id = ? AND replyid = ? ORDER BY seq", (case_id, replyid))]
-    
+
+
+def schema_drift() -> list[str]:
+    """Column-set diff between MAIN db and a fresh check.sql db.
+    Fresh-DB consumers (selftest) must not discover drift mid-case."""
+    fresh = sqlite3.connect(":memory:")
+    try:
+        fresh.executescript(_schema_sql())
+        out: list[str] = []
+        with connect() as con:
+            tables = [r["name"] for r in con.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name NOT LIKE 'sqlite_%'")]
+            for t in tables:
+                a = {r[1] for r in con.execute(f"PRAGMA table_info({t})")}
+                b = {r[1] for r in fresh.execute(f"PRAGMA table_info({t})")}
+                for c in sorted(a - b):
+                    out.append(f"{t}.{c}: in MAIN, missing in check.sql")
+                for c in sorted(b - a):
+                    out.append(f"{t}.{c}: in check.sql, missing in MAIN")
+        return out
+    finally:
+        fresh.close()
+        
