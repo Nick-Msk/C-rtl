@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS statuses (
     name        TEXT PRIMARY KEY,
     descr       TEXT NOT NULL,
     terminal    INTEGER NOT NULL DEFAULT 0 CHECK (terminal IN (0, 1)),
-    proposals   TEXT DEFAULT ''
+    proposals   TEXT DEFAULT '',
+    resolved    INTEGER CHECK (resolved in (0, 1))
 );
 
 CREATE TABLE IF NOT EXISTS base_commit (
