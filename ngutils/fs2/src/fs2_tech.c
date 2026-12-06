@@ -94,7 +94,10 @@ fs2_techfprint(FILE *restrict out, const fs2 *restrict s, const char *restrict n
     if (!out)
         return 0;
 
-    /* Snapshot under NO lock — all fields are read once, no re-read */
+    /* Snapshot under NO lock — all fields are read once, no re-read.
+     * 512-byte buffer: long names (>~400 chars) or long content will be
+     * silently truncated by snprintf. This is by design (tech dump, not
+     * full dump); use fs2_techdump for unbounded output. */
     char   buf[512];
     int    n;
 
