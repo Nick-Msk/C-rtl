@@ -43,7 +43,7 @@ Test(fs2_api, anyof_not_found) {
     __fs2_checkreset();
     fs2 s = fs2_fromstr("mango");
     CHECK_EQ("mango → -1",    fs2_anyof(&s, fruits, strcmp), -1);
-    CHECK_EQ("Apple → -1",    fs2_anyof(&s, fruits, strcmp), -1);  /* not mango; case check */
+    CHECK_EQ("mango → -1 (again)", fs2_anyof(&s, fruits, strcmp), -1);
     fs2_free(&s);
 
     fs2 t = fs2_fromstr("Apple");                                   /* case-sensitive */
