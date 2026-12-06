@@ -64,7 +64,11 @@ def pick_model(models: list[str], preferred: str = "") -> str:
 
 # ── HTTP primitives ─────────────────────────────────────────────────
 def list_models(base_url: str) -> list[str]:
-    r = requests.get(f"{base_url.rstrip('/')}/v1/models", timeout=10)
+    r = requests.get(
+        f"{base_url.rstrip('/')}/v1/models",
+        headers=_auth_headers(),
+        timeout=10,
+    )
     r.raise_for_status()
     return [m["id"] for m in r.json().get("data", [])]
 
@@ -97,7 +101,14 @@ def chat(base_url: str, model: str, messages: list[dict],
     }
     if stream:
         payload["stream_options"] = {"include_usage": True}
-    r = requests.post(url, json=payload, stream=stream, timeout=TIMEOUT)    #TODO: move timeout to params
+        r = requests.post(
+        url,
+        json=payload,
+        headers=_auth_headers(),
+        stream=stream,
+        timeout=TIMEOUT,
+    )
+
     r.raise_for_status()
 
     if not stream:
@@ -139,4 +150,18 @@ def chat_once(base_url: str, model: str, messages: list[dict],
                       usage_out=usage_out):
         out = piece
     return out
+
+
+def resolve_api_key(explicit: str = "") -> str:
+    if explicit:
+        return explicit
+    v = db.get_param("llm", "api-key", "")
+    if v:
+        return str(v)
+    return os.environ.get("OPENAI_API_KEY", "")
+
+
+def _auth_headers() -> dict[str, str]:
+    key = resolve_api_key()
+    return {"Authorization": f"Bearer {key}"} if key else {}
 

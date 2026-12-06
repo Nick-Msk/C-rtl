@@ -48,7 +48,7 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("fix",   "keep_failed_worktree"):  "1", # "on verify failure keep the fix worktree aside (<name>-failed, detached HEAD) for inspection")
     ("llm",   "url"):                   "http://127.0.0.1:1234",
     ("llm",   "model_name"):            "",
-    ("llm",   "api-key"):               "",
+    ("llm",   "api-key"):               "test1",
     ("llm",   "retry_rebuild_count"):   "2",
     ("track", "mode"):                  "off",     # off | dry | live
     ("track", "backend"):               "jira",    # jira | gitea
@@ -78,7 +78,6 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("test", "report_fixture"):         "check.md",
     ("test", "classifier_fixture"):     "classifier.json",
     ("test", "track_repo"):             "test-sandbox",
-    ("test", "track_owner"):            "skelet",
     ("test", "emulate"):                False,
 }
 
@@ -1821,11 +1820,22 @@ def _seed_testexpected(con: sqlite3.Connection) -> None:
 
 def ensure_test_db() -> Path:
     """Same check.sql + _seed_all as prod, then the test catalog.
-    test.* values carried from MAIN (source of truth)."""
+    test.* AND track.* carried from MAIN (credentials/infra shared).
+    The ONLY destination override: track.gitea_repo <- test.track_repo,
+    so test tickets can never reach the real repo."""
     path = _test_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     carried = [(r["module"], r["name"], r["value"])
-               for r in all_params() if r["module"] == "test"]
+               for r in all_params() if r["module"] in ("test", "track")]
+    sandbox = str(get_param("test", "track_repo",
+                            DEFAULTS[("test", "track_repo")]))
+    real = str(get_param("track", "gitea_repo", ""))
+    backend = str(get_param("track", "backend", "gitea"))
+    if not sandbox or sandbox == real:
+        raise RuntimeError(
+            f"test.track_repo={sandbox!r} must differ from "
+            f"track.gitea_repo={real!r}: test tickets must not reach "
+            f"the real repo")
     global DB_PATH
     old = DB_PATH
     DB_PATH = path
@@ -1840,6 +1850,12 @@ def ensure_test_db() -> Path:
                     "VALUES (?,?,?,?,?) ON CONFLICT(module,name) "
                     "DO UPDATE SET value=excluded.value",
                     (mod, name, value, value, _now_iso()))
+            con.execute("UPDATE params SET value=?, dt=? "
+                        "WHERE module='track' AND name='gitea_repo'",
+                        (sandbox, _now_iso()))
+            # fresh seed enables DEFAULTS-backend (jira); follow MAIN's choice
+            con.execute("UPDATE trackers SET enabled = (tracker = ?)",
+                        (backend,))
     finally:
         DB_PATH = old
     return path

@@ -29,11 +29,10 @@ TESTS = TOOL / "tests"
 sys.path.insert(0, str(TOOL / "src"))
 
 SANDBOX_PARAMS = (("fix", "verify_on_commit", "1"),
-                    ("fix", "verify_on_merge", "1"),
-                    ("fix", "verify_targets", "all-{project},run-{project}"),
-                    ("fix", "keep_failed_worktree", "0"),
-                    ("track", "mode", "off"),
-                    ("test", "emulate", "1"))
+                           ("fix", "verify_on_merge", "1"),
+                           ("fix", "verify_targets", "all-{project},run-{project}"),
+                           ("fix", "keep_failed_worktree", "0"),
+                           ("test", "emulate", "1"))
 
 TESTDB = db.test_db_path()
 
