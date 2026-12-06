@@ -150,9 +150,17 @@ fs2arr_clean(fs2array *a, size_t from, size_t to) {
         fs2arr_synchwm(a);
 
     if (freed > a->count) {
-        logsimple("freed %zu > count %zu (invariant violated), clamping",
-            freed, a->count);
-        a->count = 0;
+        /* Invariant violated: more live slots freed than `count` tracked.
+         * Recount to restore a consistent state (count == live slots).
+         * Header doc promises invfatal; until doc is updated we recover
+         * rather than abort, keeping the array in a valid state. */
+        size_t live = 0;
+        for (size_t i = 0; i < a->hwm; i++)
+            if (!fs2_is_hole(&a->arr[i]))
+                live++;
+        logsimple("freed %zu > count %zu (invariant violated), recounting to %zu",
+            freed, a->count, live);
+        a->count = live;
     } else {
         a->count -= freed;
     }
