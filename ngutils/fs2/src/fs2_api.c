@@ -1715,6 +1715,10 @@ fs2_removeall_new(const fs2 *restrict s, const fs2 *restrict chars) {
  * @param delim Non-NULL fs2 delimiter (NULL or empty → no delimiter).
  * @param src   NULL-terminated array of non-NULL fs2 pointers.
  * @return      @p dst.
+ * @pre         @p delim and @p dst must not alias the same buffer.
+ *              The runtime check is pointer-equality only; two distinct
+ *              fs2 objects wrapping the same buffer (e.g. two STATIC views
+ *              of one C string) are not detected.
  * @warning For FS2LOCAL dst with insufficient capacity, aborts
  *          (SIGABRT) via fs2_prepare_growth — not userraise.
  *          Size the local buffer for the worst case, or use ALLOC.
