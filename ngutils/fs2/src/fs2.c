@@ -425,7 +425,8 @@ fs2_heap_movefromstr(const char **from, fs2_flags fl) {
  *
  * @param s             Non-NULL fs2.
  * @param need          Desired minimum capacity in bytes (including NUL).
- * @param useallocator  true  -- round up to next power of two (amortised).
+ * @param useallocator  true  -- round up to the smallest power of two >= need
+ *                                (amortised).
  *                      false -- exact resize to @p need.
  * @return              @p s for chaining.
  *
