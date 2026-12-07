@@ -302,6 +302,10 @@ log_preambule(
 	if (modlevel < msglevel) {
 		return false;
 	}
+	/* NOTE: msglevel is always LOGALL from public macros, so the check
+	 * above only suppresses when the module level is below LOGALL (i.e.
+	 * LOGOFF/LOGERR/LOGWARN all suppress).  There is no per-message
+	 * severity filtering; the module level acts as a binary on/off. */
 
 	switch(act)
 	{
