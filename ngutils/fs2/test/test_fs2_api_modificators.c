@@ -3893,7 +3893,7 @@ Test(fs2_api_modificators, initcap_single_char) {
 
     fs2_initcap(&a); fs2_initcap(&b); fs2_initcap(&c); fs2_initcap(&d);
 
-    CHECK_STR_EQ("h", a.v, "H");
+    CHECK_STR_EQ("H", a.v, "H");
     CHECK_STR_EQ("H", b.v, "H");
     CHECK_STR_EQ("1", c.v, "1");
     CHECK_STR_EQ("!", d.v, "!");
