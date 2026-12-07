@@ -153,6 +153,10 @@ __slice_fprint_range(FILE *out, const fs2 *parent,
 static inline int
 __slice_fprint_header(FILE *out, const char *kind, const char *name,
                       const fs2 *parent, size_t count, size_t size) {
+    if (!parent)
+        return fprintf(out,
+            "%s: %s: parent(NULL) count[%zu], size[%zu][\n",
+            kind, name, count, size);
     return fprintf(out,
         "%s: %s: parent(%p)[len=%zu, borrow=%u] count[%zu], size[%zu][\n",
         kind, name, (void *)parent,
