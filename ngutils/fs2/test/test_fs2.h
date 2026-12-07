@@ -14,6 +14,9 @@
 #include "test_common.h"
 #include "fs2slice.h"
 #include "fs2_internal_utils.h"
+#ifndef FS2_TEST_SUITE
+#define FS2_TEST_SUITE  fs2
+#endif
 
 /**
  * @brief Validate @p s and fail the test with a numbered marker.
