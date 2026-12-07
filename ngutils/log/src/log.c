@@ -229,6 +229,8 @@ modlist_has_duplicates(const LogModlevel *list, int cnt)
 static int
 getlevel(const char *module)
 {
+	if (strlen(module) >= MAX_MODULE)
+		return -1;
 	LogModlevel tmp;
 	memset(&tmp, 0, sizeof(tmp));
 	strncpy(tmp.module, module, MAX_MODULE - 1);
