@@ -1245,7 +1245,8 @@ Test(fs2_array, cleanall_when_hwm_lt_size) {
 
     CHECK_EQ("hwm after cleanall (hwm < size)", 0, a.hwm);  /* ← fails с "to==size" */
     CHECK_EQ("count", 0, a.count);
-    CHECK_EQ("size",  a.size, a.size);                       /* unchanged */
+    size_t cap = a.size;
+    CHECK_EQ("size",  cap, a.size);                            /* unchanged */
 
     fs2arr_free(&a);
     assert_balanced();
