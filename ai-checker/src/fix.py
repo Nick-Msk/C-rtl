@@ -836,22 +836,28 @@ def _ask_classifier(finding: dict,
     messages = [{"role": "system", "content": system},
                 {"role": "user",   "content": user_content}]
     try:
-        raw = llm.chat_once(args.base_url, model, messages,
+        raw = llm.chat_once(args.base_url, 
+                            model, 
+                            messages,
                             temperature=ctx["fix_temp"],
+                            json_mode=True,
                             usage_out=chunk_usage)
     except llm.RequestException as exc:
         return None, f"LLM: {exc}"
 
     add_chunk_usage(ctx["usage"], chunk_usage)
     
-    raw = raw.strip()
-    if raw.startswith("```"):
-        raw = re.sub(r"^```[a-z]*\n?", "", raw)
-        raw = re.sub(r"\n?```$", "", raw)
+    raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL)
+    start, end = raw.find("{"), raw.rfind("}")
+    if start != -1 and end > start:
+        raw = raw[start:end + 1]
+
     try:
-        return json.loads(raw), None
+        return json.loads(raw, strict=False), None
     except json.JSONDecodeError as exc:
+        ctx.setdefault("bad_json", []).append((finding.get("id", "?"), str(exc), raw))
         return None, f"bad JSON: {exc}"
+
 
 def _save_proposal(report_path: Path, finding: dict,
                    parsed: list[tuple[Path, dict]],
@@ -1114,6 +1120,13 @@ def _write_fix_report(label: str, source_report: Path, started: datetime,
         for s in skipped:
             body.append(f"- {s}\n")
         body.append("\n")
+
+    if ctx.get("bad_json"):
+        body.append("## Raw invalid JSON responses\n\n")
+        for fid, err_msg, raw_txt in ctx["bad_json"]:
+            body.append(f"### {fid}: {err_msg}\n\n")
+            body.append(f"```json\n{raw_txt}\n```\n\n")
+
 
     out_path.write_text(header + "".join(body), encoding="utf-8")
 

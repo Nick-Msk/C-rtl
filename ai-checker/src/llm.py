@@ -84,8 +84,13 @@ def check_health(base_url: str) -> list[str]:
     return models
 
 
-def chat(base_url: str, model: str, messages: list[dict],
-         *, temperature: float = 0.2, stream: bool = False,
+def chat(base_url: str, 
+         model: str, 
+         messages: list[dict],
+         *, 
+         temperature: float = 0.2, 
+         stream: bool = False,
+         json_mode: bool = False,
          usage_out: dict | None = None):
     """POST /v1/chat/completions.
 
@@ -101,6 +106,8 @@ def chat(base_url: str, model: str, messages: list[dict],
     }
     if stream:
         payload["stream_options"] = {"include_usage": True}
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
     r = requests.post(
         url,
         json=payload,
@@ -140,13 +147,21 @@ def chat(base_url: str, model: str, messages: list[dict],
             yield piece
 
 
-def chat_once(base_url: str, model: str, messages: list[dict],
-              *, temperature: float = 0.2,
+def chat_once(base_url: str, 
+              model: str, 
+              messages: list[dict],
+              *, 
+              temperature: float = 0.2,
+              json_mode: bool = False,
               usage_out: dict | None = None) -> str:
     """Non-streaming convenience: return the full response string."""
     out = ""
-    for piece in chat(base_url, model, messages,
-                      temperature=temperature, stream=False,
+    for piece in chat(base_url, 
+                      model, 
+                      messages,
+                      temperature=temperature, 
+                      stream=False,
+                      json_mode=json_mode,
                       usage_out=usage_out):
         out = piece
     return out
