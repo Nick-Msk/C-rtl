@@ -191,17 +191,13 @@ def latest_report_for_file(stem: str) -> Path | None:
     reports = sorted(d.glob(f"*_{stem}*.md"))
     return reports[-1] if reports else None
 
-def build_prompt(finding: dict, project: Path, files: list[Path],
+def build_prompt(finding: dict, 
+                 project: Path, 
+                 files: list[Path],
                  budget: int = MAX_SOURCE_CHARS) -> str:
     parts = [f"Project: {project.name}",
-             f"Section: {finding['section']}",
-             "Finding:",
-             finding["text"],
-             "",
              "Source files:"]
 
-    # Prepend the pre-extracted type digest. This is what check.py
-    # showed the reviewing model; the classifier must see it too.
     types_path = types_digest_path(project.name)
     if types_path.is_file():
         try:
@@ -222,14 +218,18 @@ def build_prompt(finding: dict, project: Path, files: list[Path],
             text = f.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue
-        # Add line numbers for better context
-        # numbered = "\n".join(f"{i+1:4d}: {line}" for i, line in enumerate(text.splitlines()))
-        # block = f"### {f.relative_to(ROOT)}\n```\n{numbered}\n```\n"
         block = f"### {f.relative_to(ROOT)}\n```\n{text}\n```\n"
         if len(block) > budget:
             block = block[:budget] + "\n... (truncated)\n```\n"
         parts.append(block)
         budget -= len(block)
+
+    parts.extend([
+        "",
+        f"Section: {finding['section']}",
+        "Finding:",
+        finding["text"],
+    ])
     return "\n".join(parts)
 
 # ── Edit validation ─────────────────────────────────────────────────
