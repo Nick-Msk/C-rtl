@@ -161,9 +161,9 @@ static			__thread LogFormat		g_format_schema		= LOG_FORMAT_ALL; // preambule for
  * ───────────────────────────────────────────────────────────────────────── */
 
 static const char *const versions[] = {
-    LOG_VERSION,   /* current — always computed from macros */
+	LOG_VERSION,   /* current — always computed from macros */
 	"0.1.0",
-    NULL
+	NULL
 };
 
 const char *const *log_versions(void) {
@@ -291,19 +291,19 @@ log_preambule(
 	}
 
 	switch(act)
-    {
-        case LOG_ENTER:
+	{
+		case LOG_ENTER:
 			lv = g_offset;  // that is why we need g_offset
 			if (!simple) {
 				if (g_offset < 0) {
 					fprintf(stderr, "log: negative g_offset %d for ENTER\n", g_offset);
 					return false;
 				}
-                g_offset += g_offset_inc;
-                if (g_offset > LOG_MAX_OFFSET)
-                    g_offset = LOG_MAX_OFFSET;
+				g_offset += g_offset_inc;
+				if (g_offset > LOG_MAX_OFFSET)
+					g_offset = LOG_MAX_OFFSET;
 			}
-            act_msg = "ENTER";
+			act_msg = "ENTER";
 		break;
 		case LOG_LEAVE: case LOG_ERR:
 			if (!simple) {
@@ -311,15 +311,15 @@ log_preambule(
 					fprintf(stderr, "log: lv %d < offset_inc %d for LEAVE/ERR\n", lv, g_offset_inc);
 					return false;
 				}
-                g_offset = lv -= g_offset_inc;
-                if (g_offset < 0) g_offset = 0;
+				g_offset = lv -= g_offset_inc;
+				if (g_offset < 0) g_offset = 0;
 			} else
-                lv = g_offset;
-            act_msg = (act == LOG_LEAVE) ? "LEAVE" : "ERROR";
+				lv = g_offset;
+			act_msg = (act == LOG_LEAVE) ? "LEAVE" : "ERROR";
 		break;
 		case LOG_MSG:
-            if (!simple)
-                g_offset = lv;
+			if (!simple)
+				g_offset = lv;
 			else
 				lv = g_offset;
 			act_msg = "";
@@ -441,7 +441,7 @@ log_modclear(void)
 {
 	if (g_modules != &def_mod)
 		free(g_modules);
-    resetmod();
+	resetmod();
 }
 
 /**
@@ -513,12 +513,12 @@ log_modload(const char *name)
 		return false;
 	}
 	if (!(g_modules = malloc((size_t)modcnt * sizeof(LogModlevel))))
-    {
+	{
 
-        fprintf(stderr, "Unable to allocate memory for module list (%zu)\n", (size_t)modcnt * sizeof(LogModlevel));
+		fprintf(stderr, "Unable to allocate memory for module list (%zu)\n", (size_t)modcnt * sizeof(LogModlevel));
 		fclose(f);
-        return false;
-    }
+		return false;
+	}
 	for (int i = 0; i < modcnt; i++)
 	{
 		int	lv, idx;
@@ -533,7 +533,7 @@ log_modload(const char *name)
 	}
 	g_modcount = modcnt;
 	qsort(g_modules, g_modcount, sizeof(LogModlevel), cmp);
-    fclose(f);
+	fclose(f);
 
 	return true;
 }
@@ -761,8 +761,8 @@ int
 log_prog_switch(bool logon_mode)
 {
 	int prev = g_logon_mode;
-    g_logon_mode = logon_mode;
-    return prev;}
+	g_logon_mode = logon_mode;
+	return prev;}
 
 /**
  * @brief Set the global preambule format.
@@ -816,8 +816,8 @@ log_msg(LogAction            act,
 	va_list		ap;
 	va_start(ap, msg);
 	int ret = log_msg_ap(act, lv, msglevel, modname, filename, funcname, lineno, msg, ap);
-    va_end(ap);
-    return ret;
+	va_end(ap);
+	return ret;
 }
 
 /**
