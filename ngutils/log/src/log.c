@@ -570,7 +570,7 @@ log_modload(const char *name)
 /**
  * @brief Open the log file and configure buffering/format.
  *
- * Sets the stream to unbuffered (_IONBF). Safe to call multiple times —
+ * Sets the stream to fully buffered (_IOFBF, 64 KiB). Safe to call multiple times —
  * subsequent calls are no-ops if already initialised.
  *
  * @param logname   File path (NULL = use current g_logname).
