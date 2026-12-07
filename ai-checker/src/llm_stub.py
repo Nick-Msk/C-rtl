@@ -10,6 +10,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import ClassVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from common import parse_findings
@@ -18,9 +19,9 @@ MODEL = "emulated"
 
 
 class _Handler(BaseHTTPRequestHandler):
-    fixtures = Path()
-    journal = Path()
-    names: dict[str, str] = {}
+    fixtures: ClassVar[Path] = Path()
+    journal: ClassVar[Path] = Path()
+    names: ClassVar[dict[str, str]] = {}
 
     def log_message(self, *a):    # silence stderr spam
         pass
@@ -113,4 +114,4 @@ def serve(fixtures: Path, journal: Path, names: dict[str, str]):
                                 "names": names})
     srv = ThreadingHTTPServer(("127.0.0.1", 0), h)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv, f"http://127.0.0.1:{srv.server_address[1]}/v1"
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}"

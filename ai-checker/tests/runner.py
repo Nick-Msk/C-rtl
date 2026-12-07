@@ -224,6 +224,27 @@ def _eval(expr: str, name: str, journal: Path) -> tuple[bool, str]:
         names = _git(REPO, "branch", "--list", parts[1],
                      "--format=%(refname:short)").split()
         return len(names) == int(parts[4]), f"got {names}"
+
+    if parts[0] == "remote":
+        with db.connect_test() as con:
+            if parts[1] == "count":
+                n = con.execute(
+                    "SELECT COUNT(*) FROM issue_remote rm "
+                    "JOIN issue i ON i.id = rm.issue_id "
+                    "JOIN report r ON r.id = i.report_id "
+                    "WHERE r.project = ? AND rm.dry = 0 "
+                    "AND rm.remote_id != ''", (name,)).fetchone()[0]
+                return n == int(parts[3]), f"got {n}"
+            c, l = (int(x) for x in parts[2].split("/"))
+            row = con.execute(
+                "SELECT rm.remote_status FROM issue_remote rm "
+                "JOIN issue i ON i.id = rm.issue_id "
+                "JOIN report r ON r.id = i.report_id "
+                "WHERE r.project = ? AND i.chunk_id = ? AND i.local_id = ? "
+                "AND rm.dry = 0 ORDER BY rm.rowid DESC LIMIT 1",
+                (name, c, l)).fetchone()
+        got = row["remote_status"] if row else "(none)"
+        return got == parts[4], f"got {got}"
     
     if parts[0] == "master":
         log = _git(REPO, "log", "--format=%B", "master")

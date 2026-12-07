@@ -1823,19 +1823,13 @@ def _seed_testexpected(con: sqlite3.Connection) -> None:
 
 def ensure_test_db() -> Path:
     """Same check.sql + _seed_all as prod, then the test catalog.
-    test.* AND track.* carried from MAIN (credentials/infra shared).
-    The ONLY destination override: track.gitea_repo <- test.track_repo,
-    so test tickets can never reach the real repo."""
+    test.* AND track.* carried from MAIN: link/token/owner are shared
+    infra; only the destination repo differs."""
     path = _test_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-
-    import db_testparams
     carried = [(r["module"], r["name"], r["value"])
-               for r in all_params()
-               if r["module"] in db_testparams.CARRY_MODULES]
-    
-    sandbox = str(get_param("test", "track_repo",
-                            DEFAULTS[("test", "track_repo")]))
+               for r in all_params() if r["module"] in ("test", "track")]
+    sandbox = str(get_param("test", "track_repo", "test-sandbox"))
     real = str(get_param("track", "gitea_repo", ""))
     backend = str(get_param("track", "backend", "gitea"))
     if not sandbox or sandbox == real:
@@ -1860,7 +1854,6 @@ def ensure_test_db() -> Path:
             con.execute("UPDATE params SET value=?, dt=? "
                         "WHERE module='track' AND name='gitea_repo'",
                         (sandbox, _now_iso()))
-            # fresh seed enables DEFAULTS-backend (jira); follow MAIN's choice
             con.execute("UPDATE trackers SET enabled = (tracker = ?)",
                         (backend,))
     finally:
