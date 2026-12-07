@@ -5316,7 +5316,7 @@ Test(fs2_api_modificators, concatall_src0_alias_with_delim_raises) {
  * FS2CONCAT macro — NULL terminator (Bug #5)
  * ========================================================================= */
 
-Test(fs2_api_modificators, fconat_macro_two_elements) {
+Test(fs2_api_modificators, fconcat_macro_two_elements) {
     __fs2_checkreset();
     fs2 dst = FS2();
     fs2 a = fs2_fromstr("x");
@@ -5335,7 +5335,7 @@ Test(fs2_api_modificators, fconat_macro_two_elements) {
     assert_balanced();
 }
 
-Test(fs2_api_modificators, fconat_macro_one_element) {
+Test(fs2_api_modificators, fconcat_macro_one_element) {
     __fs2_checkreset();
     fs2 dst = FS2();
     fs2 a = fs2_fromstr("solo");
