@@ -820,7 +820,7 @@ log_msg(LogAction            act,
  * @brief Emit one formatted log message (va_list variant).
  *
  * This is the single real log-output function. It:
- *  1. Auto-initialises the log file if not yet open.
+ *  1. Auto-initialises the log file if not yet open (returns -1 when no log name is known).
  *  2. Calls @ref log_preambule (which may suppress the message).
  *  3. Calls vfprintf with the user format.
  *  4. Appends a newline unless LOG_NONEWLINE is set.
