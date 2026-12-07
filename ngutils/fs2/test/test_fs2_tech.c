@@ -126,6 +126,7 @@ Test(fs2_api, techdump_basic_to_tmpfile) {
     /* Body is verbatim "hello" */
     cr_assert(strstr(buf, "[hello]") != NULL, "body missing: %s", buf);
     /* Trailing newline */
+    cr_assert(rd > 0);
     cr_assert(buf[rd - 1] == '\n');
 
     fs2_free(&s);
