@@ -145,6 +145,7 @@ fs2_fromraw(char *buf, size_t len, fs2_flags flag)
         .len   = len,
         .sz    = len + 1,
         .flags = flag,
+        .borrow = 0,
         .v     = buf,
     };
     if (flag == FS2_ALLOC) {
