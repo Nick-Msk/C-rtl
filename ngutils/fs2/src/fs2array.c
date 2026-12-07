@@ -232,6 +232,7 @@ fs2arr_compact(fs2array *a) {
         userraise(0, ERR_OUT_OF_RANGE, 
             "count %zu != live %zu (corruption)", a->count, write);
     a->hwm = write;   /* trim logical end to last live; [hwm, old_hwm) → padding */
+    a->count = write;
 }
 
 // NULL safe method!
