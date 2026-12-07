@@ -176,7 +176,7 @@ Test(fs2_array_simulation, pool_reuse_by_hole) {
     /* All original values are gone, all "refilled" */
     for (size_t i = 0; i < a.hwm; i++) {
         CHECK_TRUE("live slot", !fs2_is_hole(&a.arr[i]));
-        CHECK_STR_EQ("refilled", "refilled", a.arr[i].v);
+        CHECK_STR_EQ("slot content", "refilled", a.arr[i].v);
     }
 
     fs2arr_free(&a);
