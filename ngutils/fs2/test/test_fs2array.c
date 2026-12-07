@@ -1153,7 +1153,7 @@ Test(fs2_array, push_generic_heap_dispatches_to_dp) {
  * fs2arr_attach(&a, NULL, 0);       // NULL — no match → error (needs cast)
  * ========================================================================= */
 
- Test(fs2_array, clean_range_partial) {
+Test(fs2_array, clean_range_partial) {
     __fs2_checkreset();
     fs2array a = fs2arr_init(8);
     for (int i = 0; i < 5; i++) {
