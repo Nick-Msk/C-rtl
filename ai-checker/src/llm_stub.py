@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from common import parse_findings  # noqa: E402
+from common import parse_findings
 
 MODEL = "emulated"
 
@@ -44,7 +44,7 @@ class _Handler(BaseHTTPRequestHandler):
         for d in sorted(self.fixtures.iterdir()):
             if d.is_dir() and d.name in prompt:
                 return d.name
-        raise AssertionError(f"stub: no fixture project matches prompt")
+        raise AssertionError("stub: no fixture project matches prompt")
 
     def _answer(self, project: str, sysmsg: str, user: str):
         d = self.fixtures / project
