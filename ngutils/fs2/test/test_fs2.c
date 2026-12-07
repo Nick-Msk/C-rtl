@@ -542,7 +542,7 @@ Test(fs2, localfill_free_is_noop) {
     fs2_free(&t);
 
     CHECK_STR_EQ("v untouched", t.v, "keep me please");
-    CHECK_EQ("len untouched", t.len, (int)strlen("keep me please"));
+    CHECK_EQ("len untouched", t.len, strlen("keep me please"));
     CHECK_TRUE("still local", fs2_is_local(&t));
 }
 
