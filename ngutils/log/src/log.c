@@ -209,6 +209,17 @@ cmp(const void *v1, const void *v2)
 	return strcmp(m1->module, m2->module);
 }
 
+/* qsort is not stable and bsearch on equal keys is arbitrary: names must be unique. */
+static bool
+modlist_has_duplicates(const LogModlevel *list, int cnt)
+{
+	for (int i = 0; i < cnt; i++)
+		for (int j = i + 1; j < cnt; j++)
+			if (strcmp(list[i].module, list[j].module) == 0)
+				return true;
+	return false;
+}
+
 /**
  * @brief Look up a module's level by name.
  * @param module  Module name to search for.
@@ -423,6 +434,14 @@ log_modinit(const LogModlevel *modlist)
 
 	g_modcount = cnt;
 
+	if (modlist_has_duplicates(g_modules, g_modcount)) {
+		fprintf(out, "Duplicate module name in module list\n");
+		free(g_modules);
+		g_modules = &def_mod;
+		g_modcount = 1;
+		return false;
+	}
+
 	// sort data by module name
 	qsort(g_modules, g_modcount, sizeof(LogModlevel), cmp);
 	return true;
@@ -528,6 +547,12 @@ log_modload(const char *name)
 		g_modules[i].level = lv;
 	}
 	g_modcount = modcnt;
+	if (modlist_has_duplicates(g_modules, g_modcount)) {
+		fprintf(stderr, "Duplicate module name in %s\n", name);
+		fclose(f);
+		log_modclear();
+		return false;
+	}
 	qsort(g_modules, g_modcount, sizeof(LogModlevel), cmp);
 	fclose(f);
 
