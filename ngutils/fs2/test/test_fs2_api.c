@@ -3794,7 +3794,7 @@ Test(fs2_api, toupper_high_byte_no_ub) {
 
     CHECK_EQ("'A' stays 'A'",      s.v[0], 'A');
     CHECK_EQ("len preserved",       s.len, 2);
-    CHECK_EQ("high byte non-zero", (unsigned char)s.v[1] != 0, true);
+    CHECK_TRUE("high byte non-zero", (unsigned char)s.v[1] != 0);
     CHECK_FS2VALID(1, &s);
 
     fs2_free(&s);
@@ -3993,7 +3993,7 @@ Test(fs2_api, tolower_high_byte_no_ub) {
 
     CHECK_EQ("'A' → 'a'",          s.v[0], 'a');
     CHECK_EQ("len preserved",      s.len, 2);
-    CHECK_EQ("high byte non-zero", (unsigned char)s.v[1] != 0, true);
+    CHECK_TRUE("high byte non-zero", (unsigned char)s.v[1] != 0);
     CHECK_FS2VALID(1, &s);
 
     fs2_free(&s);
