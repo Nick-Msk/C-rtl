@@ -713,7 +713,7 @@ Test(fs2_array_simulation, merge_large_small) {
         fs2 v = fs2_from_new(i);
         fs2arr_push(&big, &v);
     }
-    /* Already sorted (from_new(i) asc for 0..99). */
+    fs2arr_sort(&big, fs2_cmp_wrap);
 
     /* Small: "-5", "-1", "150" (inserts at edges) */
     fs2array small = fs2arr_init(3);
