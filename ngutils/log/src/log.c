@@ -39,7 +39,7 @@ API:
 #define 		TOTAL_MOD		"Total modules[%d]\n"
 
 /** Format string for one module entry in saved files (output). */
-#define 		MODULE_DESC		"Modname(%d) %s : level[%d]\n"
+#define 		MODULE_DESC		"Modname(%d) %63s : level[%d]\n"
 
 /** Input variant with width-limited %19s to prevent buffer overflow on read. */
 #define 		MODULE_DESC_IN	"Modname(%d) %63s : level[%d]\n"
