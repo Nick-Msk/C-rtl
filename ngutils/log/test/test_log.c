@@ -360,7 +360,6 @@ Test(log, modsave_writes_file) {
 
 Test(log, mkdir_creates) {
     char path[256];
-    test_tmpname(path, sizeof path, "test_log_mkdir", NULL, "tmp");
     /* make a directory path under /tmp */
     snprintf(path, sizeof path, "/tmp/test_log_mkdir_%d", (int)getpid());
     remove(path);   /* in case */
