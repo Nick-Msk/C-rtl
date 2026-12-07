@@ -13,7 +13,6 @@ import sys
 from pathlib import Path
 
 import db
-import emulate
 import llm
 from common import ROOT
 from gitutil import blob_text, commit_one_fix
@@ -77,9 +76,7 @@ def _retry_model(args, ctx: dict) -> str | None:
     if m and m != "(cached)":
         ctx["retry_model"] = m
         return m
-    if emulate.enabled():
-        ctx["retry_model"] = None
-        return None
+    
     try:
         llm.check_health(args.base_url)
         m = llm.resolve_model(args.base_url, args.model)

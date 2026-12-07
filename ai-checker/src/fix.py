@@ -28,7 +28,6 @@ from pathlib import Path
 
 import db
 import db_status
-import emulate
 import llm
 from common import (
     DEFAULT_LIMIT,
@@ -810,13 +809,6 @@ def _ask_classifier(finding: dict,
                     ctx: dict):
     """Return (verdict_dict, None) or (None, error_string)."""
 
-    if emulate.enabled():
-        try:
-            return emulate.classifier_verdict(project.name,
-                                              finding["id"]), None
-        except emulate.MissingFixture as exc:
-            return None, str(exc)
-
     chunk_usage: dict = {}
 
     system = classify_system(ctx)
@@ -1532,11 +1524,9 @@ def _run(args, jobs: list[tuple[str, Path, Path]]) -> tuple[int, dict]:
         print(f"[ai-fixer] runid={runid} ({label})", file=sys.stderr)
 
         if needs_llm and state["model"] is None:
-            if emulate.enabled():
-                state["model"] = "emulated"
-            else:
-                llm.check_health(args.base_url)
-                state["model"] = llm.resolve_model(args.base_url, args.model)
+            
+            llm.check_health(args.base_url)
+            state["model"] = llm.resolve_model(args.base_url, args.model)
             print(f"[ai-fixer] endpoint={args.base_url} "
                   f"model={state['model']}", file=sys.stderr)
         db.llmrun_set_model(runid, state["model"] or "(cached)")

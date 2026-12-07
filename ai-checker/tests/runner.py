@@ -23,6 +23,8 @@ from datetime import datetime
 from pathlib import Path
 
 import db
+import db_testparams
+import llm_stub
 
 TOOL = Path(__file__).resolve().parent.parent
 TESTS = TOOL / "tests"
@@ -45,6 +47,20 @@ PROD = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"],
                            cwd=TOOL, text=True, capture_output=True,
                            check=True).stdout.strip())
 
+
+def _bootstrap_params(stub_url: str) -> None:
+    """runner IS the bootstrap: MAIN test.* -> TEST db ordinary params."""
+    real = str(db.get_param("track", "gitea_repo", ""))
+    for (mod, name), (src, literal) in db_testparams.OVERRIDES.items():
+        val = str(db.get_param("test", src, literal)) if src else literal
+        if (mod, name) == ("llm", "url"):
+            val = stub_url
+        if (mod, name) == ("track", "gitea_repo") and (not val or val == real):
+            raise AssertionError(
+                f"test.track_repo={val!r} must differ from track.gitea_repo={real!r}")
+        db.test_set_param(mod, name, val)
+    with db.connect_test() as con:
+        con.execute("UPDATE trackers SET enabled = (tracker = 'gitea')")
 
 def _git(cwd: Path, *args: str) -> str:
     r = subprocess.run(["git", *args], check=False, cwd=cwd,
@@ -184,14 +200,6 @@ def _reset_case(name: str) -> None:
         con.execute("DELETE FROM report WHERE project = ?", (name,))
 
 
-def _install_report(name: str) -> None:    
-    body = (_p("fixtures") / name / db.test_fixture("report")).read_text("utf-8")
-    d = OUT / name
-    d.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    (d / f"{ts}_{name}.md").write_text(body, encoding="utf-8")
-
-
 def _eval(expr: str, name: str, journal: Path) -> tuple[bool, str]:
     expr = expr.format(name=name)
     parts = expr.split()
@@ -291,15 +299,23 @@ def run_case(row: dict) -> None:
     before = _fingerprint()
     name = row["name"]
     _reset_case(name)
-    _install_report(name)
     journal = TESTS / "artifacts" / f"{name}.jsonl"
     journal.parent.mkdir(parents=True, exist_ok=True)
     journal.unlink(missing_ok=True)
-    db.test_set_param("test", "journal", str(journal))
-    env = _child_env()
-    for reply in db.test_replies(row["category"]):
-        exec_step(row, reply, name, journal, env)
-    _verdict(row, name)
+
+    srv, url = llm_stub.serve(_p("fixtures"), journal,
+                              {"report": db.test_fixture("report"),
+                               "classifier": db.test_fixture("classifier")})
+    try:
+        _bootstrap_params(url)
+        env = _child_env()
+        for reply in db.test_replies(row["category"]):
+            exec_step(row, reply, name, journal, env)
+        _verdict(row, name)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
     after = _fingerprint()
     if after != before:
         raise AssertionError(f"MAIN REPO TOUCHED:\n{before}\n---\n{after}")

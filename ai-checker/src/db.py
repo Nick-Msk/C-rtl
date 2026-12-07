@@ -75,10 +75,10 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("test", "projects"):               "tests/projects",
     ("test", "fixtures"):               "tests/fixtures",
     ("test", "journal"):                "tests/artifacts/emulate.jsonl",
+    ("test", "track_repo"):             "test-sandbox",
+    ("test", "verify_targets"):         "all-{project},run-{project}",
     ("test", "report_fixture"):         "check.md",
     ("test", "classifier_fixture"):     "classifier.json",
-    ("test", "track_repo"):             "test-sandbox",
-    ("test", "emulate"):                False,
 }
 
 
@@ -251,24 +251,27 @@ TESTCASES_META: dict[int, tuple[str, str, str, int]] = {
 }
 
 # replyid -> (category, seq, target, descr)
-TESTREPLIES_META: dict[int, tuple[str, int, str, str]] = {
-    1: ("simulation", 1, "ai-fix-{name}",        "classify (emulated)"),
-    2: ("simulation", 2, "ai-fix-commit-{name}", "commit cached proposals"),
-    3: ("simulation", 3, "ai-merge-{name}",      "merge into sandbox master"),
+TESTREPLIES_META = {
+    1: ("simulation", 1, "ai-check-{name}",       "review + autoupload tickets"),
+    2: ("simulation", 2, "ai-fix-{name}",         "classify"),
+    3: ("simulation", 3, "ai-fix-commit-{name}",  "commit cached proposals"),
+    4: ("simulation", 4, "ai-merge-{name}",       "merge into sandbox master"),
 }
 # (case, replyid, seq, expected_result, descr)
-TEST_EXPECTED: list[tuple[int, int, int, str, str]] = [
-    (1, 1, 1, "status 1/1 = proposed-to-fix", "local proposal cached"),
-    (1, 1, 2, "status 1/2 = analyze-by-dev", "non-local verdict"),
-    (1, 1, 3, "status 1/1001 = no-action", "not-a-defect verdict"),
-    (1, 1, 4, "calls classify = 3", "one emulated call per finding"),
-    (1, 2, 1, "status 1/1 = fixed", "commit landed on fix branch"),
-    (1, 2, 2, "calls classify = 3", "commit must not call the LLM"),
-    (1, 2, 3, "branch ai-checker-{name}-* count = 1", "one fix branch"),
-    (1, 3, 1, "status 1/1 = merged", "merge recorded"),
-    (1, 3, 2, "master contains Check fopen result in parse_int", "subject on master"),
-    (1, 3, 3, "branch ai-checker-{name}-* count = 0", "branch deleted after merge"),
-    (1, 3, 4, "file {name}/src/main.c contains if (!f)", "patch really in tree"),
+TEST_EXPECTED = [
+    (1, 1, 1, "remote count = 3", "check autoupload created live tickets"),
+    (1, 1, 2, "status 1/1 = added", "ingested, not triaged"),
+    (1, 2, 1, "status 1/1 = proposed-to-fix", "local proposal cached"),
+    (1, 2, 2, "status 1/2 = analyze-by-dev", "non-local verdict"),
+    (1, 2, 3, "status 1/1001 = no-action", "not-a-defect verdict"),
+    (1, 2, 4, "calls classify = 3", "one stub call per finding"),
+    (1, 3, 1, "status 1/1 = fixed", "commit landed"),
+    (1, 3, 2, "branch ai-checker-{name}-* count = 1", "one fix branch"),
+    (1, 4, 1, "status 1/1 = merged", "merge recorded"),
+    (1, 4, 2, "master contains Check fopen result in parse_int", "subject on master"),
+    (1, 4, 3, "branch ai-checker-{name}-* count = 0", "branch deleted"),
+    (1, 4, 4, "file {name}/src/main.c contains if (!f)", "patch in tree"),
+    (1, 4, 5, "remote status 1/1 = closed", "merged ticket closed"),
 ]
 
         
@@ -1825,8 +1828,12 @@ def ensure_test_db() -> Path:
     so test tickets can never reach the real repo."""
     path = _test_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+
+    import db_testparams
     carried = [(r["module"], r["name"], r["value"])
-               for r in all_params() if r["module"] in ("test", "track")]
+               for r in all_params()
+               if r["module"] in db_testparams.CARRY_MODULES]
+    
     sandbox = str(get_param("test", "track_repo",
                             DEFAULTS[("test", "track_repo")]))
     real = str(get_param("track", "gitea_repo", ""))
