@@ -230,6 +230,46 @@ class GiteaTracker(Tracker):
         _, err = post_json(f"{base}/issues/{link['remote_id']}/comments",
                            {"body": comment}, hdr)
         return err
+
+    def ensure_repo(self) -> str | None:
+        import json as _json
+        import urllib.error
+        import urllib.request
+        link = str(db.get_param("track", "gitea_link", "")).rstrip("/")
+        owner = str(db.get_param("track", "gitea_owner", ""))
+        repo = str(db.get_param("track", "gitea_repo", ""))
+        token = str(db.get_param("track", "gitea_token", ""))
+        if not (link and owner and repo and token):
+            return "gitea link/owner/repo/token not set"
+        hdr = {"Authorization": f"token {token}",
+               "Content-Type": "application/json"}
+
+        def req(method: str, url: str, payload=None):
+            data = _json.dumps(payload).encode() if payload is not None else None
+            r = urllib.request.Request(url, data=data, headers=hdr, method=method)
+            try:
+                with urllib.request.urlopen(r, timeout=10) as resp:
+                    return resp.status, resp.read().decode()
+            except urllib.error.HTTPError as e:
+                return e.code, e.read().decode()
+            except OSError as e:
+                return 0, str(e)
+
+        code, _ = req("GET", f"{link}/api/v1/repos/{owner}/{repo}")
+        if code == 200:
+            return None                      # exists — idempotent no-op
+        payload = {"name": repo, "private": True, "auto_init": False}
+        code, body = req("POST", f"{link}/api/v1/user/repos", payload)
+        if code in (200, 201):
+            return None
+        if "write:repository" in body:
+            # token carries write:admin but not write:repository
+            code, body = req("POST",
+                             f"{link}/api/v1/admin/users/{owner}/repos",
+                             payload)
+            if code in (200, 201):
+                return None
+        return f"HTTP {code}: {body[:200]}"
     
 
 def tracker() -> Tracker:

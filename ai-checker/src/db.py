@@ -1862,6 +1862,20 @@ def ensure_test_db() -> Path:
 
 
 @contextmanager
+def use_test_db():
+    """Point ALL db consumers (tracker backends included) at the test
+    DB for the duration of the block. Runner-side bootstrap needs it:
+    it reads MAIN for test.* but must act on TEST params."""
+    global DB_PATH
+    old = DB_PATH
+    DB_PATH = _test_db_path()
+    try:
+        yield
+    finally:
+        DB_PATH = old
+
+
+@contextmanager
 def connect_test():
     con = sqlite3.connect(_test_db_path())
     con.row_factory = sqlite3.Row

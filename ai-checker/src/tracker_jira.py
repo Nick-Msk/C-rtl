@@ -185,5 +185,12 @@ class JiraTracker(Tracker):
             {"body": comment}, hdr)
         return err
 
+    def ensure_repo(self) -> str | None:
+        if self.api == "plain":
+            return None                       # json-server: no projects
+        key = str(db.get_param("track", "jira_project", ""))
+        return (f"Jira REST: ensure not implemented; "
+                f"create project {key!r} manually once")
+
 def tracker() -> Tracker:
     return JiraTracker()

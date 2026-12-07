@@ -157,17 +157,17 @@ def _baseline_files() -> list[str]:
     return tracked
 
 
-def init() -> None:
-    _wipe_sandbox()
-    names = _install_projects()
-    _git_baseline(names)
-    _seed_sandbox_db()
-    tracked = _baseline_files()
+# def init() -> None:
+#     _wipe_sandbox()
+#     names = _install_projects()
+#     _git_baseline(names)
+#     _seed_sandbox_db()
+#     tracked = _baseline_files()
     
-    print(f"[selftest] init: repo={REPO} db={TESTDB} "
-          f"projects={','.join(names)}")
-    print(f"[selftest] baseline: {len(tracked)} file(s): "
-          f"{', '.join(tracked)}")
+#     print(f"[selftest] init: repo={REPO} db={TESTDB} "
+#           f"projects={','.join(names)}")
+#     print(f"[selftest] baseline: {len(tracked)} file(s): "
+#           f"{', '.join(tracked)}")
 
 
 def _child_env() -> dict:
@@ -340,6 +340,27 @@ def run_case(row: dict) -> None:
     if after != before:
         raise AssertionError(f"MAIN REPO TOUCHED:\n{before}\n---\n{after}")
     print(f"[selftest] case {row['id']} {name}: OK")
+
+def _ensure_tracker() -> None:
+    import tracker_common
+    with db.use_test_db():
+        if not tracker_common.ensure_tracker_repo():
+            raise AssertionError("init: tracker repo not ready "
+                                 "(see [tracker] message above)")
+
+
+def init() -> None:
+    _wipe_sandbox()
+    names = _install_projects()
+    _git_baseline(names)
+    _seed_sandbox_db()
+    _ensure_tracker()
+    tracked = _baseline_files()
+    
+    print(f"[selftest] init: repo={REPO} db={TESTDB} "
+          f"projects={','.join(names)}")
+    print(f"[selftest] baseline: {len(tracked)} file(s): "
+          f"{', '.join(tracked)}")
 
 
 def main() -> int:

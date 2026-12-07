@@ -95,6 +95,12 @@ class Tracker:
         """Reopen a closed ticket and append `comment`."""
         raise NotImplementedError
 
+    def ensure_repo(self) -> str | None:
+        """Create the configured repo/project if missing; None when it
+        exists or was created. Never deletes. Backends without a repo
+        concept return None."""
+        raise NotImplementedError
+
 def _request(method: str, url: str, payload: dict | None,
              headers: dict | None = None, timeout: int = 15) -> tuple[object, str]:
     hdr = {"Accept": "application/json"}
@@ -401,6 +407,35 @@ def close_merged_ticket(issue_id: int, comment: str, *,
     db.mark_remote_closed(issue_id, name, be.closed_status)
     print(f"[tracker] {'already closed' if was_closed else 'CLOSED'} "
           f"{name}:{link['remote_id']} ({label})")
+    return True
+
+
+def ensure_tracker_repo() -> bool:
+    """Make the configured destination exist (bootstrap helper).
+    Backend/params come from the CURRENT db like every tracker call —
+    no test knowledge here."""
+    mode = str(db.get_param("track", "mode", "off")).strip().lower()
+    if mode not in ("dry", "live"):
+        return False
+    name = str(db.get_param("track", "backend", "gitea"))
+    try:
+        be = load(name)
+    except (ImportError, AttributeError) as exc:
+        print(f"[tracker] unknown backend {name!r}: {exc}", file=sys.stderr)
+        return False
+    err = be.configure()
+    if err:
+        print(f"[tracker] {name}: {err}", file=sys.stderr)
+        return False
+    if mode == "dry" or be.force_dry():
+        print(f"[tracker] WOULD ENSURE repo ({name})")
+        return True
+    err = be.ensure_repo()
+    if err:
+        print(f"[tracker] FAILED ensure repo ({name}): {err}",
+            file=sys.stderr)
+        return False
+    print(f"[tracker] repo ready ({name})")
     return True
 
 
