@@ -632,7 +632,10 @@ log_mkdir(const char *dir)
         return false;
     if (mkdir(dir, 0755) == 0)
         return true;
-    return errno == EEXIST;
+    if (errno != EEXIST)
+        return false;
+    struct stat st;
+    return stat(dir, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
 bool
