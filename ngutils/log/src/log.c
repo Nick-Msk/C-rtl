@@ -928,7 +928,9 @@ log_numbers(LogAction            act,
 		else
 			putc(c, g_logfile);
 	}
-	putc('\n', g_logfile);
-	fflush(g_logfile);
+	if (fputc('\n', g_logfile) == EOF)
+		return -1;
+	if (fflush(g_logfile) != 0)
+		return -1;
 	return sz + 1;
 }
