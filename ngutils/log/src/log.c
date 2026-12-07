@@ -284,11 +284,9 @@ log_preambule(
 	if (!filename) filename = "";
 	int modlevel = getlevel(modname);
 	if (modlevel < 0) {
-		fprintf(stderr, "Mod %s NOT FOUND!!!\n", modname);
 		return false;
 	}
 	if (modlevel < msglevel) {
-		fprintf(stderr, "Mod %s level too low\n", modname);
 		return false;
 	}
 
