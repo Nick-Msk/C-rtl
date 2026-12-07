@@ -3,6 +3,7 @@
 #include "log.h"
 #include "test_common.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -438,4 +439,183 @@ Test(log, init_uniq_creates_pid_named_file) {
 
     remove(path);
     rmdir(dir);
+}
+
+/* -------------------------------------------------------------------------
+ * Persistence: log_modsave / log_modload round-trip
+ * ------------------------------------------------------------------------- */
+
+Test(log, modsave_modload_roundtrip) {
+    LogModlevel mods[] = {
+        { .module = "alpha", .level = LOGALL },
+        { .module = "",      .level = _LOGSTOP }
+    };
+    cr_assert(log_modinit(mods));
+
+    char path[256];
+    snprintf(path, sizeof(path), "/tmp/ngutils_mods_rt_%d.txt", (int)getpid());
+    remove(path);
+
+    cr_assert(log_modsave(path));
+    cr_assert(log_modload(path));
+
+    cr_assert(log_init(log_path, false, LOG_FORMAT_ALL));
+
+    log_msg(LOG_MSG | LOG_SIMPLE | LOG_NOPREAMBULE, 0, LOGALL,
+            "alpha", __FILE__, __func__, __LINE__, "visible");
+    log_close();
+
+    cr_assert_eq(slurp(log_path), 8);
+    cr_assert_str_eq(out_buf, "visible\n");
+
+    remove(path);
+}
+
+Test(log, modload_missing_file_fails) {
+    char path[256];
+    snprintf(path, sizeof(path), "/tmp/ngutils_mods_absent_%d.txt", (int)getpid());
+    remove(path);
+
+    int saved = test_mute_stderr();
+    cr_assert_not(log_modload(path));
+    test_restore_stderr(saved);
+}
+
+/* -------------------------------------------------------------------------
+ * Module level thresholds: LOGWARN / LOGERR
+ * ------------------------------------------------------------------------- */
+
+Test(log, module_level_warn_suppresses_logall_message) {
+    LogModlevel mods[] = {
+        { .module = "w", .level = LOGWARN },
+        { .module = "",  .level = _LOGSTOP }
+    };
+    cr_assert(log_modinit(mods));
+    cr_assert(log_init(log_path, false, LOG_FORMAT_ALL));
+
+    int saved = test_mute_stderr();
+    log_msg(LOG_MSG | LOG_SIMPLE | LOG_NOPREAMBULE, 0, LOGALL,
+            "w", __FILE__, __func__, __LINE__, "hidden");
+    test_restore_stderr(saved);
+    log_close();
+
+    cr_assert_eq(slurp(log_path), 0);
+}
+
+Test(log, module_level_err_suppresses_warn_message) {
+    LogModlevel mods[] = {
+        { .module = "e", .level = LOGERR },
+        { .module = "",  .level = _LOGSTOP }
+    };
+    cr_assert(log_modinit(mods));
+    cr_assert(log_init(log_path, false, LOG_FORMAT_ALL));
+
+    int saved = test_mute_stderr();
+    log_msg(LOG_MSG | LOG_SIMPLE | LOG_NOPREAMBULE, 0, LOGWARN,
+            "e", __FILE__, __func__, __LINE__, "hidden");
+    test_restore_stderr(saved);
+    log_close();
+
+    cr_assert_eq(slurp(log_path), 0);
+}
+
+Test(log, module_level_matches_message_level_emits) {
+    LogModlevel mods[] = {
+        { .module = "w", .level = LOGWARN },
+        { .module = "",  .level = _LOGSTOP }
+    };
+    cr_assert(log_modinit(mods));
+    cr_assert(log_init(log_path, false, LOG_FORMAT_ALL));
+
+    log_msg(LOG_MSG | LOG_SIMPLE | LOG_NOPREAMBULE, 0, LOGWARN,
+            "w", __FILE__, __func__, __LINE__, "seen");
+    log_close();
+
+    cr_assert_eq(slurp(log_path), 5);
+    cr_assert_str_eq(out_buf, "seen\n");
+}
+
+/* -------------------------------------------------------------------------
+ * log_numbers
+ * ------------------------------------------------------------------------- */
+
+Test(log, numbers_reports_bytes_written) {
+    cr_assert(log_init(log_path, false, LOG_FORMAT_ALL));
+
+    static const char bytes[] = { 0x00, 0x0f, 0xff };
+    int r = log_numbers(LOG_MSG | LOG_SIMPLE | LOG_NOPREAMBULE, 0, LOGALL,
+                        DEFAULT_MOD, __FILE__, __func__, __LINE__,
+                        bytes, (int)sizeof(bytes));
+
+    cr_assert_eq(r, (int)sizeof(bytes) + 1);
+    log_close();
+
+    cr_assert_gt(slurp(log_path), 0);
+}
+
+Test(log, numbers_zero_size_is_reported) {
+    cr_assert(log_init(log_path, false, LOG_FORMAT_ALL));
+
+    int r = log_numbers(LOG_MSG | LOG_SIMPLE | LOG_NOPREAMBULE, 0, LOGALL,
+                        DEFAULT_MOD, __FILE__, __func__, __LINE__, "", 0);
+
+    cr_assert_geq(r, 0);
+    log_close();
+}
+
+/* -------------------------------------------------------------------------
+ * log_msg_ap
+ * ------------------------------------------------------------------------- */
+
+static int ap_log(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int r = log_msg_ap(LOG_MSG | LOG_SIMPLE | LOG_NOPREAMBULE, 0, LOGALL,
+                       DEFAULT_MOD, __FILE__, __func__, __LINE__, fmt, ap);
+    va_end(ap);
+    return r;
+}
+
+Test(log, msg_ap_emits_message) {
+    cr_assert(log_init(log_path, false, LOG_FORMAT_ALL));
+
+    cr_assert_eq(ap_log("hello %s", "world"), 0);
+    log_close();
+
+    cr_assert_eq(slurp(log_path), 12);
+    cr_assert_str_eq(out_buf, "hello world\n");
+}
+
+Test(log, msg_ap_suppressed_module_writes_nothing) {
+    LogModlevel mods[] = {
+        { .module = "known", .level = LOGALL },
+        { .module = "",      .level = _LOGSTOP }
+    };
+    cr_assert(log_modinit(mods));
+    cr_assert(log_init(log_path, false, LOG_FORMAT_ALL));
+
+    int saved = test_mute_stderr();
+    cr_assert_eq(ap_log("hidden %s", "x"), 0);
+    test_restore_stderr(saved);
+    log_close();
+
+    cr_assert_eq(slurp(log_path), 0);
+}
+
+/* -------------------------------------------------------------------------
+ * log_init_bypid argument handling
+ * ------------------------------------------------------------------------- */
+
+Test(log, init_bypid_null_base_uses_cwd) {
+    char prefix[256];
+    snprintf(prefix, sizeof prefix, "test_log_bypid_%d", (int)getpid());
+
+    cr_assert(log_init_bypid(NULL, prefix, false, LOG_FORMAT_EMPTY));
+    cr_assert(log_isinit());
+    log_close();
+
+    char path[300];
+    snprintf(path, sizeof path, "%s_%d.log", prefix, (int)getpid());
+    cr_assert_eq(access(path, F_OK), 0);
+    remove(path);
 }
