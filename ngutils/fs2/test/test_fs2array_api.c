@@ -813,7 +813,7 @@ Test(fs2_array_api, compact_packs_live_to_front) {
     fs2arr_compact(&a);
 
     CHECK_EQ  ("hwm",   3, a.hwm);          
-    CHECK_EQ  ("size",  a.size, a.size);
+    CHECK_GE  ("size",  a.size, 3);
     CHECK_EQ  ("count", 3, a.count);
 
     /* [A, C, E, hole, hole] — stable order preserved */
