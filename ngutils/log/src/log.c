@@ -545,7 +545,7 @@ log_modload(const char *name)
 		int	lv, idx;
 		if (fscanf(f, MODULE_DESC_IN, &idx, g_modules[i].module, &lv) < 3 || idx != i || lv > (int)LOGALL || lv < (int)LOGOFF)
 		{
-			fprintf(stderr, "Wrong input in line %d (by pattern [%s])\n", i + 1, MODULE_DESC);
+			fprintf(stderr, "Wrong input in line %d (by pattern [%s])\n", i + 1, MODULE_DESC_IN);
 			fclose(f);
 			log_modclear();
 			return false;
