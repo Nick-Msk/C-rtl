@@ -1021,7 +1021,7 @@ Test(fs2_array, push_bp_null_src_returns_null) {
 
     ptrdiff_t slot = fs2arr_push_dp(&a, &p);
 
-    CHECK_LE("stot less than 0",   slot, 0);
+    CHECK_LE("slot less than 0",   slot, 0);
     CHECK_EQ   ("hwm unchanged",   0, a.hwm);
     CHECK_EQ   ("count unchanged", 0, a.count);
 
