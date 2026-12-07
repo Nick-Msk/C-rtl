@@ -5006,7 +5006,7 @@ Test(fs2_api_modificators, concatall_fs2empty_dst_builds_string) {
 }
 
 /* fs2_cat self-cat now legitimate */
-Test(fs2_api, cat_self_doubles) {
+Test(fs2_api_modificators, cat_self_doubles) {
     __fs2_checkreset();
     fs2 a = fs2_fromstr("abc");
     fs2_cat(&a, &a);
@@ -5017,7 +5017,7 @@ Test(fs2_api, cat_self_doubles) {
     assert_balanced();
 }
 
-Test(fs2_api, cat_self_empty_noop) {
+Test(fs2_api_modificators, cat_self_empty_noop) {
     __fs2_checkreset();
     fs2 a = FS2EMPTY;
     fs2_cat(&a, &a);
@@ -5028,7 +5028,7 @@ Test(fs2_api, cat_self_empty_noop) {
 __attribute__((noinline))
 static fs2 *__test_alias(fs2 *p) { return p; }
 
-Test(fs2_api, concatall_delim_eq_dst_raise) {
+Test(fs2_api_modificators, concatall_delim_eq_dst_raise) {
     __fs2_checkreset();
     err_resetenv();
 
@@ -5054,7 +5054,7 @@ Test(fs2_api, concatall_delim_eq_dst_raise) {
     assert_balanced();
 }
 
-Test(fs2_api, concatall_src_aliases_dst_raise) {
+Test(fs2_api_modificators, concatall_src_aliases_dst_raise) {
     __fs2_checkreset();
     err_resetenv();
 
@@ -5270,7 +5270,7 @@ Test(fs2_api_modificators, concatall_local_dst) {
     assert_balanced();
 }
 
-Test(fs2_api, concatall_src0_alias_raises) {
+Test(fs2_api_modificators, concatall_src0_alias_raises) {
     __fs2_checkreset();
     err_resetenv();
     fs2 dst = fs2_fromstr("a");
@@ -5285,7 +5285,7 @@ Test(fs2_api, concatall_src0_alias_raises) {
 }
 
 /* The "double, then continue" pattern — via explicit fs2_cat, no aliasing */
-Test(fs2_api, concatall_double_via_explicit_cat) {
+Test(fs2_api_modificators, concatall_double_via_explicit_cat) {
     __fs2_checkreset();
     fs2 dst = fs2_fromstr("a");
     fs2 b   = fs2_fromstr("b");
@@ -5297,7 +5297,7 @@ Test(fs2_api, concatall_double_via_explicit_cat) {
 }
 
 /* src[0] == dst with delim — current behavior is garbage, must be rejected */
-Test(fs2_api, concatall_src0_alias_with_delim_raises) {
+Test(fs2_api_modificators, concatall_src0_alias_with_delim_raises) {
     __fs2_checkreset();
     err_resetenv();
     fs2 dst = fs2_fromstr("a");
