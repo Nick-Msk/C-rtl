@@ -864,7 +864,7 @@ log_msg(LogAction            act,
  * @param funcname  `__func__`.
  * @param lineno    `__LINE__`.
  * @param msg       printf format string (may be NULL).
- * "@param ap        Pre-started va_list; caller is responsible for va_end().
+ * @param ap        Pre-started va_list; caller is responsible for va_end().
  * @return Current g_offset on success, -1 on failure.
  */
 int
