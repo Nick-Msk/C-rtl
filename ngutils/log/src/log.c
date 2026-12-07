@@ -406,8 +406,13 @@ log_modinit(const LogModlevel *modlist)
 		return true;
 
 	// determine size (bounded to prevent OOB if sentinel is missing)
-	while (cnt < LOG_MAXMODS && modlist[cnt].level >= 0)
+	while (cnt < LOG_MAXMODS && modlist[cnt].level >= 0) {
+		if (!modlist[cnt].module[0]) {
+			fprintf(out, "Empty module name in module list\n");
+			return false;
+		}
 		cnt++;
+	}
 
 	if (cnt == 0 || cnt >= LOG_MAXMODS)	// invalid: empty or no sentinel found
 		return false;
