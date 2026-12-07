@@ -410,7 +410,7 @@ log_modinit(const LogModlevel *modlist)
 
 	if (g_modules != &def_mod)
 	{
-		fprintf(out, "Modules are already loaded, run log_modclear before");
+		fprintf(out, "Modules are already loaded, run log_modclear before\n");
 		return false;
 	}
 
