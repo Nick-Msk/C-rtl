@@ -114,21 +114,57 @@ STATUS_STALE        = "stale"
 STATUS_NO_ACTION    = "no-action"
 STATUS_SUPPRESSED   = "suppressed"
 STATUS_MERGED       = "merged"
+STATUS_LLM_ERROR    = "llm-error"
 
 # name -> (descr, terminal). Insertion order = column order in status.py.
 # descr is code-owned documentation (refreshed on every seed).
 # terminal is DB-owned policy: edit it in the DB, seeding never resets it.
 STATUSES_META: dict[str, tuple[str, bool, bool]] = {
-    STATUS_ADDED:      ("found by ai-review, not triaged yet",          False, False),
-    STATUS_PROPOSED:   ("validated local patch cached, not committed",  False, False),
-    STATUS_ANALYZE:    ("non-local change, needs a human",              False, True),
-    STATUS_FIXED:      ("committed to a fix branch, awaiting merge",    False, True),
-    STATUS_MERGED:     ("patch merged into the base branch",            True,  True),
-    STATUS_REJECTED:   ("rejected by a human",                          True,  True),
-    STATUS_FAILED:     ("LLM/validation/commit failed",                 True,  True),
-    STATUS_STALE:      ("superseded by a newer project report",         True,  True),
-    STATUS_NO_ACTION:  ("classifier verified: not a defect",            True,  True),
-    STATUS_SUPPRESSED: ("matches an earlier rejected/no-action finding",True,  True),
+    STATUS_ADDED:      (
+        "found by ai-review, not triaged yet",          
+        False, 
+        False),
+    STATUS_PROPOSED:   (
+        "validated local patch cached, not committed",  
+        False, 
+        False),
+    STATUS_ANALYZE:    (
+        "non-local change, needs a human",              
+        False, 
+        True),
+    STATUS_FIXED:      (
+        "committed to a fix branch, awaiting merge",    
+        False, 
+        True),
+    STATUS_MERGED:     (
+        "patch merged into the base branch",            
+        True,  
+        True),
+    STATUS_REJECTED:   (
+        "rejected by a human",                          
+        True,  
+        True),
+    STATUS_FAILED:     (
+        "LLM/validation/commit failed",                 
+        True,  
+        True),
+    STATUS_STALE:      (
+        "superseded by a newer project report",         
+        True,  
+        True),
+    STATUS_NO_ACTION:  (
+        "classifier verified: not a defect",            
+        True,  
+        True),
+    STATUS_SUPPRESSED: (
+        "matches an earlier rejected/no-action finding",
+        True,  
+        True),
+    STATUS_LLM_ERROR:  (
+        "LLM/network error during classification; rerun ai-fix to retry",
+        False,   # не терминальный — можно переоткрыть / перепробовать
+        False,   # не resolved — стоит в eligible для classify
+),
 }
 STATUSES = set(STATUSES_META)      # argparse choices, update_issue_status
 
@@ -153,6 +189,10 @@ STATUS_PROPOSALS = {
     "rejected":
         "Reopen: make ai-reopen-<project> FIXLIST=<keys>",
     "added": "", "merged": "", "suppressed": "", "stale": "",
+    "llm-error":
+        "Retry: make ai-fix-<project>  (retries all eligible findings); "
+        "retry specific: make ai-fix-<project> FIXLIST=<keys>; "
+        "give up: make ai-reject-<project> FIXLIST=<keys>",
 }
 
 TRACKER_MAP: dict[tuple[str, str], str] = {
@@ -163,7 +203,7 @@ TRACKER_MAP: dict[tuple[str, str], str] = {
     ("jira", STATUS_MERGED):     "Done",
     ("jira", STATUS_REJECTED):   "Done",
     ("jira", STATUS_NO_ACTION):  "Done",
-    ("jira", STATUS_FAILED):     "To Do",
+    ("jira", STATUS_LLM_ERROR):  "To Do",
     ("jira", STATUS_STALE):      "Done",
     ("jira", STATUS_SUPPRESSED): "Done",
     ("gitea", STATUS_ADDED):     "open",
@@ -173,7 +213,7 @@ TRACKER_MAP: dict[tuple[str, str], str] = {
     ("gitea", STATUS_MERGED):    "closed",
     ("gitea", STATUS_REJECTED):  "closed",
     ("gitea", STATUS_NO_ACTION): "closed",
-    ("gitea", STATUS_FAILED):    "open",
+    ("gitea", STATUS_LLM_ERROR): "open",
     ("gitea", STATUS_STALE):     "closed",
     ("gitea", STATUS_SUPPRESSED): "closed",
 }
@@ -1075,6 +1115,7 @@ def seed_defaults() -> None:
     if errors:
         for e in errors:
             print(f"[ai-checker] warn: {e}", file=sys.stderr)
+
 
 def _seed_all(con: sqlite3.Connection) -> None:
     _seed_statuses(con)

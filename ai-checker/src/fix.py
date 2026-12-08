@@ -718,15 +718,28 @@ def _snippet_mismatch_detail(old: str, blob: str) -> str:
     return ("all lines exist individually but not consecutively "
             "(order or interleaved lines differ)")
 
-def _classify_with_llm(finding, full_key, project, report_path, files,
-                       args, model, ctx, needs_review, skipped):
+def _classify_with_llm(finding, 
+                       full_key, 
+                       project, 
+                       report_path, 
+                       files,
+                       args, 
+                       model, 
+                       ctx, 
+                       needs_review, 
+                       skipped):
     actor = (db_status.ACT_PROPOSE if ctx.get("propose")
              else db_status.ACT_CLASSIFY)
     verdict, err = _ask_classifier(finding, project, files, args, model, ctx)
     if err is not None:
         print(f"  SKIP: {err}")
         skipped.append(f"{full_key}: {err}")
-        _db_set(report_path, finding, db.STATUS_FAILED, actor=actor, reason=err)
+        # LLM/network errors -> llm-error (retryable); bad JSON -> failed (model responded but crooked)
+        # this is very simple check, probaly it need to be more complicated
+        if err.startswith("LLM: "):
+            _db_set(report_path, finding, db.STATUS_LLM_ERROR, actor=actor, reason=err)
+        else:
+            _db_set(report_path, finding, db.STATUS_FAILED, actor=actor, reason=err)
         return None
     cls = verdict.get("class", "needs_review")
     reason = verdict.get("reason", "")

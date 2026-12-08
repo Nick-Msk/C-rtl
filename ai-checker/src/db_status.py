@@ -22,6 +22,7 @@ ACT_CARRY    = "carry"
 ACT_STALE    = "stale"
 ACT_DECIDE   = "decide"
 
+
 # name -> descr (какой python-метод / шаг это делает)
 ACTORS: dict[str, str] = {
     ACT_CLASSIFY: "fix.py _classify_with_llm: dry-run классификация находки",
@@ -37,59 +38,72 @@ ACTORS: dict[str, str] = {
 # (source, actor, target, descr) — descr поясняет суть перехода человеку
 TRANSITIONS: list[tuple[str, str, str, str]] = [
     # classify (dry-run)
-    (db.STATUS_ADDED,    ACT_CLASSIFY,  db.STATUS_PROPOSED,     "validated local patch cached"),
-    (db.STATUS_ADDED,    ACT_CLASSIFY,  db.STATUS_ANALYZE,      "real defect, non-local fix"),
-    (db.STATUS_ADDED,    ACT_CLASSIFY,  db.STATUS_NO_ACTION,    "verified not a defect"),
-    (db.STATUS_ADDED,    ACT_CLASSIFY,  db.STATUS_FAILED,       "LLM/validation error"),
-    (db.STATUS_PROPOSED, ACT_CLASSIFY,  db.STATUS_PROPOSED,     "re-validated cached proposal"),
-    (db.STATUS_PROPOSED, ACT_CLASSIFY,  db.STATUS_ANALYZE,      "refetch -> non-local"),
-    (db.STATUS_PROPOSED, ACT_CLASSIFY,  db.STATUS_NO_ACTION,    "refetch -> not a defect"),
-    (db.STATUS_PROPOSED, ACT_CLASSIFY,  db.STATUS_FAILED,       "cached proposal went stale"),
-    (db.STATUS_FAILED,   ACT_CLASSIFY,  db.STATUS_PROPOSED,     "retry after a transient failure"),
-    (db.STATUS_FAILED,   ACT_CLASSIFY,  db.STATUS_NO_ACTION,    "retry after a transient failure"),
-    (db.STATUS_FAILED,   ACT_CLASSIFY,  db.STATUS_ANALYZE,      "retry after a transient failure"),
+    (db.STATUS_ADDED,       ACT_CLASSIFY,   db.STATUS_PROPOSED,     "validated local patch cached"),
+    (db.STATUS_ADDED,       ACT_CLASSIFY,   db.STATUS_ANALYZE,      "real defect, non-local fix"),
+    (db.STATUS_ADDED,       ACT_CLASSIFY,   db.STATUS_NO_ACTION,    "verified not a defect"),
+    (db.STATUS_ADDED,       ACT_CLASSIFY,   db.STATUS_FAILED,       "LLM/validation error"),
+    (db.STATUS_PROPOSED,    ACT_CLASSIFY,   db.STATUS_PROPOSED,     "re-validated cached proposal"),
+    (db.STATUS_PROPOSED,    ACT_CLASSIFY,   db.STATUS_ANALYZE,      "refetch -> non-local"),
+    (db.STATUS_PROPOSED,    ACT_CLASSIFY,   db.STATUS_NO_ACTION,    "refetch -> not a defect"),
+    (db.STATUS_PROPOSED,    ACT_CLASSIFY,   db.STATUS_FAILED,       "cached proposal went stale"),
+    (db.STATUS_FAILED,      ACT_CLASSIFY,   db.STATUS_PROPOSED,     "retry after a transient failure"),
+    (db.STATUS_FAILED,      ACT_CLASSIFY,   db.STATUS_NO_ACTION,    "retry after a transient failure"),
+    (db.STATUS_FAILED,      ACT_CLASSIFY,   db.STATUS_ANALYZE,      "retry after a transient failure"),
     # commit (apply)
-    (db.STATUS_PROPOSED, ACT_COMMIT,    db.STATUS_FIXED,        "successful commit of a proposal"),
-    (db.STATUS_PROPOSED, ACT_COMMIT,    db.STATUS_FAILED,       "commit failed"),
-    (db.STATUS_FAILED,   ACT_COMMIT,    db.STATUS_FIXED,        "retry commit of a cached proposal after a transient verify failure"),
-    (db.STATUS_FAILED,   ACT_COMMIT,    db.STATUS_FAILED,       "retry commit failed again"),
+    (db.STATUS_PROPOSED,    ACT_COMMIT,     db.STATUS_FIXED,        "successful commit of a proposal"),
+    (db.STATUS_PROPOSED,    ACT_COMMIT,     db.STATUS_FAILED,       "commit failed"),
+    (db.STATUS_FAILED,      ACT_COMMIT,     db.STATUS_FIXED,        "retry commit of a cached proposal after a transient verify failure"),
+    (db.STATUS_FAILED,      ACT_COMMIT,     db.STATUS_FAILED,       "retry commit failed again"),
     # propose (force over refusal) — FIXED достигается шагом commit, не тут
-    (db.STATUS_ANALYZE,   ACT_PROPOSE,  db.STATUS_PROPOSED,     "forced patch for a non-local finding"),
-    (db.STATUS_ANALYZE,   ACT_PROPOSE,  db.STATUS_FAILED,       "forced proposal failed validation"),
-    (db.STATUS_NO_ACTION, ACT_PROPOSE,  db.STATUS_PROPOSED,     "forced patch for a not-a-defect finding"),
-    (db.STATUS_NO_ACTION, ACT_PROPOSE,  db.STATUS_FAILED,       "forced proposal failed validation"),
-    (db.STATUS_FAILED,    ACT_PROPOSE,  db.STATUS_PROPOSED,     "forced failed to reanalyze"),
+    (db.STATUS_ANALYZE,     ACT_PROPOSE,    db.STATUS_PROPOSED,     "forced patch for a non-local finding"),
+    (db.STATUS_ANALYZE,     ACT_PROPOSE,    db.STATUS_FAILED,       "forced proposal failed validation"),
+    (db.STATUS_NO_ACTION,   ACT_PROPOSE,    db.STATUS_PROPOSED,     "forced patch for a not-a-defect finding"),
+    (db.STATUS_NO_ACTION,   ACT_PROPOSE,    db.STATUS_FAILED,       "forced proposal failed validation"),
+    (db.STATUS_FAILED,      ACT_PROPOSE,    db.STATUS_PROPOSED,     "forced failed to reanalyze"),
     # NEW: propose mode can confirm no_action/needs_review after refetch
-    (db.STATUS_FAILED,    ACT_PROPOSE,  db.STATUS_NO_ACTION,     "propose confirmed not a defect"),
-    (db.STATUS_FAILED,    ACT_PROPOSE,  db.STATUS_ANALYZE,       "propose confirmed non-local defect"),
-    (db.STATUS_ANALYZE,   ACT_PROPOSE,  db.STATUS_NO_ACTION,     "propose refetch confirmed not a defect"),
-    (db.STATUS_PROPOSED,  ACT_PROPOSE,  db.STATUS_NO_ACTION,     "propose refetch confirmed not a defect"),
-    (db.STATUS_PROPOSED,  ACT_PROPOSE,  db.STATUS_ANALYZE,       "propose refetch confirmed non-local"),
+    (db.STATUS_FAILED,      ACT_PROPOSE,    db.STATUS_NO_ACTION,     "propose confirmed not a defect"),
+    (db.STATUS_FAILED,      ACT_PROPOSE,    db.STATUS_ANALYZE,       "propose confirmed non-local defect"),
+    (db.STATUS_ANALYZE,     ACT_PROPOSE,    db.STATUS_NO_ACTION,     "propose refetch confirmed not a defect"),
+    (db.STATUS_PROPOSED,    ACT_PROPOSE,    db.STATUS_NO_ACTION,     "propose refetch confirmed not a defect"),
+    (db.STATUS_PROPOSED,    ACT_PROPOSE,    db.STATUS_ANALYZE,       "propose refetch confirmed non-local"),
     # merge
-    (db.STATUS_FIXED, ACT_MERGE,        db.STATUS_MERGED,       "patch merged into base"),
+    (db.STATUS_FIXED, ACT_MERGE,            db.STATUS_MERGED,       "patch merged into base"),
     # reject (origin-agnostic)
-    (db.STATUS_ADDED,     ACT_REJECT,   db.STATUS_REJECTED,     "human rejected"),
-    (db.STATUS_PROPOSED,  ACT_REJECT,   db.STATUS_REJECTED,     "human rejected the proposal"),
-    (db.STATUS_ANALYZE,   ACT_REJECT,   db.STATUS_REJECTED,     "human rejected"),
-    (db.STATUS_FIXED,     ACT_REJECT,   db.STATUS_REJECTED,     "human rejected the committed patch"),
-    (db.STATUS_NO_ACTION, ACT_REJECT,   db.STATUS_REJECTED,     "human rejected"),
-    (db.STATUS_FAILED,    ACT_REJECT,   db.STATUS_REJECTED,     "human closed a failed finding"),
+    (db.STATUS_ADDED,       ACT_REJECT,     db.STATUS_REJECTED,     "human rejected"),
+    (db.STATUS_PROPOSED,    ACT_REJECT,     db.STATUS_REJECTED,     "human rejected the proposal"),
+    (db.STATUS_ANALYZE,     ACT_REJECT,     db.STATUS_REJECTED,     "human rejected"),
+    (db.STATUS_FIXED,       ACT_REJECT,     db.STATUS_REJECTED,     "human rejected the committed patch"),
+    (db.STATUS_NO_ACTION,   ACT_REJECT,     db.STATUS_REJECTED,     "human rejected"),
+    (db.STATUS_FAILED,      ACT_REJECT,     db.STATUS_REJECTED,     "human closed a failed finding"),
     # carry / stale
-    (db.STATUS_ADDED,    ACT_CARRY,     db.STATUS_SUPPRESSED,   "matches an earlier rejected/no-action"),
-    (db.STATUS_ADDED,    ACT_STALE,     db.STATUS_STALE,        "superseded by newer report"),
-    (db.STATUS_PROPOSED, ACT_STALE,     db.STATUS_STALE,        "superseded by newer report"),
+    (db.STATUS_ADDED,       ACT_CARRY,      db.STATUS_SUPPRESSED,   "matches an earlier rejected/no-action"),
+    (db.STATUS_ADDED,       ACT_STALE,      db.STATUS_STALE,        "superseded by newer report"),
+    (db.STATUS_PROPOSED,    ACT_STALE,      db.STATUS_STALE,        "superseded by newer report"),
     # decide
-    (db.STATUS_ADDED,     ACT_DECIDE,   db.STATUS_NO_ACTION,    "human: not a defect"),
-    (db.STATUS_PROPOSED,  ACT_DECIDE,   db.STATUS_NO_ACTION,    "human: not a defect"),
-    (db.STATUS_ANALYZE,   ACT_DECIDE,   db.STATUS_NO_ACTION,    "human: not a defect"),
-    (db.STATUS_FAILED,    ACT_DECIDE,   db.STATUS_NO_ACTION,    "human: not a defect"),
-    (db.STATUS_REJECTED,  ACT_DECIDE,   db.STATUS_ADDED,        "human reopen"),
-    (db.STATUS_NO_ACTION, ACT_DECIDE,   db.STATUS_ADDED,        "human reopen"),
-    (db.STATUS_STALE,     ACT_DECIDE,   db.STATUS_ADDED,        "human reopen"),
-    (db.STATUS_SUPPRESSED,ACT_DECIDE,   db.STATUS_ADDED,        "human reopen"),
-    (db.STATUS_FAILED,    ACT_DECIDE,   db.STATUS_ADDED,        "human reopen"),
+    (db.STATUS_ADDED,       ACT_DECIDE,     db.STATUS_NO_ACTION,    "human: not a defect"),
+    (db.STATUS_PROPOSED,    ACT_DECIDE,     db.STATUS_NO_ACTION,    "human: not a defect"),
+    (db.STATUS_ANALYZE,     ACT_DECIDE,     db.STATUS_NO_ACTION,    "human: not a defect"),
+    (db.STATUS_FAILED,      ACT_DECIDE,     db.STATUS_NO_ACTION,    "human: not a defect"),
+    (db.STATUS_REJECTED,    ACT_DECIDE,     db.STATUS_ADDED,        "human reopen"),
+    (db.STATUS_NO_ACTION,   ACT_DECIDE,     db.STATUS_ADDED,        "human reopen"),
+    (db.STATUS_STALE,       ACT_DECIDE,     db.STATUS_ADDED,        "human reopen"),
+    (db.STATUS_SUPPRESSED,  ACT_DECIDE,     db.STATUS_ADDED,        "human reopen"),
+    (db.STATUS_FAILED,      ACT_DECIDE,     db.STATUS_ADDED,        "human reopen"),
+    # — classify LLM error (net, 5xx, timeout) —
+    (db.STATUS_ADDED,       ACT_CLASSIFY,   db.STATUS_LLM_ERROR,    "LLM/network unavailable on first pass"),
+    (db.STATUS_PROPOSED,    ACT_CLASSIFY,   db.STATUS_LLM_ERROR,    "cached proposal re-validated, LLM unavailable"),
+    (db.STATUS_LLM_ERROR,   ACT_CLASSIFY,   db.STATUS_PROPOSED,     "retry succeeded: local proposal cached"),
+    (db.STATUS_LLM_ERROR,   ACT_CLASSIFY,   db.STATUS_ANALYZE,      "retry succeeded: non-local defect"),
+    (db.STATUS_LLM_ERROR,   ACT_CLASSIFY,   db.STATUS_NO_ACTION,    "retry succeeded: not a defect"),
+    (db.STATUS_LLM_ERROR,   ACT_CLASSIFY,   db.STATUS_LLM_ERROR,    "retry failed again: still unavailable"),
+    (db.STATUS_LLM_ERROR,   ACT_CLASSIFY,   db.STATUS_FAILED,       "retry gave up: permanent LLM error"),
 ]
 
+DECIDE_ACTOR = {
+    db.STATUS_REJECTED:  ACT_REJECT,
+    db.STATUS_NO_ACTION: ACT_DECIDE,
+    db.STATUS_ADDED:     ACT_DECIDE,
+}
 
 def seed(con: sqlite3.Connection) -> None:
     """descr — code-owned (refreshed). allowed — DB-owned (never reset)."""
@@ -105,7 +119,8 @@ def seed(con: sqlite3.Connection) -> None:
             "ON CONFLICT(status, actor, new_status) "
             "DO UPDATE SET descr = excluded.descr",   # allowed не трогаем
             (src, actor, dst, descr))
-
+    seed_llm_error(con)
+    
 
 def fix_actor(args) -> str:
     """Какой actor открывает пайплайн для данного вызова fix.py."""
@@ -161,11 +176,6 @@ def transition(report_path, finding, actor: str, new_status: str, **kw) -> bool:
         return False
     return db.update_issue_status(report_path, finding, new_status, **kw)
 
-DECIDE_ACTOR = {
-    db.STATUS_REJECTED:  ACT_REJECT,
-    db.STATUS_NO_ACTION: ACT_DECIDE,
-    db.STATUS_ADDED:     ACT_DECIDE,
-}
 
 def decide(con, runid: int, chunk: int, local: int,
            new_status: str, reason: str = "") -> tuple[bool, str]:
@@ -260,3 +270,15 @@ def reset_allowed() -> int:
         cur = con.execute(
             "UPDATE transition_status SET allowed = 'y' WHERE allowed = 'n'")
     return cur.rowcount
+
+
+def seed_llm_error(con: sqlite3.Connection) -> None:
+    """Idempotent INSERT of llm-error transitions with allowed='y'
+    (default in check.sql). 'allowed' is DB-owned; we never overwrite."""
+    for src, actor, dst, descr in TRANSITIONS:
+        if dst == "llm-error" or src == "llm-error":
+            con.execute(
+                "INSERT OR IGNORE INTO transition_status "
+                "(status, actor, new_status, descr) VALUES (?, ?, ?, ?)",
+                (src, actor, dst, descr))
+            
