@@ -29,6 +29,12 @@
 из имени. Не сообщай о баге, который опирается на такое предположение;
 если сомневаешься, вынеси это вопросом в "Мелочи", а не в "Критично".
 
+### Ранее отклонённые замечания по этому проекту
+Эти темы уже рассмотрены и отклонены разработчиком; соответствующий код не менялся.
+НЕ создавай findings по этим темам и НЕ упоминай их в отчёте вообще —
+ни как «пропущено», ни как «уже отклонено», ни в каком разделе:
+{lines}
+
 The `_types.h` block contains type definitions, constructor macros, and bodies
 of functions marked with `[[core]]` or `[[constructor]]`—these are the ONLY places
 where struct invariants are established or modified. Treat them as axioms:

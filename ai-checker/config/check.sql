@@ -311,3 +311,12 @@ CREATE TABLE IF NOT EXISTS prompts (
     UNIQUE (lang, name)
 );
 
+CREATE TABLE IF NOT EXISTS prompt_files (
+    type     TEXT NOT NULL,          -- 'check' | 'check_suppress' | ...
+    lang     TEXT NOT NULL,          -- 'ru' | 'en'
+    filename TEXT NOT NULL,          -- относительно prompts/, без каталога
+    descr    TEXT,
+    dt       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime')),
+    PRIMARY KEY (type, lang)
+);
+

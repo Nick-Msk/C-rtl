@@ -29,6 +29,13 @@ If the body of a called function is not in the context — DO NOT infer its sema
 from the name. Do not report a bug that relies on such an assumption;
 if in doubt, raise it as a question in "Minor", not "Critical".
 
+
+### Previously rejected findings for this project
+These topics were reviewed and rejected by the developer; the corresponding code has not changed.
+Do NOT create findings about these topics and do NOT mention them anywhere in the report —
+neither as "skipped", nor as "already rejected", in any section:
+{lines}
+
 The `_types.h` block contains type definitions, constructor macros, and bodies
 of functions marked with `[[core]]` or `[[constructor]]`—these are the ONLY places
 where struct invariants are established or modified. Treat them as axioms:

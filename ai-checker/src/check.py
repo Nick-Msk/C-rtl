@@ -43,45 +43,6 @@ from report import (
 )
 from sysinfo import system_info
 
-SYSTEM_PROMPT = """\
-Ты — опытный C/C++ ревьюер системных библиотек. Анализируй строго и по делу.
-Ищи:
-1. Ошибки логики и потенциальные баги
-2. UB, утечки памяти, double-free, неинициализированные данные
-3. Обработку ошибок и граничные случаи
-4. Нарушения thread-safety, если применимо
-5. Недоработки API, неудобные интерфейсы
-6. Переносимость (Linux/macOS x86/macOS Arm)
-7. Несоответствия стилю (если видно)
-8. Пробелы в тестах/документации
-
-Формат — Markdown, разделы:
-## Критично
-## Важно
-## Мелочи
-## Что хорошо
-
-Каждый пункт замечания оформляй строго как заголовок третьего уровня `### 1. <краткий заголовок>` 
-(без звёздочек вокруг номера) и в первой же строке указывай путь к файлу от корня репозитория 
-(например: `Файл: log/src/log.c`).
-В каждом пункте замечания ОБЯЗАТЕЛЬНО указывай путь к файлу от корня репозитория 
-(например: `Файл: fs2/test/test_fs2.c`), даже если весь чанк состоит из одного файла.
-Не выдумывай проблем. Если код в порядке — так и скажи.
-Если тела вызываемой функции нет в контексте — НЕ выводи её семантику
-из имени. Не сообщай о баге, который опирается на такое предположение;
-если сомневаешься, вынеси это вопросом в "Мелочи", а не в "Критично".
-
-The `_types.h` block contains type definitions, constructor macros, and bodies 
-of functions marked with `[[core]]` or `[[constructor]]`—these are the ONLY places 
-where struct invariants are established or modified. Treat them as axioms: 
-if an invariant holds there, do not report a violation of it in the caller code. 
-If the body of a called function is not provided in the context, 
-DO NOT infer its semantics from its name. Do not report any bug that relies on such an assumption.
-_types.h and _machine.json are tool-generated caches living outside the
-project. Findings about them, their formatting or their contents are
-invalid
-
-"""
 
 def load_system_prompt(lang: str) -> str:
     """Load prompt template from file, substitute section names from DB."""
@@ -327,8 +288,10 @@ def build_user_prompt(project: str, chunk: list[tuple[Path, str]]) -> str:
            "\n".join(b for _, b in chunk)
 
 
-def suppression_hint(project: str, *, enabled: bool) -> str:
+def suppression_hint(project: str, *, enabled: bool, lang: str) -> str:
     """Previously-rejected findings as a 'do not repeat' block.
+    Template text lives in prompts/prompt_check_suppress.<lang>
+    (registry: prompt_files); code contributes only the decision list.
 
     Two INDEPENDENT switches, both must allow it:
       enabled=False            <- --no-carry (this run ignores history)
@@ -355,9 +318,12 @@ def suppression_hint(project: str, *, enabled: bool) -> str:
     print(f"[ai-checker] {project}: suppression hint ON "
           f"({len(rows)} standing decision(s))", file=sys.stderr)
     lines = "\n".join(f"- {r['title']}" for r in rows)
-    return ("\n### Ранее отклонённые замечания по этому проекту\n"
-            "Не повторяй их, если соответствующий код не изменился:\n"
-            f"{lines}\n")
+    try:
+        return db.load_prompt("check_suppress", lang, lines=lines)
+    except (KeyError, FileNotFoundError) as exc:
+        print(f"[ai-checker] warn: suppress template unavailable: {exc}; "
+              f"hint skipped", file=sys.stderr)
+        return ""
 
 
 def format_usage_md(u: dict) -> str:
@@ -450,7 +416,10 @@ def _prepare_run(args) -> dict:
     """One-time setup shared by every project in this invocation."""
 
     lang = db.get_param("check", "prompt_lang", "ru")
-    system_prompt = load_system_prompt(lang)
+    secs = db.get_prompt_sections(lang)
+    if len(secs) < 3:
+        sys.exit(f"ERROR: prompts table has <3 sections for lang {lang!r}")
+    
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
     sysinfo = system_info()
     db.seed_defaults()
@@ -470,7 +439,10 @@ def _prepare_run(args) -> dict:
     return {
         # ONE timestamp for the whole run: every project reviewed in
         # this invocation must land in the same dated report set.
-        "system_prompt": system_prompt,
+        "lang": lang,
+        "system_prompt": db.load_prompt(
+            "check", lang,
+            critical=secs[0], important=secs[1], minor=secs[2]),
         "ts": datetime.now().strftime("%Y-%m-%d_%H-%M-%S"),
         "stream": not args.no_stream,
         "sysinfo": sysinfo,

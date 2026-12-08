@@ -262,6 +262,14 @@ TRACKER_MILESTONES: dict[tuple[str, str], str] = {
     ("gitea", "auto-fix"): "ai-checker auto-fix pipeline",
 }
 
+# (type, lang) -> (filename, descr). filename must exist in prompts/.
+PROMPT_FILES_META: dict[tuple[str, str], tuple[str, str]] = {
+    ("check",          "ru"): ("prompt_check.ru",          "ai-check system prompt"),
+    ("check",          "en"): ("prompt_check.en",          "ai-check system prompt"),
+    ("check_suppress", "ru"): ("prompt_check_suppress.ru", "suppression hint template"),
+    ("check_suppress", "en"): ("prompt_check_suppress.en", "suppression hint template"),
+}
+
 _RESOLVED_SQL = "status IN (SELECT name FROM statuses WHERE resolved = 1)"
 
 _HERE           = Path(__file__).resolve().parent        # .../ai-checker/src
@@ -1115,6 +1123,16 @@ def _seed_prompts(con: sqlite3.Connection) -> None:
             (lang, level, name, descr))
 
 
+def _seed_prompt_files(con: sqlite3.Connection) -> None:
+    for (ptype, lang), (filename, descr) in PROMPT_FILES_META.items():
+        con.execute(
+            "INSERT INTO prompt_files (type, lang, filename, descr) "
+            "VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(type, lang) DO UPDATE SET "
+            "  filename = excluded.filename, descr = excluded.descr",
+            (ptype, lang, filename, descr))
+
+
 def get_prompt_sections(lang: str) -> list[str]:
     """Section names for a language, ordered by severity level."""
     with connect() as con:
@@ -1130,6 +1148,30 @@ def all_prompt_sections() -> set[str]:
     with connect() as con:
         rows = con.execute("SELECT name FROM prompts").fetchall()
     return {r["name"] for r in rows}
+
+
+def prompt_filename(ptype: str, lang: str) -> str:
+    with connect() as con:
+        row = con.execute(
+            "SELECT filename FROM prompt_files "
+            "WHERE type = ? AND lang = ?", (ptype, lang)).fetchone()
+    if not row:
+        raise KeyError(f"no prompt_files row for ({ptype!r}, {lang!r})")
+    return row["filename"]
+
+
+def load_prompt(ptype: str, lang: str, **subs: str) -> str:
+    """Read prompts/<filename> from the registry, substitute
+    {placeholders} literally. Missing row/file = loud error: a silent
+    fallback would review code with a prompt nobody can find."""
+    from common import AI_ROOT
+    path = AI_ROOT / "prompts" / prompt_filename(ptype, lang)
+    if not path.is_file():
+        raise FileNotFoundError(f"prompt file missing: {path}")
+    text = path.read_text(encoding="utf-8")
+    for key, val in subs.items():
+        text = text.replace("{" + key + "}", val)
+    return text
 
 
 def seed_defaults() -> None:
@@ -1168,6 +1210,7 @@ def _seed_all(con: sqlite3.Connection) -> None:
     _seed_modules(con)
     _seed_params(con)
     _seed_prompts(con)
+    _seed_prompt_files(con)
     import db_status
     db_status.seed(con)
 
