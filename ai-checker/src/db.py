@@ -1971,3 +1971,73 @@ def schema_drift() -> list[str]:
         return out
     finally:
         fresh.close()
+
+def test_issue_status(project: str, chunk_id: int, local_id: int) -> str:
+    """Latest status of a sandbox issue; '(none)' if absent."""
+    with connect_test() as con:
+        row = con.execute(
+            "SELECT i.status FROM issue i JOIN report r "
+            "ON r.id = i.report_id WHERE r.project = ? "
+            "AND i.chunk_id = ? AND i.local_id = ? "
+            "ORDER BY r.id DESC LIMIT 1",
+            (project, chunk_id, local_id)).fetchone()
+    return row["status"] if row else "(none)"
+
+
+def test_remote_count(project: str) -> int:
+    """Live (non-dry) remote tickets of a sandbox project."""
+    with connect_test() as con:
+        return con.execute(
+            "SELECT COUNT(*) FROM issue_remote rm "
+            "JOIN issue i ON i.id = rm.issue_id "
+            "JOIN report r ON r.id = i.report_id "
+            "WHERE r.project = ? AND rm.dry = 0 "
+            "AND rm.remote_id != ''", (project,)).fetchone()[0]
+
+
+def test_remote_status(project: str, chunk_id: int, local_id: int) -> str:
+    with connect_test() as con:
+        row = con.execute(
+            "SELECT rm.remote_status FROM issue_remote rm "
+            "JOIN issue i ON i.id = rm.issue_id "
+            "JOIN report r ON r.id = i.report_id "
+            "WHERE r.project = ? AND i.chunk_id = ? AND i.local_id = ? "
+            "AND rm.dry = 0 ORDER BY rm.rowid DESC LIMIT 1",
+            (project, chunk_id, local_id)).fetchone()
+    return row["remote_status"] if row else "(none)"
+
+
+def test_project_statuses(project: str) -> set[str]:
+    with connect_test() as con:
+        return {r["status"] for r in con.execute(
+            "SELECT i.status FROM issue i JOIN report r "
+            "ON r.id = i.report_id WHERE r.project = ?", (project,))}
+
+
+def test_clear_project(project: str) -> None:
+    """Drop report rows (issues/links cascade) of a sandbox project."""
+    with connect_test() as con:
+        con.execute("DELETE FROM report WHERE project = ?", (project,))
+
+
+def test_issue_lines(project: str) -> list[str]:
+    """Compact per-issue state for failure diagnostics."""
+    with connect_test() as con:
+        rows = con.execute(
+            "SELECT i.chunk_id, i.local_id, i.status, i.reason "
+            "FROM issue i JOIN report r ON r.id = i.report_id "
+            "WHERE r.project = ? ORDER BY i.chunk_id, i.local_id",
+            (project,)).fetchall()
+    return [f"issue {r['chunk_id']}/{r['local_id']} {r['status']}: "
+            f"{(r['reason'] or '')[:200]}" for r in rows]
+
+
+def test_sync_tracker_enabled() -> None:
+    """Single-enabled invariant after the backend override."""
+    with connect_test() as con:
+        backend = con.execute(
+            "SELECT value FROM params WHERE module='track' "
+            "AND name='backend'").fetchone()[0]
+        con.execute("UPDATE trackers SET enabled = (tracker = ?)",
+                    (backend,))
+        

@@ -231,6 +231,59 @@ class GiteaTracker(Tracker):
                            {"body": comment}, hdr)
         return err
 
+    def reset_repo(self, confirm: str) -> str | None:
+        import json as _json
+        import urllib.error
+        import urllib.request
+        link = str(db.get_param("track", "gitea_link", "")).rstrip("/")
+        owner = str(db.get_param("track", "gitea_owner", ""))
+        repo = str(db.get_param("track", "gitea_repo", ""))
+        token = str(db.get_param("track", "gitea_token", ""))
+        if not (link and owner and repo and token):
+            return "gitea link/owner/repo/token not set"
+        if confirm != f"{owner}/{repo}":
+            return f"confirm {confirm!r} != configured {owner}/{repo}"
+        hdr = {"Authorization": f"token {token}",
+               "Content-Type": "application/json"}
+
+        def req(method: str, url: str, payload=None):
+            data = _json.dumps(payload).encode() if payload is not None else None
+            r = urllib.request.Request(url, data=data, headers=hdr, method=method)
+            try:
+                with urllib.request.urlopen(r, timeout=10) as resp:
+                    return resp.status, resp.read().decode()
+            except urllib.error.HTTPError as e:
+                return e.code, e.read().decode()
+            except OSError as e:
+                return 0, str(e)
+
+        base = f"{link}/api/v1/repos/{owner}/{repo}"
+        code, body = req("DELETE", base)
+        if code in (204, 404):
+            return self.ensure_repo()          # recreate fresh
+        if code != 403:
+            return f"HTTP {code}: {body[:200]}"
+        # No write:repository: degrade to closing every OPEN issue.
+        # Always page 1 — closing shrinks the open list under us.
+        closed = 0
+        while True:
+            code, body = req("GET", f"{base}/issues"
+                             "?state=open&type=issues&limit=50&page=1")
+            if code != 200:
+                return f"HTTP {code}: {body[:200]}"
+            items = _json.loads(body)
+            if not items:
+                break
+            for it in items:
+                c2, b2 = req("PATCH", f"{base}/issues/{it['number']}",
+                             {"state": "closed"})
+                if c2 not in (200, 201):
+                    return f"close #{it['number']}: HTTP {c2}: {b2[:120]}"
+                closed += 1
+        print(f"[tracker] reset degraded: closed {closed} open issue(s); "
+              f"add write:repository to the token for full recreation",
+              file=sys.stderr)
+        return None
 
     def ensure_repo(self) -> str | None:
         import json as _json

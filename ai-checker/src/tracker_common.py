@@ -101,6 +101,12 @@ class Tracker:
         concept return None."""
         raise NotImplementedError
 
+    def reset_repo(self, confirm: str) -> str | None:
+        """Recreate the configured destination (destructive). `confirm`
+        must equal its identifier — the 'type the repo name' interlock.
+        Backends without a repo lifecycle (jira today): no-op."""
+        return None
+
 def _request(method: str, url: str, payload: dict | None,
              headers: dict | None = None, timeout: int = 15) -> tuple[object, str]:
     hdr = {"Accept": "application/json"}
@@ -438,6 +444,33 @@ def ensure_tracker_repo() -> bool:
     print(f"[tracker] repo ready ({name})")
     return True
 
+def reset_tracker_repo(confirm: str) -> bool:
+    """Destructive bootstrap helper: recreate the configured destination.
+    Reads params from the CURRENT db like every tracker call — callers
+    point db at the sandbox first (db.use_test_db). Nothing in prod
+    calls this; `confirm` guards against a mis-pointed db."""
+    mode = str(db.get_param("track", "mode", "off")).strip().lower()
+    if mode not in ("dry", "live"):
+        return False
+    name = str(db.get_param("track", "backend", "gitea"))
+    try:
+        be = load(name)
+    except (ImportError, AttributeError) as exc:
+        print(f"[tracker] unknown backend {name!r}: {exc}", file=sys.stderr)
+        return False
+    err = be.configure()
+    if err:
+        print(f"[tracker] {name}: {err}", file=sys.stderr)
+        return False
+    if mode == "dry" or be.force_dry():
+        print(f"[tracker] WOULD RESET {confirm} ({name})")
+        return True
+    err = be.reset_repo(confirm)
+    if err:
+        print(f"[tracker] FAILED reset ({name}): {err}", file=sys.stderr)
+        return False
+    print(f"[tracker] repo reset ({name}: {confirm})")
+    return True
 
 def close_ticket_with_reason(issue_id: int, *, terminal_status: str,
                            reason: str = "", comment: str = "") -> bool:

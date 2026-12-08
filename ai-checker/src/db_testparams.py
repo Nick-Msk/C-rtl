@@ -19,5 +19,8 @@ OVERRIDES: dict[tuple[str, str], tuple[str | None, str]] = {
     ("fix",   "verify_on_merge"):      (None, "1"),
     ("fix",   "verify_targets"):       ("verify_targets", "all-{project},run-{project}"),
     ("fix",   "keep_failed_worktree"): (None, "0"),
+    # Applied twice: at init (llm.url skipped, stub not up yet) and per
+    # case (stub url substituted). Single source for every TEST-db pin.
+    ("test", "emulate"):             (None, "1"),
 }
 

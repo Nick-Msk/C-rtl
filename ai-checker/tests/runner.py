@@ -29,11 +29,6 @@ TOOL = Path(__file__).resolve().parent.parent
 TESTS = TOOL / "tests"
 sys.path.insert(0, str(TOOL / "src"))
 
-SANDBOX_PARAMS = (("fix", "verify_on_commit", "1"),
-                           ("fix", "verify_on_merge", "1"),
-                           ("fix", "verify_targets", "all-{project},run-{project}"),
-                           ("fix", "keep_failed_worktree", "0"),
-                           ("test", "emulate", "1"))
 
 TESTDB = db.test_db_path()
 
@@ -47,19 +42,23 @@ PROD = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"],
                            check=True).stdout.strip())
 
 
-def _bootstrap_params(stub_url: str) -> None:
-    """runner IS the bootstrap: MAIN test.* -> TEST db ordinary params."""
+def _bootstrap_params(stub_url: str | None = None) -> None:
+    """runner IS the bootstrap: MAIN test.* -> TEST db ordinary params.
+    Same map at init (no stub yet) and per case (stub url substituted)."""
     real = str(db.get_param("track", "gitea_repo", ""))
     for (mod, name), (src, literal) in db_testparams.OVERRIDES.items():
-        val = str(db.get_param("test", src, literal)) if src else literal
         if (mod, name) == ("llm", "url"):
+            if stub_url is None:
+                continue
             val = stub_url
+        else:
+            val = str(db.get_param("test", src, literal)) if src else literal
         if (mod, name) == ("track", "gitea_repo") and (not val or val == real):
             raise AssertionError(
-                f"test.track_repo={val!r} must differ from track.gitea_repo={real!r}")
+                f"test.track_repo={val!r} must differ from "
+                f"track.gitea_repo={real!r}")
         db.test_set_param(mod, name, val)
-    with db.connect_test() as con:
-        con.execute("UPDATE trackers SET enabled = (tracker = 'gitea')")
+    db.test_sync_tracker_enabled()
 
 def _git(cwd: Path, *args: str) -> str:
     r = subprocess.run(["git", *args], check=False, cwd=cwd,
@@ -144,8 +143,7 @@ def _seed_sandbox_db() -> None:
     if drift:
         raise AssertionError("schema drift (check.sql vs MAIN):\n  "
                              + "\n  ".join(drift))
-    for mod, name, val in SANDBOX_PARAMS:
-        db.test_set_param(mod, name, val)
+    _bootstrap_params()
 
 
 def _baseline_files() -> list[str]:
@@ -155,19 +153,6 @@ def _baseline_files() -> list[str]:
     if stray:
         raise AssertionError(f"init: fixtures committed into sandbox: {stray}")
     return tracked
-
-
-# def init() -> None:
-#     _wipe_sandbox()
-#     names = _install_projects()
-#     _git_baseline(names)
-#     _seed_sandbox_db()
-#     tracked = _baseline_files()
-    
-#     print(f"[selftest] init: repo={REPO} db={TESTDB} "
-#           f"projects={','.join(names)}")
-#     print(f"[selftest] baseline: {len(tracked)} file(s): "
-#           f"{', '.join(tracked)}")
 
 
 def _child_env() -> dict:
@@ -195,8 +180,7 @@ def _reset_case(name: str) -> None:
     _git(REPO, "worktree", "prune")
     shutil.rmtree(MERGE, ignore_errors=True)
     shutil.rmtree(OUT / name, ignore_errors=True)
-    with db.connect_test() as con:
-        con.execute("DELETE FROM report WHERE project = ?", (name,))
+    db.test_clear_project(name)
 
 
 def _eval(expr: str, name: str, journal: Path) -> tuple[bool, str]:
@@ -204,48 +188,25 @@ def _eval(expr: str, name: str, journal: Path) -> tuple[bool, str]:
     parts = expr.split()
     if parts[0] == "status":
         c, l = (int(x) for x in parts[1].split("/"))
-        with db.connect_test() as con:
-            row = con.execute(
-                "SELECT i.status FROM issue i JOIN report r "
-                "ON r.id = i.report_id WHERE r.project=? AND i.chunk_id=? "
-                "AND i.local_id=? ORDER BY r.id DESC LIMIT 1",
-                (name, c, l)).fetchone()
-        got = row["status"] if row else "(none)"
+        got = db.test_issue_status(name, c, l)
         return got == parts[3], f"got {got}"
-    
     if parts[0] == "calls":
         entries = ([json.loads(ln) for ln in
                     journal.read_text("utf-8").splitlines() if ln.strip()]
                    if journal.is_file() else [])
         n = sum(1 for j in entries if j["kind"] == parts[1])
         return n == int(parts[3]), f"got {n}"
-    
     if parts[0] == "branch":
         names = _git(REPO, "branch", "--list", parts[1],
                      "--format=%(refname:short)").split()
         return len(names) == int(parts[4]), f"got {names}"
-
     if parts[0] == "remote":
-        with db.connect_test() as con:
-            if parts[1] == "count":
-                n = con.execute(
-                    "SELECT COUNT(*) FROM issue_remote rm "
-                    "JOIN issue i ON i.id = rm.issue_id "
-                    "JOIN report r ON r.id = i.report_id "
-                    "WHERE r.project = ? AND rm.dry = 0 "
-                    "AND rm.remote_id != ''", (name,)).fetchone()[0]
-                return n == int(parts[3]), f"got {n}"
-            c, l = (int(x) for x in parts[2].split("/"))
-            row = con.execute(
-                "SELECT rm.remote_status FROM issue_remote rm "
-                "JOIN issue i ON i.id = rm.issue_id "
-                "JOIN report r ON r.id = i.report_id "
-                "WHERE r.project = ? AND i.chunk_id = ? AND i.local_id = ? "
-                "AND rm.dry = 0 ORDER BY rm.rowid DESC LIMIT 1",
-                (name, c, l)).fetchone()
-        got = row["remote_status"] if row else "(none)"
+        if parts[1] == "count":
+            n = db.test_remote_count(name)
+            return n == int(parts[3]), f"got {n}"
+        c, l = (int(x) for x in parts[2].split("/"))
+        got = db.test_remote_status(name, c, l)
         return got == parts[4], f"got {got}"
-    
     if parts[0] == "master":
         log = _git(REPO, "log", "--format=%B", "master")
         return " ".join(parts[2:]) in log, "subject not on master"
@@ -254,22 +215,6 @@ def _eval(expr: str, name: str, journal: Path) -> tuple[bool, str]:
         return " ".join(parts[3:]) in text, "text not in file"
     raise AssertionError(f"unknown expectation syntax: {expr}")
 
-def _dump(name: str, last) -> None:
-    print(f"[selftest] --- diagnostics: {name} ---", file=sys.stderr)
-    if last is not None:
-        print(f"[selftest] last: make {last.args[1]} rc={last.returncode}",
-              file=sys.stderr)
-        print((last.stdout or "")[-4000:], file=sys.stderr)
-        print((last.stderr or "")[-4000:], file=sys.stderr)
-    with db.connect_test() as con:
-        for r in con.execute(
-                "SELECT i.chunk_id, i.local_id, i.status, i.reason "
-                "FROM issue i JOIN report r ON r.id = i.report_id "
-                "WHERE r.project = ? ORDER BY i.chunk_id, i.local_id",
-                (name,)):
-            print(f"[selftest] issue {r['chunk_id']}/{r['local_id']} "
-                  f"{r['status']}: {(r['reason'] or '')[:300]}",
-                  file=sys.stderr)
 
 def exec_step(row: dict, reply: dict, name: str, journal: Path,
               env: dict) -> None:
@@ -304,10 +249,7 @@ def exec_step(row: dict, reply: dict, name: str, journal: Path,
 
 def _verdict(row: dict, name: str) -> None:
     """Coarse end-of-chain gate; the details live in testexpected."""
-    with db.connect_test() as con:
-        statuses = {r["status"] for r in con.execute(
-            "SELECT i.status FROM issue i JOIN report r ON r.id=i.report_id "
-            "WHERE r.project=?", (name,))}
+    statuses = db.test_project_statuses(name)
     if row["positive"]:
         assert "merged" in statuses, f"positive case not merged: {statuses}"
     else:
@@ -345,11 +287,14 @@ def run_case(row: dict) -> None:
         raise AssertionError(f"MAIN REPO TOUCHED:\n{before}\n---\n{after}")
     print(f"[selftest] case {row['id']} {name}: OK")
 
-def _ensure_tracker() -> None:
+
+def _reset_tracker() -> None:
     import tracker_common
     with db.use_test_db():
-        if not tracker_common.ensure_tracker_repo():
-            raise AssertionError("init: tracker repo not ready "
+        dest = (f"{db.get_param('track', 'gitea_owner', '')}/"
+                f"{db.get_param('track', 'gitea_repo', '')}")
+        if not tracker_common.reset_tracker_repo(dest):
+            raise AssertionError("init: tracker sandbox not reset "
                                  "(see [tracker] message above)")
 
 
@@ -358,7 +303,7 @@ def init() -> None:
     names = _install_projects()
     _git_baseline(names)
     _seed_sandbox_db()
-    _ensure_tracker()
+    _reset_tracker()
     tracked = _baseline_files()
     
     print(f"[selftest] init: repo={REPO} db={TESTDB} "
