@@ -20,7 +20,7 @@ from pathlib import Path
 from common import FILE_REF_RE, OUT_ROOT, ROOT, parse_excluded_tag, parse_findings
 from db_validate import validate_params
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 DB_PATH = Path(__file__).resolve().parent / "config" / "check.db"
 
@@ -38,6 +38,7 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("check", "carry_similarity"):      0.80,
     ("check", "suppress_hint"):         True,
     ("check", "extensions"):            ".c,.h",  # "source extensions reviewed by ai-check (comma-separated)"),
+    ("check", "prompt_lang"):           "ru",
     ("fix",   "max_source_chars"):      100_000,
     ("fix",   "default_limit"):         50,
     ("fix",   "max_diff_lines"):        20,
@@ -194,6 +195,17 @@ STATUS_PROPOSALS = {
         "retry specific: make ai-fix-<project> FIXLIST=<keys>; "
         "give up: make ai-reject-<project> FIXLIST=<keys>",
 }
+
+# Section names for check reports, by language and severity level.
+# level: 1=critical, 2=important, 3=minor
+PROMPTS_SECTIONS: list[tuple[str, int, str, str]] = [
+    ("ru", 1, "Критично",  "critical defects: correctness, security, crashes"),
+    ("ru", 2, "Важно",     "important issues: API design, thread-safety, portability"),
+    ("ru", 3, "Мелочи",    "minor nits: style, typos, documentation"),
+    ("en", 1, "Critical",  "critical defects: correctness, security, crashes"),
+    ("en", 2, "Important", "important issues: API design, thread-safety, portability"),
+    ("en", 3, "Minor",     "minor nits: style, typos, documentation"),
+]
 
 TRACKER_MAP: dict[tuple[str, str], str] = {
     ("jira", STATUS_ADDED):      "To Do",
@@ -1091,6 +1103,35 @@ def _seed_params(con: sqlite3.Connection) -> None:
                 "WHERE module = ? AND name = ? AND lower(value) = 'false'",
                 (cat, name))
 
+
+def _seed_prompts(con: sqlite3.Connection) -> None:
+    """Section names: level is DB-owned policy (severity order),
+    name and descr are code-owned (refreshed)."""
+    for lang, level, name, descr in PROMPTS_SECTIONS:
+        con.execute(
+            "INSERT INTO prompts (lang, level, name, descr) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(lang, level) DO UPDATE SET name = excluded.name, "
+            "descr = excluded.descr",
+            (lang, level, name, descr))
+
+
+def get_prompt_sections(lang: str) -> list[str]:
+    """Section names for a language, ordered by severity level."""
+    with connect() as con:
+        rows = con.execute(
+            "SELECT name FROM prompts WHERE lang = ? ORDER BY level",
+            (lang,)).fetchall()
+    return [r["name"] for r in rows]
+
+
+def all_prompt_sections() -> set[str]:
+    """All section names across all languages.
+    Used by parse_findings to be language-agnostic."""
+    with connect() as con:
+        rows = con.execute("SELECT name FROM prompts").fetchall()
+    return {r["name"] for r in rows}
+
+
 def seed_defaults() -> None:
     """Public entry point: ensure all known params exist.
 
@@ -1126,6 +1167,7 @@ def _seed_all(con: sqlite3.Connection) -> None:
     _seed_tracker_milestones(con)
     _seed_modules(con)
     _seed_params(con)
+    _seed_prompts(con)
     import db_status
     db_status.seed(con)
 

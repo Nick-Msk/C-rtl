@@ -268,7 +268,11 @@ def parse_findings(report_text: str) -> list[dict]:
     An id is reserved BEFORE the no-op filter, so dropping a row
     never renumbers the rows after it (ids are DB keys).
     """
-    targets = {"Критично", "Важно", "Мелочи"}
+    try:
+        import db
+        targets = db.all_prompt_sections()
+    except Exception:  # noqa: BLE001
+        targets = {"Критично", "Важно", "Мелочи", "Critical", "Important", "Minor"}
     findings: list[dict] = []
     current_chunk = 1
     counters: dict[tuple[int, str], int] = {}

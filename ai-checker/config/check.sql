@@ -302,3 +302,12 @@ CREATE TABLE IF NOT EXISTS testexpected (
     PRIMARY KEY (id, replyid, seq)
 );
 
+CREATE TABLE IF NOT EXISTS prompts (
+    lang  TEXT NOT NULL,
+    level INTEGER NOT NULL,
+    name  TEXT NOT NULL,
+    descr TEXT,
+    PRIMARY KEY (lang, level),
+    UNIQUE (lang, name)
+);
+

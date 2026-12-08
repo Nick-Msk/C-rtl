@@ -83,6 +83,22 @@ invalid
 
 """
 
+def load_system_prompt(lang: str) -> str:
+    """Load prompt template from file, substitute section names from DB."""
+    from common import AI_ROOT
+    prompt_file = AI_ROOT / "prompts" / f"prompt_check.{lang}"
+    if not prompt_file.is_file():
+        sys.exit(f"ERROR: prompt file not found: {prompt_file}")
+    template = prompt_file.read_text(encoding="utf-8")
+    sections = db.get_prompt_sections(lang)
+    if len(sections) < 3:
+        sys.exit(f"ERROR: not enough sections for lang {lang}: {sections}")
+    return template.format(
+        critical=sections[0],
+        important=sections[1],
+        minor=sections[2],
+    )
+
 def chunk_files(files: list[Path], budget: int = MAX_CHARS, *,
                 project_name: str = "",
                 full_headers: bool = False,
@@ -432,6 +448,9 @@ def _cleanup_old_branches(runid: int) -> None:
 
 def _prepare_run(args) -> dict:
     """One-time setup shared by every project in this invocation."""
+
+    lang = db.get_param("check", "prompt_lang", "ru")
+    system_prompt = load_system_prompt(lang)
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
     sysinfo = system_info()
     db.seed_defaults()
@@ -451,6 +470,7 @@ def _prepare_run(args) -> dict:
     return {
         # ONE timestamp for the whole run: every project reviewed in
         # this invocation must land in the same dated report set.
+        "system_prompt": system_prompt,
         "ts": datetime.now().strftime("%Y-%m-%d_%H-%M-%S"),
         "stream": not args.no_stream,
         "sysinfo": sysinfo,
@@ -515,12 +535,16 @@ def _build_ctx(name: str, args, model: str, state: dict) -> dict:
 
 # ── one LLM request ────────────────────────────────────────────────
 
-def _stream_chunk(args, chunk, i: int, n: int,
-                  ctx: dict, state: dict) -> None:
+def _stream_chunk(args, 
+                  chunk, 
+                  i: int, 
+                  n: int,
+                  ctx: dict, 
+                  state: dict) -> None:
     """Send one chunk, echo the stream, record duration + usage."""
   
     user = build_user_prompt(ctx["name"], chunk)
-    chars, lines = measure(SYSTEM_PROMPT, user)
+    chars, lines = measure(state["system_prompt"], user)
     ctx["usage"]["chars"] += chars
     ctx["usage"]["lines"] += lines
     ctx["chunk_chars"].append(chars)
@@ -538,11 +562,11 @@ def _stream_chunk(args, chunk, i: int, n: int,
     t0 = time.perf_counter()
     try:
         for piece in llm.chat(args.base_url, ctx["model"],
-                              [{"role": "system", "content": SYSTEM_PROMPT},
-                               {"role": "user",   "content": user}],
-                              temperature=state["temperature"],
-                              stream=state["stream"],
-                              usage_out=chunk_usage):
+                          [{"role": "system", "content": state["system_prompt"]},
+                           {"role": "user",   "content": user}],
+                          temperature=state["temperature"],
+                          stream=state["stream"],
+                          usage_out=chunk_usage):
             sys.stdout.write(piece)
             sys.stdout.flush()
             ctx["body"].append(piece)
