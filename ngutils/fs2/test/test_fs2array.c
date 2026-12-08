@@ -743,7 +743,7 @@ Test(fs2_array, heap_detach_then_heap_attach) {
     CHECK_STR_EQ("[0]", "heap", a.arr[0].v);
     CHECK_EQ   ("count", 1, a.count);
 
-    fs2_free(p);    // !!!!!
+    fs2_free(p);    /* caller must free the shell after move */
     fs2arr_free(&a);
     assert_balanced();
 }
