@@ -1,0 +1,12 @@
+{
+  "1/1": {
+    "class": "no_action",
+    "reason": "The finding is factually correct — duplicate test names exist — but they are dead code (second registration shadows first), not a correctness bug; a sign of incomplete refactoring only"
+  },
+  "1/2": {
+    "class": "needs_review",
+    "reason": "Suite reorganization ripples across many test files and names",
+    "direction": "Decide the suite taxonomy, then move tests in one coordinated change"
+  }
+}
+

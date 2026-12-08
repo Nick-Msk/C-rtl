@@ -311,7 +311,9 @@ def _verdict(row: dict, name: str) -> None:
     if row["positive"]:
         assert "merged" in statuses, f"positive case not merged: {statuses}"
     else:
-        assert "merged" not in statuses and statuses & {"failed", "rejected"}, \
+        assert "merged" not in statuses and "fixed" not in statuses, \
+            f"negative case must not land a fix: {statuses}"
+        assert statuses & {"no-action", "analyze-by-dev", "failed", "rejected"}, \
             f"negative case wrong end: {statuses}"
 
 
@@ -323,9 +325,11 @@ def run_case(row: dict) -> None:
     journal.parent.mkdir(parents=True, exist_ok=True)
     journal.unlink(missing_ok=True)
 
-    srv, url = llm_stub.serve(_p("fixtures"), journal,
+    srv, url = llm_stub.serve(_p("fixtures"), 
+                              journal,
                               {"report": db.test_fixture("report"),
-                               "classifier": db.test_fixture("classifier")})
+                               "classifier": db.test_fixture("classifier")},
+                               project=name)
     try:
         _bootstrap_params(url)
         env = _child_env()

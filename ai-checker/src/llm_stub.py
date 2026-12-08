@@ -22,6 +22,7 @@ class _Handler(BaseHTTPRequestHandler):
     fixtures: ClassVar[Path] = Path()
     journal: ClassVar[Path] = Path()
     names: ClassVar[dict[str, str]] = {}
+    project: ClassVar[str] = ""          # bound per case by serve()
 
     def log_message(self, *a):    # silence stderr spam
         pass
@@ -41,11 +42,6 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self._send(404, {"error": "not found"})
 
-    def _project(self, prompt: str) -> str:
-        for d in sorted(self.fixtures.iterdir()):
-            if d.is_dir() and d.name in prompt:
-                return d.name
-        raise AssertionError("stub: no fixture project matches prompt")
 
     def _answer(self, project: str, sysmsg: str, user: str):
         d = self.fixtures / project
@@ -71,7 +67,7 @@ class _Handler(BaseHTTPRequestHandler):
                           if m.get("role") == "system")
         user = " ".join(m.get("content", "") for m in msgs
                         if m.get("role") != "system")
-        project = self._project(user)
+        project = self.project
         kind, answer, fid = self._answer(project, sysmsg, user)
         with self.journal.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps({"kind": kind, "project": project,
@@ -109,9 +105,18 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
 
-def serve(fixtures: Path, journal: Path, names: dict[str, str]):
+def serve(fixtures: Path, journal: Path, names: dict[str, str], *,
+          project: str):
+    """One stub instance per case, bound to that case's project.
+    Routing by prompt substring is ambiguous (testprj1 matches a
+    testprj2 prompt); the orchestrator knows the project exactly."""
+    d = fixtures / project
+    for role in ("report", "classifier"):
+        p = d / names[role]
+        if not p.is_file():
+            raise AssertionError(f"stub: missing fixture {p}")
     h = type("H", (_Handler,), {"fixtures": fixtures, "journal": journal,
-                                "names": names})
+                                "names": names, "project": project})
     srv = ThreadingHTTPServer(("127.0.0.1", 0), h)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, f"http://127.0.0.1:{srv.server_address[1]}"

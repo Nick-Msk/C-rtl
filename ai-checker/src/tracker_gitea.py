@@ -231,6 +231,7 @@ class GiteaTracker(Tracker):
                            {"body": comment}, hdr)
         return err
 
+
     def ensure_repo(self) -> str | None:
         import json as _json
         import urllib.error
@@ -255,22 +256,27 @@ class GiteaTracker(Tracker):
             except OSError as e:
                 return 0, str(e)
 
-        code, _ = req("GET", f"{link}/api/v1/repos/{owner}/{repo}")
+        base = f"{link}/api/v1/repos/{owner}/{repo}"
+        code, _ = req("GET", base)
         if code == 200:
-            return None                      # exists — idempotent no-op
-        payload = {"name": repo, "private": True, "auto_init": False}
-        code, body = req("POST", f"{link}/api/v1/user/repos", payload)
-        if code in (200, 201):
             return None
-        if "write:repository" in body:
-            # token carries write:admin but not write:repository
-            code, body = req("POST",
-                             f"{link}/api/v1/admin/users/{owner}/repos",
-                             payload)
-            if code in (200, 201):
+        # Without read:repository Gitea answers 404 for an EXISTING
+        # private repo. Issues need only read:issue (write:issue
+        # implies it) — a probe this token can actually pass.
+        code, _ = req("GET", f"{base}/issues?limit=1&type=issues")
+        if code == 200:
+            return None
+        payload = {"name": repo, "private": True, "auto_init": False}
+        for url in (f"{link}/api/v1/user/repos",
+                    f"{link}/api/v1/admin/users/{owner}/repos"):
+            code, body = req("POST", url, payload)
+            # 'already exists' IS the goal state, not a failure
+            if code in (200, 201, 409) or "already exists" in body:
                 return None
+            if "write:repository" not in body:
+                break            # not a scope issue: admin won't help
         return f"HTTP {code}: {body[:200]}"
-    
+
 
 def tracker() -> Tracker:
     return GiteaTracker()
