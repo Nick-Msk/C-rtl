@@ -12,17 +12,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import ClassVar
 
+import db
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from common import parse_findings
-
-MODEL = "emulated"
 
 
 class _Handler(BaseHTTPRequestHandler):
     fixtures: ClassVar[Path] = Path()
     journal: ClassVar[Path] = Path()
     names: ClassVar[dict[str, str]] = {}
-    project: ClassVar[str] = ""          # bound per case by serve()
+    project: ClassVar[str] = ""
+    model: ClassVar[str] = ""
+    chunk: ClassVar[int] = 256
+    models_path: ClassVar[str] = ""
+    chat_path: ClassVar[str] = ""
 
     def log_message(self, *a):    # silence stderr spam
         pass
@@ -36,11 +40,11 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self):
-        if self.path.rstrip("/").endswith("/models"):
+        if self.path.rstrip("/") == self.models_path:
             self._send(200, {"object": "list",
-                             "data": [{"id": MODEL, "object": "model"}]})
+                             "data": [{"id": self.model, "object": "model"}]})
         else:
-            self._send(404, {"error": "not found"})
+            self._send(404, {"error": f"no route {self.path}"})
 
 
     def _answer(self, project: str, sysmsg: str, user: str):
@@ -60,6 +64,10 @@ class _Handler(BaseHTTPRequestHandler):
         return "check", report, None
 
     def do_POST(self):
+        if self.path.rstrip("/") != self.chat_path:
+            self._send(404, {"error": f"no route {self.path}"})
+            return
+        
         n = int(self.headers.get("Content-Length") or 0)
         req = json.loads(self.rfile.read(n) or b"{}")
         msgs = req.get("messages") or []
@@ -78,9 +86,12 @@ class _Handler(BaseHTTPRequestHandler):
         if req.get("stream"):
             self._stream(answer, usage)
         else:
-            self._send(200, {"id": "stub", "object": "chat.completion",
-                             "model": MODEL, "usage": usage,
-                             "choices": [{"index": 0, "finish_reason": "stop",
+            self._send(200, {"id": "stub", 
+                             "object": "chat.completion",
+                             "model": self.model, 
+                             "usage": usage,
+                             "choices": [{"index": 0, 
+                                          "finish_reason": "stop",
                                           "message": {"role": "assistant",
                                                       "content": answer}}]})
 
@@ -91,15 +102,18 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
         def chunk(delta, finish=None, extra=None):
-            obj = {"id": "stub", "object": "chat.completion.chunk",
-                   "model": MODEL,
-                   "choices": [{"index": 0, "delta": delta,
+            obj = {"id": "stub", 
+                   "object": "chat.completion.chunk",
+                   "model": self.model,
+                   "choices": [{"index": 0, 
+                                "delta": delta,
                                 "finish_reason": finish}]}
+            
             obj.update(extra or {})
             self.wfile.write(b"data: " + json.dumps(obj).encode() + b"\n\n")
 
-        for i in range(0, len(answer), 256):
-            chunk({"content": answer[i:i + 256]})
+        for i in range(0, len(answer), self.chunk):
+            chunk({"content": answer[i:i + self.chunk]})
         chunk({}, finish="stop", extra={"usage": usage})
         self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()
@@ -108,15 +122,27 @@ class _Handler(BaseHTTPRequestHandler):
 def serve(fixtures: Path, journal: Path, names: dict[str, str], *,
           project: str):
     """One stub instance per case, bound to that case's project.
-    Routing by prompt substring is ambiguous (testprj1 matches a
-    testprj2 prompt); the orchestrator knows the project exactly."""
+    Routes and identity come from params — the same api shape the
+    system under test is configured with."""
+
     d = fixtures / project
     for role in ("report", "classifier"):
         p = d / names[role]
         if not p.is_file():
             raise AssertionError(f"stub: missing fixture {p}")
-    h = type("H", (_Handler,), {"fixtures": fixtures, "journal": journal,
-                                "names": names, "project": project})
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), h)
+    prefix = str(db.param("llm", "api_prefix")).rstrip("/")
+    h = type("H", (_Handler,), {
+        "fixtures": fixtures, 
+        "journal": journal, 
+        "names": names,
+        "project": project,
+        "model": str(db.test_param("stub_model")),
+        "chunk": int(db.test_param("stub_chunk")),
+        "models_path": prefix + str(db.param("llm", "models_path")),
+        "chat_path": prefix + str(db.param("llm", "chat_path")),
+    })
+    host = str(db.test_param("stub_host"))
+    srv = ThreadingHTTPServer((host, int(db.test_param("stub_port"))), h)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
+    return srv, f"http://{host}:{srv.server_address[1]}"
+

@@ -7,15 +7,11 @@ requests.RequestException (re-exported) and LLMError.
 from __future__ import annotations
 
 import json
-import os
 import sys
 
 import requests
 
 import db
-
-DEFAULT_URL  = "http://127.0.0.1:1234"
-TIMEOUT: int = 2400     
 
 # Re-export so callers can `except llm.RequestException:` without
 # importing requests themselves.
@@ -26,53 +22,20 @@ class LLMError(Exception):
     """Reserved for semantic errors (no models, invalid payload)."""
 
 
+def _url(base_url: str, path_param: str) -> str:
+    """base + api_prefix + endpoint — the single place URLs are glued.
+    Another addressing (e.g. /api + /tags) is a config change, not code."""
+    prefix = str(db.param("llm", "api_prefix")).rstrip("/")
+    return f"{base_url.rstrip('/')}{prefix}{db.param('llm', path_param)}"
+
+
 # ── Config resolution ────────────────────────────────────────────────
 # Priority: explicit CLI > DB param > env var > default.
-# Env vars are kept for backward compatibility with pre-DB setups.
 def resolve_url(explicit: str = "") -> str:
-    if explicit:
-        return explicit
-    v = db.get_param("llm", "url", "")
-    if v:
-        return str(v)
-    return os.environ.get("LMSTUDIO_URL", DEFAULT_URL)
-
-
-def resolve_model(base_url: str, explicit: str = "") -> str:
-    if explicit:
-        return explicit
-    v = db.get_param("llm", "model_name", "")
-    if v:
-        return str(v)
-    env = os.environ.get("QWEN_MODEL", "")
-    if env:
-        return env
-    models = list_models(base_url)
-    if not models:
-        raise LLMError(f"no models loaded at {base_url}")
-    return pick_model(models)
-
-
-def pick_model(models: list[str], preferred: str = "") -> str:
-    if preferred:
-        return preferred
-    for m in models:
-        if "qwen" in m.lower():
-            return m
-    return models[0]
+    return explicit or str(db.param("llm", "url"))
 
 
 # ── HTTP primitives ─────────────────────────────────────────────────
-def list_models(base_url: str) -> list[str]:
-    r = requests.get(
-        f"{base_url.rstrip('/')}/v1/models",
-        headers=_auth_headers(),
-        timeout=10,
-    )
-    r.raise_for_status()
-    return [m["id"] for m in r.json().get("data", [])]
-
-
 def check_health(base_url: str) -> list[str]:
     """Caller-friendly wrapper: list_models or sys.exit with a clear msg."""
     try:
@@ -92,12 +55,12 @@ def chat(base_url: str,
          stream: bool = False,
          json_mode: bool = False,
          usage_out: dict | None = None):
-    """POST /v1/chat/completions.
+    """POST completions.
 
     Streaming: yields str pieces; final SSE event may carry `usage`.
     Non-stream: yields exactly one str (the full response).
     """
-    url = f"{base_url.rstrip('/')}/v1/chat/completions"
+    url = _url(base_url, "chat_path")
     payload = {
         "model": model,
         "messages": messages,
@@ -113,7 +76,7 @@ def chat(base_url: str,
         json=payload,
         headers=_auth_headers(),
         stream=stream,
-        timeout=TIMEOUT,
+        timeout=int(db.param("llm", "timeout")),
     )
 
     r.raise_for_status()
@@ -168,15 +131,48 @@ def chat_once(base_url: str,
 
 
 def resolve_api_key(explicit: str = "") -> str:
-    if explicit:
-        return explicit
-    v = db.get_param("llm", "api-key", "")
-    if v:
-        return str(v)
-    return os.environ.get("OPENAI_API_KEY", "")
+    return explicit or str(db.param("llm", "api-key"))
 
 
 def _auth_headers() -> dict[str, str]:
     key = resolve_api_key()
     return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+def _url(base_url: str, path_param: str) -> str:
+    """base + api_prefix + endpoint — единственное место склейки."""
+    prefix = str(db.param("llm", "api_prefix")).rstrip("/")
+    return f"{base_url.rstrip('/')}{prefix}{db.param('llm', path_param)}"
+
+
+def resolve_model(base_url: str, explicit: str = "") -> str:
+    if explicit:
+        return explicit
+    v = str(db.param("llm", "model_name"))
+    if v:
+        return v
+    models = list_models(base_url)
+    if not models:
+        raise LLMError(f"no models loaded at {base_url}")
+    return pick_model(models)
+
+
+def pick_model(models: list[str], preferred: str = "") -> str:
+    if preferred:
+        return preferred
+    prefer = str(db.param("llm", "model_prefer")).lower()
+    for m in models:
+        if prefer and prefer in m.lower():
+            return m
+    return models[0]
+
+
+def list_models(base_url: str) -> list[str]:
+    r = requests.get(
+        _url(base_url, "models_path"),
+        headers=_auth_headers(),
+        timeout=int(db.param("llm", "health_timeout")),
+    )
+    r.raise_for_status()
+    return [m["id"] for m in r.json().get("data", [])]
 

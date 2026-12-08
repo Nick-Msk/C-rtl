@@ -50,6 +50,12 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("llm",   "model_name"):            "",
     ("llm",   "api-key"):               "test1",
     ("llm",   "retry_rebuild_count"):   "2",
+    ("llm",   "api_prefix"):            "/v1",
+    ("llm",   "models_path"):           "/models",
+    ("llm",   "chat_path"):             "/chat/completions",
+    ("llm",   "timeout"):               2400,
+    ("llm",   "health_timeout"):        10,
+    ("llm",   "model_prefer"):          "qwen",
     ("track", "mode"):                  "off",     # off | dry | live
     ("track", "backend"):               "jira",    # jira | gitea
     ("track", "jira_link"):             "",
@@ -79,6 +85,10 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("test", "verify_targets"):         "all-{project},run-{project}",
     ("test", "report_fixture"):         "check.md",
     ("test", "classifier_fixture"):     "classifier.json",
+    ("test", "stub_host"):              "127.0.0.1",
+    ("test", "stub_port"):              0,
+    ("test", "stub_chunk"):             256,
+    ("test", "stub_model"):             "emulated",
 }
 
 
@@ -327,9 +337,20 @@ def _schema_sql() -> str:
 def _now_iso() -> str:
     return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
 
+
 def check_extensions() -> list[str]:
     raw = get_param("check", "extensions", ".c,.h")
     return [e.strip().lower() for e in raw.split(",") if e.strip()]
+
+
+def param(module: str, name: str):
+    """Typed value; the default comes from DEFAULTS, so no caller ever
+    repeats a literal (works even before the row exists)."""
+    return get_param(module, name, DEFAULTS[(module, name)])
+
+
+def test_param(name: str):
+    return param("test", name)
 
 
 def report_excluded(report_path) -> list[str]:
@@ -1911,12 +1932,6 @@ def test_cases() -> list[dict]:
     with connect_test() as con:
         return [dict(r) for r in con.execute(
             "SELECT * FROM testcases ORDER BY id")]
-
-
-def test_param(name: str):
-    """Typed test.* value; the default comes from DEFAULTS, so no
-    caller ever repeats a literal (works even before the row exists)."""
-    return get_param("test", name, DEFAULTS[("test", name)])
 
 
 def test_path(name: str) -> Path:

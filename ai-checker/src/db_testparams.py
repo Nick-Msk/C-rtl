@@ -5,11 +5,11 @@ db.py and tests/runner.py both read it without cycles.
 value source: "name" -> MAIN params test.<name>; None -> literal.
 MAIN track.* credentials (link/token/owner) are carried as-is.
 """
-CARRY_MODULES = ("test", "track")
+CARRY_MODULES = ("test", "track", "llm")
 
 OVERRIDES: dict[tuple[str, str], tuple[str | None, str]] = {
     ("llm",   "url"):                  (None, ""),        # runner: stub URL
-    ("llm",   "model_name"):           (None, "emulated"),
+    ("llm",   "model_name"):           ("stub_model", "emulated"),
     ("track", "mode"):                 (None, "live"),
     ("track", "backend"):              (None, "gitea"),
     ("track", "gitea_dry_run"):        (None, "0"),
