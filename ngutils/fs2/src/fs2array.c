@@ -28,7 +28,7 @@ fs2arr_initempty(fs2array *a, size_t from, size_t to) {
         userraise(false, ERR_OUT_OF_RANGE, "Position %zu exceed %zu",
             to, a->size);
     for (size_t i = from; i < to; i++)
-        fs2arr_set_hole(&a->arr[i]);   // we CAN'T free here!! User MUST exec preperly!
+        fs2arr_set_hole(&a->arr[i]);   // we CAN'T free here!! User MUST exec properly!
 } 
 
 /**
