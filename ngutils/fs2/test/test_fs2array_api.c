@@ -840,8 +840,6 @@ Test(fs2_array_api, compact_noop_on_packed) {
     CHECK_PTR_EQ("arr unchanged", orig, a.arr);
     CHECK_EQ   ("hwm",   hwm0, a.hwm);
     CHECK_EQ   ("count", cnt0, a.count);
-    CHECK_EQ   ("hwm",   3, a.hwm);            /* write == hwm, no change */
-    CHECK_EQ   ("count", 3, a.count);
     CHECK_STR_EQ("[0]", "0", a.arr[0].v);
     CHECK_STR_EQ("[2]", "2", a.arr[2].v);
 
