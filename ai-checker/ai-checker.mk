@@ -236,6 +236,14 @@ ai-init-selftest:  ## create/reset the self-test sandbox (repo + test DB + seeds
 ai-selftest:  ## run DB-driven self-test cases (CASE=testprj1 optional)
 	@$(AI_RUN) tests/runner.py $(CASE)
 
+ai-show-proposed-%:  ## validated patch ready to commit: cached diff + subject
+	@$(AI_RUN) src/show.py --project $* --status proposed-to-fix
+
+ai-show-merged-%:    ## merged patches: fix/merge commits + inspect hint
+	@$(AI_RUN) src/show.py --project $* --status merged
+
+ai-show-failed-%:    ## failed findings: full reason + next step
+	@$(AI_RUN) src/show.py --project $* --status failed
 
 install-completion:  ## install shell completion (auto-detects zsh/bash)
 	$(if $(SHELL_KIND),--shell=$(SHELL_KIND),)
