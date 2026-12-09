@@ -1502,7 +1502,7 @@ Test(fs2_api, movefrom_preserves_literal_empty_sz) {
 
     fs2 res = fs2_movefrom(&src);
     CHECK_TRUE("STATIC", fs2_is_static(&res));
-    CHECK_EQ  ("sz preserved", res.sz, src.sz == 1 ? 1 : res.sz);
+    CHECK_EQ  ("sz preserved", res.sz, 1);
     CHECK_FS2VALID(1, &res);
 }
 
