@@ -63,7 +63,8 @@ def chunk_files(files: list[Path], budget: int = MAX_CHARS, *,
                 project_name: str = "",
                 full_headers: bool = False,
                 tag_chars: int = 0,
-                carry_hint: bool = True
+                carry_hint: bool = True,
+                lang: str = "ru"
                 ) -> list[list[tuple[Path | None, str]]]:
     """Pack source files into chunks.
 
@@ -119,7 +120,7 @@ def chunk_files(files: list[Path], budget: int = MAX_CHARS, *,
         else:
             types_block = ""
 
-    hint = suppression_hint(project_name, enabled=carry_hint)
+    hint = suppression_hint(project_name, enabled=carry_hint, lang=lang)
     if hint:
         types_block += hint
 
@@ -432,9 +433,10 @@ def _prepare_run(args) -> dict:
     """One-time setup shared by every project in this invocation."""
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
     sysinfo = system_info()
-    db.seed_defaults()          # BEFORE any prompt lookup: a fresh DB
-                                # gets its prompt_levels rows right here
+    db.seed_defaults()          # BEFORE any prompt lookup: fresh DB gets rows here
+
     lang = str(db.get_param("check", "prompt_lang", "ru"))
+    system_prompt = db.load_prompt("check", lang, **_prompt_subs(lang))
 
     try:
         (OUT_ROOT / "_machine.json").write_text(
@@ -449,10 +451,8 @@ def _prepare_run(args) -> dict:
           f"ram={sysinfo['ram']}", file=sys.stderr)
 
     return {
-        # ONE timestamp for the whole run: every project reviewed in
-        # this invocation must land in the same dated report set.
         "lang": lang,
-        "system_prompt": db.load_prompt("check", lang, **_prompt_subs(lang)),
+        "system_prompt": system_prompt,
         "ts": datetime.now().strftime("%Y-%m-%d_%H-%M-%S"),
         "stream": not args.no_stream,
         "sysinfo": sysinfo,
@@ -674,7 +674,8 @@ def _process_project(name: str, files: list[Path], args,
                          project_name=name,
                          full_headers=args.full_headers,
                          tag_chars=state["tag_chars"],
-                         carry_hint=not args.no_carry)
+                         carry_hint=not args.no_carry,
+                         lang=state["lang"])
 
     base_sha = gitutil.head_sha()
     baseline = gitutil.ensure_baseline_branch(name, runid, base_sha)
