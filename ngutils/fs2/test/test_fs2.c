@@ -1095,6 +1095,9 @@ Test(fs2_api, movefrom_fs2empty_preserves_shape) {
 
     /* src became canonical empty */
     CHECK_TRUE("src canon", fs2_eq_empty(&src));
+
+    fs2_free(&res);
+    assert_balanced();
 }
 
 Test(fs2_api, movefrom_heap_preserves_bodyalloc_on_src) {
