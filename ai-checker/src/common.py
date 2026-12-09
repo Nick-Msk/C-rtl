@@ -270,9 +270,10 @@ def parse_findings(report_text: str) -> list[dict]:
     """
     try:
         import db
-        targets = db.all_prompt_sections()
+        targets = db.all_prompt_levels()
     except Exception:  # noqa: BLE001
-        targets = {"Критично", "Важно", "Мелочи", "Critical", "Important", "Minor"}
+        targets = {"Критично", "Важно", "Мелочи",
+                   "Critical", "Important", "Minor"}
     findings: list[dict] = []
     current_chunk = 1
     counters: dict[tuple[int, str], int] = {}

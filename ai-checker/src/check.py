@@ -44,21 +44,20 @@ from report import (
 from sysinfo import system_info
 
 
-def load_system_prompt(lang: str) -> str:
-    """Load prompt template from file, substitute section names from DB."""
-    from common import AI_ROOT
-    prompt_file = AI_ROOT / "prompts" / f"prompt_check.{lang}"
-    if not prompt_file.is_file():
-        sys.exit(f"ERROR: prompt file not found: {prompt_file}")
-    template = prompt_file.read_text(encoding="utf-8")
-    sections = db.get_prompt_sections(lang)
-    if len(sections) < 3:
-        sys.exit(f"ERROR: not enough sections for lang {lang}: {sections}")
-    return template.format(
-        critical=sections[0],
-        important=sections[1],
-        minor=sections[2],
-    )
+def _prompt_subs(lang: str) -> dict[str, str]:
+    """The template knows WHERE sections go ({sections}) but not WHICH
+    they are or in WHAT order: names and placement come from
+    prompt_levels. level_first/level_last are semantic aliases for
+    prose references ('when in doubt, demote to the lowest section')."""
+    secs = db.get_prompt_levels(lang)
+    if not secs:
+        sys.exit(f"ERROR: prompt_levels has no rows for lang {lang!r}")
+    subs = {"sections": "\n".join(secs),
+            "level_first": secs[0],
+            "level_last": secs[-1]}
+    subs.update({f"level_{i}": n for i, n in enumerate(secs, 1)})
+    return subs
+
 
 def chunk_files(files: list[Path], budget: int = MAX_CHARS, *,
                 project_name: str = "",
@@ -315,12 +314,13 @@ def suppression_hint(project: str, *, enabled: bool, lang: str) -> str:
         print(f"[ai-checker] {project}: suppression hint ON, "
               f"no standing decisions", file=sys.stderr)
         return ""
+    
     print(f"[ai-checker] {project}: suppression hint ON "
           f"({len(rows)} standing decision(s))", file=sys.stderr)
     lines = "\n".join(f"- {r['title']}" for r in rows)
     try:
         return db.load_prompt("check_suppress", lang, lines=lines)
-    except (KeyError, FileNotFoundError) as exc:
+    except (KeyError, FileNotFoundError, OSError) as exc:
         print(f"[ai-checker] warn: suppress template unavailable: {exc}; "
               f"hint skipped", file=sys.stderr)
         return ""
@@ -412,17 +412,29 @@ def _cleanup_old_branches(runid: int) -> None:
                   file=sys.stderr)
 # ── run setup ──────────────────────────────────────────────────────
 
+def _prompt_subs(lang: str) -> dict[str, str]:
+    """Names AND placement come from prompt_levels: the template knows
+    WHERE sections go ({sections}) but not which they are or in what
+    order. level_first/level_last are semantic aliases for prose
+    references ('when in doubt, demote to the lowest section');
+    level_<i> exists if a template ever needs one specific row."""
+    secs = db.get_prompt_levels(lang)
+    if not secs:
+        sys.exit(f"ERROR: prompt_levels has no rows for lang {lang!r}")
+    subs = {"sections": "\n".join(secs),
+            "level_first": secs[0],
+            "level_last": secs[-1]}
+    subs.update({f"level_{i}": n for i, n in enumerate(secs, 1)})
+    return subs
+
+
 def _prepare_run(args) -> dict:
     """One-time setup shared by every project in this invocation."""
-
-    lang = db.get_param("check", "prompt_lang", "ru")
-    secs = db.get_prompt_sections(lang)
-    if len(secs) < 3:
-        sys.exit(f"ERROR: prompts table has <3 sections for lang {lang!r}")
-    
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
     sysinfo = system_info()
-    db.seed_defaults()
+    db.seed_defaults()          # BEFORE any prompt lookup: a fresh DB
+                                # gets its prompt_levels rows right here
+    lang = str(db.get_param("check", "prompt_lang", "ru"))
 
     try:
         (OUT_ROOT / "_machine.json").write_text(
@@ -440,9 +452,7 @@ def _prepare_run(args) -> dict:
         # ONE timestamp for the whole run: every project reviewed in
         # this invocation must land in the same dated report set.
         "lang": lang,
-        "system_prompt": db.load_prompt(
-            "check", lang,
-            critical=secs[0], important=secs[1], minor=secs[2]),
+        "system_prompt": db.load_prompt("check", lang, **_prompt_subs(lang)),
         "ts": datetime.now().strftime("%Y-%m-%d_%H-%M-%S"),
         "stream": not args.no_stream,
         "sysinfo": sysinfo,
@@ -533,12 +543,13 @@ def _stream_chunk(args,
     chunk_usage: dict = {}
     t0 = time.perf_counter()
     try:
-        for piece in llm.chat(args.base_url, ctx["model"],
-                          [{"role": "system", "content": state["system_prompt"]},
-                           {"role": "user",   "content": user}],
-                          temperature=state["temperature"],
-                          stream=state["stream"],
-                          usage_out=chunk_usage):
+        for piece in llm.chat(args.base_url, 
+                              ctx["model"],
+                              [{"role": "system", "content": state["system_prompt"]},
+                               {"role": "user",   "content": user}],
+                            temperature=state["temperature"],
+                            stream=state["stream"],
+                            usage_out=chunk_usage):
             sys.stdout.write(piece)
             sys.stdout.flush()
             ctx["body"].append(piece)

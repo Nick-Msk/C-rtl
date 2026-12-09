@@ -1151,23 +1151,6 @@ def _seed_prompt_files(con: sqlite3.Connection) -> None:
             (ptype, lang, filename, descr))
 
 
-def get_prompt_sections(lang: str) -> list[str]:
-    """Section names for a language, ordered by severity level."""
-    with connect() as con:
-        rows = con.execute(
-            "SELECT name FROM prompts WHERE lang = ? ORDER BY level",
-            (lang,)).fetchall()
-    return [r["name"] for r in rows]
-
-
-def all_prompt_sections() -> set[str]:
-    """All section names across all languages.
-    Used by parse_findings to be language-agnostic."""
-    with connect() as con:
-        rows = con.execute("SELECT name FROM prompts").fetchall()
-    return {r["name"] for r in rows}
-
-
 def prompt_filename(ptype: str, lang: str) -> str:
     with connect() as con:
         row = con.execute(
