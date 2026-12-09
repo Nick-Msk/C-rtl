@@ -1113,7 +1113,7 @@ Test(fs2_api_modificators, trim_static_empty_pattern_abort, .signal = SIGABRT) {
     fs2 s   = FS2LITERAL("hello");
     fs2 pat = FS2EMPTY;
 
-    fs2_trim(&s, &pat);   /* early return */
+    fs2_trim(&s, &pat);   /* aborts: non-empty STATIC */
 
     CHECK_STR_EQ("hello", s.v, "hello");
     CHECK_FS2VALID(1, &s);
