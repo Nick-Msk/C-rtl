@@ -302,9 +302,9 @@ CREATE TABLE IF NOT EXISTS testexpected (
     PRIMARY KEY (id, replyid, seq)
 );
 
-CREATE TABLE IF NOT EXISTS prompts (
+CREATE TABLE IF NOT EXISTS prompt_levels (
     lang  TEXT NOT NULL,
-    level INTEGER NOT NULL,
+    level INTEGER NOT NULL,          -- placement: порядок разделов в промпте
     name  TEXT NOT NULL,
     descr TEXT,
     PRIMARY KEY (lang, level),

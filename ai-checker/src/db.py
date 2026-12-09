@@ -198,7 +198,8 @@ STATUS_PROPOSALS = {
 
 # Section names for check reports, by language and severity level.
 # level: 1=critical, 2=important, 3=minor
-PROMPTS_SECTIONS: list[tuple[str, int, str, str]] = [
+# (lang, level, name, descr) — level = placement in the prompt
+PROMPT_LEVELS: list[tuple[str, int, str, str]] = [
     ("ru", 1, "Критично",  "critical defects: correctness, security, crashes"),
     ("ru", 2, "Важно",     "important issues: API design, thread-safety, portability"),
     ("ru", 3, "Мелочи",    "minor nits: style, typos, documentation"),
@@ -206,6 +207,7 @@ PROMPTS_SECTIONS: list[tuple[str, int, str, str]] = [
     ("en", 2, "Important", "important issues: API design, thread-safety, portability"),
     ("en", 3, "Minor",     "minor nits: style, typos, documentation"),
 ]
+
 
 TRACKER_MAP: dict[tuple[str, str], str] = {
     ("jira", STATUS_ADDED):      "To Do",
@@ -374,6 +376,33 @@ def _test_db_path() -> Path:
 
 
 DB_PATH = _test_db_path() if _TESTING else _CONFIG / "check.db"
+
+
+def _seed_prompt_levels(con: sqlite3.Connection) -> None:
+    for lang, level, name, descr in PROMPT_LEVELS:
+        con.execute(
+            "INSERT INTO prompt_levels (lang, level, name, descr) "
+            "VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(lang, level) DO UPDATE SET "
+            "  name = excluded.name, descr = excluded.descr",
+            (lang, level, name, descr))
+
+
+def get_prompt_levels(lang: str) -> list[str]:
+    """Section names in placement order (ORDER BY level)."""
+    with connect() as con:
+        rows = con.execute(
+            "SELECT name FROM prompt_levels WHERE lang = ? ORDER BY level",
+            (lang,)).fetchall()
+    return [r["name"] for r in rows]
+
+
+def all_prompt_levels() -> set[str]:
+    """Every section name across languages — parse_findings is
+    language-agnostic: it accepts a report written in any of them."""
+    with connect() as con:
+        rows = con.execute("SELECT name FROM prompt_levels").fetchall()
+    return {r["name"] for r in rows}
 
 
 def _tokens_bucket(con, where: str, params: tuple) -> dict | None:
@@ -1112,17 +1141,6 @@ def _seed_params(con: sqlite3.Connection) -> None:
                 (cat, name))
 
 
-def _seed_prompts(con: sqlite3.Connection) -> None:
-    """Section names: level is DB-owned policy (severity order),
-    name and descr are code-owned (refreshed)."""
-    for lang, level, name, descr in PROMPTS_SECTIONS:
-        con.execute(
-            "INSERT INTO prompts (lang, level, name, descr) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(lang, level) DO UPDATE SET name = excluded.name, "
-            "descr = excluded.descr",
-            (lang, level, name, descr))
-
-
 def _seed_prompt_files(con: sqlite3.Connection) -> None:
     for (ptype, lang), (filename, descr) in PROMPT_FILES_META.items():
         con.execute(
@@ -1209,7 +1227,7 @@ def _seed_all(con: sqlite3.Connection) -> None:
     _seed_tracker_milestones(con)
     _seed_modules(con)
     _seed_params(con)
-    _seed_prompts(con)
+    _seed_prompt_levels(con)
     _seed_prompt_files(con)
     import db_status
     db_status.seed(con)
