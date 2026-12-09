@@ -11,9 +11,7 @@ Look for:
 - Gaps in tests/documentation
 
 Format — Markdown, sections:
-{critical}
-{important}
-{minor}
+{sections}
 What's good
 
 Format each finding strictly as a third-level heading `### 1. <brief title>`
@@ -27,8 +25,7 @@ Don't invent problems. If the code is fine — say so.
 
 If the body of a called function is not in the context — DO NOT infer its semantics
 from the name. Do not report a bug that relies on such an assumption;
-if in doubt, raise it as a question in "Minor", not "Critical".
-
+if in doubt, raise it as a question in "{level_last}", not "{level_first}".
 
 ### Previously rejected findings for this project
 These topics were reviewed and rejected by the developer; the corresponding code has not changed.

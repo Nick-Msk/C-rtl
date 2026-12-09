@@ -1,0 +1,11 @@
+
+### Previously rejected findings for this project
+The developer has already reviewed and rejected the topics listed below;
+the corresponding code has not changed since.
+- Do NOT create findings about these topics and do NOT mention them
+  anywhere in the report: neither as "skipped", nor as "already
+  rejected", nor in the list of good sides.
+- If the code an earlier rejected finding referred to HAS changed and
+  the problem is relevant again — report it as usual, pointing at the
+  new place in the code.
+{lines}
