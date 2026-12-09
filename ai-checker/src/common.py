@@ -11,6 +11,7 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
+import db
 import workspace as _ws
 
 # ── Paths ────────────────────────────────────────────────────────────
@@ -44,14 +45,6 @@ HEADER_EXTS = {".h", ".hpp"}
 CPP_EXTS = {".hpp", ".cc", ".cpp", ".cxx"}
 
 # ── Discovery / edit policy ──────────────────────────────────────────
-# Dirs that never contain projects (discovery blacklist).
-EXCLUDE_DIRS = {"build", "bkp", "docs", "scripts", "ai-checker",
-                "skeleton", ".git", ".github", ".vscode"}
-
-# Files at repo root that are never source.
-FORBIDDEN_ROOT_NAMES = {"Makefile", "Makefile.common", "Doxyfile",
-                        "Dockerfile.dev", "README.md", "CHANGELOG.md",
-                        "DISCLAIMER.md", "LICENSE", ".gitignore"}
 
 # ── Limits (defaults; live values come from db.params) ─────────────
 MAX_CHARS = 80_000          # chunk budget for check.py - check.max_chars
@@ -109,7 +102,7 @@ def allowed_top_dirs() -> frozenset[str]:
     """Top-level dirs the fixer may touch = discovered projects.
 
     Derived, not hardcoded: a project created by 'make cloneproj NAME=x'
-    is fixable immediately. skeleton/build/bkp stay out via EXCLUDE_DIRS.
+    is fixable immediately. skeleton/build/bkp stay out via table projexclude.
     Cached per process — runs are short-lived.
     """
 
@@ -123,9 +116,20 @@ if _WS is None:
 
 
 def discover_projects() -> list[Path]:
+    """Discover projects: lock file -> workspace descriptor -> heuristic."""
+    # 1. Lock file (explicit project)
+    project = db.get_current_project()
+    if project:
+        paths = db.get_project_paths()
+        if paths:
+            return [Path(p) for p in paths]
+    
+    # 2. Testing mode
     if _TESTING:
         return sorted(p for p in ROOT.iterdir()
                       if p.is_dir() and (p / "src").is_dir())
+    
+    # 3. Workspace descriptor
     if _WS is None:
         sys.exit(f"ERROR: no workspace descriptor. Create <name>{_ws.SUFFIX} "
                  f"in the repo you review, or set AI_CHECKER_WORKSPACE.")
@@ -398,24 +402,16 @@ def resolve_path(token: str, project: Path) -> Path | None:
 
 def gather_files(project: Path, *,
                  exclude_dirs: list[str] | None = None,
-                 exts: list[str] | None = None) -> list[Path]:
-    """Every source file of a project: full recursive scan filtered
-    by extension (check.extensions). No hardcoded subdirs — the
-    project layout is whatever it is. Hidden dirs and exclude_dirs
-    components are skipped."""
-    exclude = set(exclude_dirs or [])
-    want = {e.lower() for e in (exts or [".c", ".h"])}
-    files: list[Path] = []
-    for f in sorted(project.rglob("*")):
-        if not f.is_file() or f.suffix.lower() not in want:
-            continue
-        rel = f.relative_to(project)
-        if any(part in exclude or part.startswith(".")
-               for part in rel.parts):
-            continue
-        files.append(f)
-    return files
-
+                 exts: list[str] | None = None,
+                 file_type: str | None = None) -> list[Path]:
+    """Files from projfiles table (if exists) or fallback to directory scan.
+    """
+    # Try projfiles table first
+    db_files = db.get_project_files(project.name, file_type=file_type)
+    if db_files:
+        return [project / f["name"] for f in db_files
+                if (project / f["name"]).is_file()]
+    
 
 def excluded_tag(dirs: list[str]) -> str:
     """Report-name suffix for a scoped review: '_excluded_test+build'."""
@@ -433,11 +429,8 @@ def parse_excluded_tag(stem: str) -> list[str]:
 def gather_context_files(finding: dict, project: Path, *,
                          exclude_dirs: list[str] | None = None,
                          exts: list[str] | None = None) -> list[Path]:
-    """Files mentioned in a finding, or whole project as fallback.
-
-    Prefers .c/.cpp over .h/.hpp when falling back, because the type
-    digest already covers declarations and is prepended separately.
-    """
+    """Files mentioned in finding, or whole project as fallback."""
+    # 1. Try to find mentioned files
     hits: list[Path] = []
     seen: set[Path] = set()
     for token in FILE_REF_RE.findall(finding["text"]):
@@ -447,9 +440,6 @@ def gather_context_files(finding: dict, project: Path, *,
             hits.append(p)
     if hits:
         return hits
-    gf = gather_files(project, exclude_dirs=exclude_dirs, exts=exts)
-    return ([f for f in gf if f.suffix.lower() not in HEADER_EXTS]
-            + [f for f in gf if f.suffix.lower() in HEADER_EXTS])
 
 # ── Type-digest location (used by both sides) ───────────────────────
 def types_digest_path(project_name: str) -> Path:

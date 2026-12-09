@@ -22,13 +22,22 @@ from db_validate import validate_params
 
 SCHEMA_VERSION = 17
 
-DB_PATH = Path(__file__).resolve().parent / "config" / "check.db"
+def _current_project_db() -> Path:
+    """Read lock.<project> from AI_ROOT, return config/check-<project>.db.
+    Falls back to config/check.db if no lock file (legacy mode)."""
+    lock_files = list(_HERE.parent.glob("lock.*"))
+    if not lock_files:
+        return _CONFIG / "check.db"
+    if len(lock_files) > 1:
+        print(f"[ai-checker] warn: multiple lock files: {[f.name for f in lock_files]}; "
+              f"using first", file=sys.stderr)
+    project = lock_files[0].suffix[1:]  # lock.fs2 -> fs2
+    return _CONFIG / f"check-{project}.db"
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "config" / "check.sql"
 _schema_cache: str | None = None
 
 CONFIG_TABLES = ("statuses", "params", "transition_status")
-
 
 DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("check", "max_chars"):             80_000,
@@ -272,6 +281,34 @@ PROMPT_FILES_META: dict[tuple[str, str], tuple[str, str]] = {
     ("check_suppress", "en"): ("prompt_check_suppress.en", "suppression hint template"),
 }
 
+# Default scan exclusions. POLICY, DB-owned: rows are inserted only at
+# DB creation / migration; deleting a row is a deliberate per-project
+# un-exclusion and seeding must never resurrect it. descr is code-owned.
+PROJ_DEF_EXCLUDE: list[tuple[str, int, str]] = [
+    ("build", 0, "build artifacts"),
+    ("bkp", 0, "backups"),
+    ("docs", 0, "documentation"),
+    ("scripts", 0, "helper scripts"),
+    ("ai-checker", 0, "the tool itself"),
+    ("skeleton", 0, "project templates"),
+    (".git", 0, "git internals"),
+    (".github", 0, "CI config"),
+    (".vscode", 0, "editor config"),
+    ("__pycache__", 0, "python bytecode"),
+    ("node_modules", 0, "npm deps"),
+    ("venv", 0, "python venv"),
+    (".venv", 0, "python venv"),
+    ("Makefile", 1, "root build file"),
+    ("Makefile.common", 1, "shared build file"),
+    ("Doxyfile", 1, "doxygen config"),
+    ("Dockerfile.dev", 1, "dev image"),
+    ("README.md", 1, "documentation"),
+    ("CHANGELOG.md", 1, "documentation"),
+    ("DISCLAIMER.md", 1, "documentation"),
+    ("LICENSE", 1, "legal"),
+    (".gitignore", 1, "git config"),
+]
+
 _RESOLVED_SQL = "status IN (SELECT name FROM statuses WHERE resolved = 1)"
 
 _HERE           = Path(__file__).resolve().parent        # .../ai-checker/src
@@ -358,7 +395,6 @@ TEST_EXPECTED = [
     (2, 6, 4, "remote status 1/2 = open", "needs-review keeps ticket open"),
     (2, 6, 5, "calls classify = 2", "one stub call per finding"),
 ]
-
         
 def _test_db_path() -> Path:
     """test.db lives in MAIN params (source of truth). Raw read:
@@ -1212,6 +1248,7 @@ def _seed_all(con: sqlite3.Connection) -> None:
     _seed_params(con)
     _seed_prompt_levels(con)
     _seed_prompt_files(con)
+    _refresh_projdefexclude_descr(con)
     import db_status
     db_status.seed(con)
 
@@ -1298,6 +1335,49 @@ def mark_merged(issue_id: int, merge_commit: str) -> bool:
             " fix_branch = NULL,  dt = ? WHERE id = ? AND status = ?",
             (STATUS_MERGED, merge_commit, now, now, issue_id, STATUS_FIXED))
     return cur.rowcount > 0
+
+
+def get_current_project() -> str | None:
+    """Project name from lock file, or None if no lock."""
+    lock_files = list(_HERE.parent.glob("lock.*"))
+    if not lock_files:
+        return None
+    return lock_files[0].suffix[1:]
+
+
+def get_project_files(project: str | None = None,
+                      file_type: str | None = None,
+                      include_deleted: bool = False) -> list[dict]:
+    """Files from projfiles table. By default excludes deleted (del=1)."""
+    proj = project or get_current_project()
+    if not proj:
+        return []
+    q = ("SELECT f.name, f.type, f.descr, f.del "
+         "FROM projfiles f WHERE 1=1")
+    params: list = []
+    if not include_deleted:
+        q += " AND f.del = 0"
+    if file_type:
+        q += " AND f.type = ?"
+        params.append(file_type)
+    q += " ORDER BY f.name"
+    with connect() as con:
+        return [dict(r) for r in con.execute(q, params)]
+
+
+def get_project_paths() -> list[str]:
+    """Absolute paths where proj.py scans for files."""
+    with connect() as con:
+        rows = con.execute("SELECT path FROM projpaths ORDER BY path").fetchall()
+    return [r["path"] for r in rows]
+
+
+def get_file_types() -> list[dict]:
+    """All file type definitions."""
+    with connect() as con:
+        return [dict(r) for r in con.execute(
+            "SELECT type, extension, descr FROM projfiletypes ORDER BY type")]
+
 
 def get_param(category: str, name: str, default):
     """Return typed value from params. Falls back to `default`."""
@@ -2184,4 +2264,29 @@ def test_sync_tracker_enabled() -> None:
             "AND name='backend'").fetchone()[0]
         con.execute("UPDATE trackers SET enabled = (tracker = ?)",
                     (backend,))
+
+
+def _seed_projdefexclude_defaults(con: sqlite3.Connection) -> None:
+    """INSERT the default set. Called ONLY at creation/migration."""
+    now = _now_iso()
+    for name, isfile, descr in PROJ_DEF_EXCLUDE:
+        con.execute(
+            "INSERT OR IGNORE INTO projdefexclude (name, isfile, descr, dt) "
+            "VALUES (?, ?, ?, ?)", (name, isfile, descr, now))
+
+
+def _refresh_projdefexclude_descr(con: sqlite3.Connection) -> None:
+    """descr code-owned; rows themselves are never inserted here."""
+    for name, _isfile, descr in PROJ_DEF_EXCLUDE:
+        con.execute("UPDATE projdefexclude SET descr = ? WHERE name = ?",
+                    (descr, name))
+
+
+def proj_excludes() -> tuple[set[str], set[str]]:
+    """(dir_components, file_names) excluded from scanning, per current DB."""
+    with connect() as con:
+        rows = con.execute(
+            "SELECT name, isfile FROM projdefexclude").fetchall()
+    return ({r["name"] for r in rows if not r["isfile"]},
+            {r["name"] for r in rows if r["isfile"]})
         

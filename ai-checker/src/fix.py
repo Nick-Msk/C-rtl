@@ -32,7 +32,6 @@ import llm
 from common import (
     DEFAULT_LIMIT,
     FIX_DIR,
-    FORBIDDEN_ROOT_NAMES,
     MAX_SOURCE_CHARS,
     OUT_ROOT,
     ROOT,
@@ -260,7 +259,8 @@ def is_forbidden(rel: str) -> bool:
         return True
     if parts[0] not in allowed_top_dirs():
         return True
-    if Path(rel).name in FORBIDDEN_ROOT_NAMES:
+    _dirs, excl_files = db.proj_excludes()
+    if Path(rel).name in excl_files:
         return True
     return Path(rel).suffix.lower() not in SRC_EXTS
 

@@ -245,6 +245,19 @@ ai-show-merged-%:    ## merged patches: fix/merge commits + inspect hint
 ai-show-failed-%:    ## failed findings: full reason + next step
 	@$(AI_RUN) src/show.py --project $* --status failed
 
+# Project management: separate DB per project, lock file for current
+ai-proj-attach-%:  ## attach project, create config/check-<name>.db + lock.<name>
+	@$(AI_RUN) -c "import sys; from pathlib import Path; import proj; proj.attach_project('$*', Path(sys.argv[1]))" $(AI_CHECKER_ROOT)
+
+ai-proj-refresh:   ## re-scan project paths, update projfiles table
+	@$(AI_RUN) -c "import proj; proj.refresh_project_files()"
+
+ai-proj-reset:     ## remove lock file (DB preserved)
+	@$(AI_RUN) -c "import proj; proj.detach_project()"
+
+ai-proj-list:      ## show current project and file counts
+	@$(AI_RUN) -c "import db, proj; p=db.get_current_project(); print(f'Project: {p or \"(none)\"}'); files=db.get_project_files(); print(f'Files: {len(files)} ({sum(1 for f in files if f[\"type\"]==\"source\")} source, {sum(1 for f in files if f[\"type\"]==\"include\")} include, {sum(1 for f in files if f[\"type\"]==\"test\")} test)') if p else None"
+
 install-completion:  ## install shell completion (auto-detects zsh/bash)
 	$(if $(SHELL_KIND),--shell=$(SHELL_KIND),)
 	@bash scripts/install-completion.sh
