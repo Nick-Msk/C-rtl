@@ -605,64 +605,70 @@ def _load_pending(report_path: Path, finding: dict) -> dict | None:
         print(f"  warn: proposal load failed: {exc}", file=sys.stderr)
         return None
 
-def _validate_cached(pending: dict, finding: dict, full_key: str,
-                     project: Path, report_path: Path,
-                     args, ctx: dict, skipped: list[str]):
-    """Verify cached proposal is still valid; return outcome or None."""
-    
-    actor = db_status.fix_actor(args)        # classify или commit
-    if args.apply:
-        # 1. File freshness: SHA-256 against what propose saw
-        for e in pending["edits"]:
-            msg, reason = _check_file_freshness(e, pending["dt"], full_key)
-            if msg is not None:
-                print(msg)
-                skipped.append(f"{full_key}: {reason}")
-                _db_set_if_not_fixed(report_path, finding, db.STATUS_FAILED,
-                                     actor=actor, reason=reason)
-                return None
-        
-        # 2. NEW: snippet presence at baseline (catches whitespace
-        #    mismatches the freshness check cannot see — propose reads
-        #    working tree, commit applies against ctx["base_sha"])
-        for e in pending["edits"]:
-            p = (ROOT / e["file"]).resolve()
-            blob = blob_text(ctx["base_sha"], p)
-            if blob is None:
-                reason = (f"stale: cannot read {e['file']} at baseline "
-                          f"{ctx['base_sha'][:8]}")
-                print(f"  STALE proposal ({reason})")
-                skipped.append(f"{full_key}: {reason}")
-                _db_set_if_not_fixed(report_path, finding, db.STATUS_FAILED,
-                                     actor=actor, reason=reason)
-                return None
-            if e["old_snippet"] not in blob:
-                reason = (f"stale: snippet mismatch at baseline "
-                          f"{ctx['base_sha'][:8]}: "
-                          f"{_snippet_mismatch_detail(e['old_snippet'], blob)}")
-                print(f"  STALE proposal ({reason})")
-                print(f"  rerun 'make ai-fix-propose-{project.name} "
-                      f"FIXLIST=\"{full_key}\" AI_FIX_REFETCH=1'")
-                skipped.append(f"{full_key}: {reason}")
-                _db_set_if_not_fixed(report_path, finding, db.STATUS_FAILED,
-                                     actor=actor, reason=reason)
-                return None
-    
-    parsed, err = _resolve_cached_edits(pending["edits"], 
-                                        project)
-    
-    if err:
-        print(f"  STALE proposal ({err})")
-        print(f"  rerun 'make ai-fix-log AI_FIX_REFETCH=1 "
-              f"FIXLIST=\"{full_key}\"' to reclassify")
-        skipped.append(f"{full_key}: stale: {err}")
-        _db_set_if_not_fixed(report_path, finding, db.STATUS_FAILED,
-                             actor=actor, reason=f"stale: {err}")
-        return None
+# ── Cached-proposal validity ────────────────────────────────────────
+# Check contract: (pending, edits, ctx, project, full_key) ->
+#   None            ok
+#   (reason, hints) first failure wins; hints printed after reason
+# The commit's input is the BASELINE tree (worktree from ctx["base_sha"]),
+# never the working tree: working-tree drift since propose is ai-merge's
+# concern (it conflicts there if real). Hence the only apply-gate is
+# "old_snippet exists verbatim at baseline". New gates join the tuple.
 
-    explanation = "; ".join(
-        e.get("explanation", "") for _, e in parsed
-        if e.get("explanation"))
+def _refetch_hint(project: Path, full_key: str) -> str:
+    return (f"rerun 'make ai-fix-{project.name} AI_FIX_REFETCH=1 "
+            f"FIXLIST=\"{full_key}\"' to reclassify")
+
+
+def _chk_baseline_snippet(pending, edits, ctx, project, full_key):
+    """old_snippet verbatim at ctx['base_sha']: the commit applies to
+    the baseline blob, the working tree is not its input."""
+    for e in edits:
+        blob = blob_text(ctx["base_sha"], (ROOT / e["file"]).resolve())
+        if blob is None:
+            return (f"cannot read {e['file']} at baseline "
+                    f"{ctx['base_sha'][:8]}"), ()
+        if e["old_snippet"] not in blob:
+            return (f"snippet mismatch at baseline {ctx['base_sha'][:8]}: "
+                    f"{_snippet_mismatch_detail(e['old_snippet'], blob)}"), (
+                (f"rerun 'make ai-fix-propose-{project.name} "
+                f"FIXLIST=\"{full_key}\" AI_FIX_REFETCH=1'"),)
+    return None
+
+
+_APPLY_CHECKS = (_chk_baseline_snippet,)
+
+def _fail_stale(report_path, finding, full_key, actor, skipped,
+                reason: str, hints: tuple[str, ...] = ()) -> None:
+    """The single failure path: print, account, record status.
+    One place, so skipped-list wording and the DB reason never drift."""
+    print(f"  STALE proposal: {reason}")
+    for h in hints:
+        print(f"  {h}")
+    skipped.append(f"{full_key}: stale: {reason}")
+    _db_set_if_not_fixed(report_path, finding, db.STATUS_FAILED,
+                         actor=actor, reason=f"stale: {reason}")
+
+
+def _validate_cached(pending, finding, full_key, project, report_path,
+                     args, ctx, skipped):
+    """Verify a cached proposal is still applicable; outcome or None.
+    Applicability = ordered independent checks (_APPLY_CHECKS under
+    --apply, path resolution always); first failure wins via _fail_stale."""
+    actor = db_status.fix_actor(args)
+    if args.apply:
+        for check in _APPLY_CHECKS:
+            bad = check(pending, pending["edits"], ctx, project, full_key)
+            if bad is not None:
+                _fail_stale(report_path, finding, full_key, actor,
+                            skipped, *bad)
+                return None
+    parsed, err = _resolve_cached_edits(pending["edits"], project)
+    if err is not None:
+        _fail_stale(report_path, finding, full_key, actor, skipped, err,
+                    (_refetch_hint(project, full_key),))
+        return None
+    explanation = "; ".join(e.get("explanation", "") for _, e in parsed
+                            if e.get("explanation"))
     rels = [str(p.relative_to(ROOT)) for p, _ in parsed]
     commit_subject = pending.get("commit_subject", "")
     commit_msg = build_commit_msg(
@@ -679,23 +685,6 @@ def _validate_cached(pending: dict, finding: dict, full_key: str,
         "dt": pending["dt"],
     }
 
-
-def _check_file_freshness(e: dict, dt: str, key: str):
-    """Return (message, reason_short) if file changed, else (None, None)."""
-    path = ROOT / e["file"]
-    try:
-        cur = hashlib.sha256(
-            path.read_text(encoding="utf-8").encode()).hexdigest()
-    except OSError as exc:
-        return (f"  STALE proposal: cannot read {e['file']}: {exc}",
-                f"stale: {exc}")
-    if cur != e.get("file_sha256"):
-        return ((f"  STALE proposal: {e['file']} changed since "
-                f"dry-run ({dt})\n"
-                f"  rerun 'make ai-fix-log AI_FIX_REFETCH=1 "
-                f"FIXLIST=\"{key}\"' to reclassify"),
-                "stale: file changed")
-    return None, None
 
 def _snippet_mismatch_detail(old: str, blob: str) -> str:
     """First divergence between old_snippet and file content:
