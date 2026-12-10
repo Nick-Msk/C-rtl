@@ -52,7 +52,14 @@ def refresh(project: str | None = None) -> None:
     scanned: dict[str, str] = {}
     for root in paths:
         scanned.update(scan_project(Path(root)))
+        modules: dict[str, str] = {}
+
+    for root in paths:
+        modules.update(scan_modules(Path(root)))
+        scanned.update(scan_project(Path(root)))
+    _mc = db.projmodules_sync(modules)
     c = db.projfiles_sync(scanned)
+
     print(f"[ai-proj] {proj}: +{c['added']} added, {c['restored']} restored, "
           f"{c['retyped']} retyped, {c['deleted']} deleted, "
           f"{len(scanned)} active")
@@ -95,23 +102,27 @@ def detach() -> None:
     db.point_at_lock()
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description="project inventory management")
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("attach", help="attach a project from any path")
-    a.add_argument("root", help="project dir, absolute or relative to cwd")
-    a.add_argument("name", nargs="?", default="",
-                   help="override project name (default: dir basename)")
-    sub.add_parser("refresh", help="re-scan projpaths -> projfiles")
-    sub.add_parser("reset", help="remove lock file (DB preserved)")
-    sub.add_parser("list", help="current project + per-type counts")
-    args = ap.parse_args()
+def scan_modules(root: Path) -> dict[str, str]:
+    excl_dirs, _ = db.proj_excludes()
+    mods = {p.name: p.name for p in sorted(root.iterdir())
+            if p.is_dir() and not p.name.startswith(".")
+            and p.name not in excl_dirs and (p / "src").is_dir()}
+    return mods or {db.PROJ_MODULE_DEFAULT: db.PROJ_MODULE_DEFAULT}
+
+
+def _run(args) -> int:
     if args.cmd == "attach":
         attach(args.root, args.name)
     elif args.cmd == "refresh":
         refresh()
     elif args.cmd == "reset":
         detach()
+    elif args.cmd == "split":
+        import split_common
+        split_common.run(args.strategy)
+    elif args.cmd == "splits":
+        import split_common
+        print(", ".join(split_common.available()) or "(none)")
     else:
         proj = db.get_current_project()
         if not proj:
@@ -124,6 +135,21 @@ def main() -> int:
               + ", ".join(f"{t}={n}" for t, n in sorted(counts.items())))
     return 0
 
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="project inventory management")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("attach", help="attach a project from any path")
+    a.add_argument("root", help="project dir, absolute or relative to cwd")
+    a.add_argument("name", nargs="?", default="",
+                   help="override project name (default: dir basename)")
+    sub.add_parser("refresh", help="re-scan projpaths -> projfiles")
+    sub.add_parser("reset", help="remove lock file (DB preserved)")
+    sub.add_parser("list", help="current project + per-type counts")
+    s = sub.add_parser("split", help="assign modules via a strategy")
+    s.add_argument("strategy")
+    sub.add_parser("splits", help="list available split strategies")
+    return _run(ap.parse_args())
 
 if __name__ == "__main__":
     raise SystemExit(main())

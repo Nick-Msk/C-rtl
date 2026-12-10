@@ -36,7 +36,6 @@ def _p(name: str) -> Path:
     return db.test_path(name)
 
 REPO, OUT, MERGE = _p("repo"), _p("out"), _p("mergearea")
-WS_NAME = str(db.get_param("test", "workspace", "selftest.workspace.py"))
 PROD = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"],
                            cwd=TOOL, text=True, capture_output=True,
                            check=True).stdout.strip())
@@ -119,9 +118,6 @@ def _install_projects() -> list[str]:
 
 
 def _git_baseline(names: list[str]) -> None:
-    (REPO / WS_NAME).write_text(
-        "workspace.projects(" + ", ".join(repr(n) for n in names) + ")\n",
-        encoding="utf-8")
     # build interface of the sandbox: mirrors ngutils' root Makefile
     # (forwarding targets). MUST be committed — worktrees check out the
     # baseline sha, a target absent there fails every verify.
@@ -160,7 +156,7 @@ def _child_env() -> dict:
     e.update({
         "TESTING": "1",
         "AI_CHECKER_DB": str(TESTDB),
-        "AI_CHECKER_WORKSPACE": str(REPO / WS_NAME),
+        "AI_CHECKER_ROOT": str(REPO),
         "AI_CHECKER_OUT": str(OUT),
         "AI_CHECKER_MERGEAREA": str(MERGE),
         "GIT_AUTHOR_NAME": "selftest", "GIT_AUTHOR_EMAIL": "t@t",

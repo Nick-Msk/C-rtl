@@ -12,22 +12,31 @@ from functools import lru_cache
 from pathlib import Path
 
 import db
-import workspace as _ws
 
 # ── Paths ────────────────────────────────────────────────────────────
-AI_ROOT = Path(__file__).resolve().parent.parent      # .../ai-checker
-
+AI_ROOT = Path(__file__).resolve().parent.parent
 _TESTING = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
-if _TESTING:
-    _tw = os.environ.get("AI_CHECKER_WORKSPACE", "").strip()
-    if not _tw:
-        sys.exit("ERROR: TESTING=1 without AI_CHECKER_WORKSPACE; "
-                 "run via make ai-selftest (tests/runner.py)")
-    _WS = _ws.resolve(_tw)          # explicit: no fallback search into prod
-else:
-    _WS = _ws.resolve()
 
-ROOT = _WS.root_path if _WS else Path.cwd()
+
+def _lock_root() -> Path | None:
+    for lf in sorted(AI_ROOT.glob("lock.*")):
+        try:
+            p = Path(lf.read_text(encoding="utf-8").strip())
+        except OSError:
+            continue
+        if p.is_absolute() and p.is_dir():
+            return p
+    return None
+
+
+if _TESTING:
+    _r = os.environ.get("AI_CHECKER_ROOT", "").strip()
+    if not _r:
+        sys.exit("ERROR: TESTING=1 without AI_CHECKER_ROOT; "
+                 "run via make ai-selftest (tests/runner.py)")
+    ROOT = Path(_r).resolve()
+else:
+    ROOT = _lock_root() or Path.cwd()
 
 OUT_ROOT = Path(os.environ.get("AI_CHECKER_OUT")
                 or (ROOT / "reports" if _TESTING else AI_ROOT / "reports"))
@@ -109,32 +118,20 @@ def allowed_top_dirs() -> frozenset[str]:
     return frozenset(p.name for p in discover_projects())
 
 
-if _WS is None:
-    print(f"[ai-checker] warn: no *{_ws.SUFFIX} found from {Path.cwd()}; "
-          f"project commands will fail (DB-only commands still work)",
-          file=sys.stderr)
-
-
 def discover_projects() -> list[Path]:
-    """Discover projects: lock file -> workspace descriptor -> heuristic."""
-    # 1. Lock file (explicit project)
-    import db  # lazy: db imports common at module level
-    
-    if db.get_current_project():
-        paths = db.get_project_paths()
-        if paths:
-            return [Path(p) for p in paths]
-    
-    # 2. Testing mode
     if _TESTING:
         return sorted(p for p in ROOT.iterdir()
                       if p.is_dir() and (p / "src").is_dir())
-    
-    # 3. Workspace descriptor
-    if _WS is None:
-        sys.exit(f"ERROR: no workspace descriptor. Create <name>{_ws.SUFFIX} "
-                 f"in the repo you review, or set AI_CHECKER_WORKSPACE.")
-    return _WS.project_paths()
+    import db  # lazy: db imports common at module level
+    if db.get_current_project():
+        mods = [m for m in db.proj_modules() if not m["excl"]]
+        roots = db.get_project_paths()
+        if mods and roots:
+            base = Path(roots[0])
+            return [base if m["relativepath"] == db.PROJ_MODULE_DEFAULT
+                    else base / m["relativepath"] for m in mods]
+    sys.exit("ERROR: no lock.<project>; attach one: "
+             "make ai-proj-attach PROJPATH=<dir>")
 
 def rel_display(p: Path) -> str:
     """Human-readable path relative to the workspace (AI_ROOT.parent),

@@ -258,6 +258,15 @@ ai-proj-reset:     ## drop lock file (DB preserved)
 ai-proj-list:      ## current project + per-type file counts
 	@$(AI_RUN) src/proj.py list
 
+ai-proj-splitbydir:  ## simplest split: one module per top-level directory
+	@$(AI_RUN) src/proj.py split bydir
+
+ai-proj-split-%:     ## custom strategy: src/split_$*.py (propose contract)
+	@$(AI_RUN) src/proj.py split $*
+
+ai-proj-splits:      ## list available split strategies
+	@$(AI_RUN) src/proj.py splits
+
 install-completion:  ## install shell completion (auto-detects zsh/bash)
 	$(if $(SHELL_KIND),--shell=$(SHELL_KIND),)
 	@bash scripts/install-completion.sh

@@ -1424,6 +1424,9 @@ def mark_merged(issue_id: int, merge_commit: str) -> bool:
 
 def get_current_project() -> str | None:
     """Project name from lock file, or None if no lock."""
+
+    if _TESTING:
+        return None
     lock_files = list(_HERE.parent.glob("lock.*"))
     if not lock_files:
         return None
@@ -2550,6 +2553,30 @@ def projfiles_sync(scanned: dict[str, str]) -> dict[str, int]:
                 con.execute("UPDATE projfiles SET del=1, dt=? WHERE name=?",
                             (now, name))
                 c["deleted"] += 1
+    return c
+
+
+def projfiles_assign(assign: dict[str, str]) -> dict[str, int]:
+    """Pin files to named modules (strategy output). '.' = back to auto.
+    Names absent from the inventory are skipped, not created: the
+    inventory is owned by refresh, splitting only re-labels it."""
+    now = _now_iso()
+    c = {"moved": 0, "kept": 0}
+    with connect() as con:
+        for name, mod in assign.items():
+            row = con.execute(
+                "SELECT module FROM projfiles WHERE name = ?",
+                (name,)).fetchone()
+            if row is None:
+                continue
+            if row["module"] == mod:
+                c["kept"] += 1
+                continue
+            con.execute(
+                "UPDATE projfiles SET module = ?, dt = ? WHERE name = ?",
+                (mod, now, name))
+            c["moved"] += 1
+            print(f"[ai-proj] File {name} moved {row['module']} -> {mod}")
     return c
 
 
