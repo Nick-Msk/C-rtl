@@ -12,32 +12,30 @@ from pathlib import Path
 import db
 from common import AI_ROOT
 
-TEST_DIR_RE = re.compile(r"(?:^|/)tests?/")
 
-
-def _classify(rel: Path, ext_map: dict[str, str],
+def _classify(rel: Path, ext_map: dict[str, str], name_map: dict[str, str],
               excl_dirs: set[str], excl_files: set[str]) -> str | None:
     if any(p in excl_dirs or p.startswith(".") for p in rel.parts):
         return None
     if len(rel.parts) == 1 and rel.name in excl_files:
         return None
-    t = ext_map.get(rel.suffix.lower())
-    if t is None:
-        return None
-    return "test" if TEST_DIR_RE.search(str(rel)) else t
+    # Type only: exact name first (Makefile), then extension. Whether a
+    # file is a test is the user's call, never inferred from directories.
+    return name_map.get(rel.name) or ext_map.get(rel.suffix.lower())
 
 
 def scan_project(root: Path) -> dict[str, str]:
     if not root.is_dir():
         return {}
     ext_map = db.file_type_by_ext()
+    name_map = db.file_type_by_name()
     excl_dirs, excl_files = db.proj_excludes()
     out: dict[str, str] = {}
     for p in sorted(root.rglob("*")):
         if not p.is_file():
             continue
         rel = p.relative_to(root)
-        t = _classify(rel, ext_map, excl_dirs, excl_files)
+        t = _classify(rel, ext_map, name_map, excl_dirs, excl_files)
         if t:
             out[str(rel)] = t
     return out

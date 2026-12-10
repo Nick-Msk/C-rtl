@@ -287,13 +287,18 @@ PROMPT_FILES_META: dict[tuple[str, str], tuple[str, str]] = {
 FILE_TYPE_MAP: dict[str, str] = {
     ".c": "source", ".cpp": "source", ".cc": "source", ".cxx": "source",
     ".h": "include", ".hpp": "include", ".hxx": "include", ".inl": "include",
+    ".mk": "make",
 }
-
+# Exact names with no usable extension — same dictionary family.
+FILE_TYPE_NAMES: dict[str, str] = {
+    "Makefile": "make", "makefile": "make", "GNUmakefile": "make",
+    "Makefile.common": "make",
+}
 PROJ_FILE_TYPES: dict[str, str] = {
     "source":  "C/C++ implementation files",
     "include": "Header files (declarations, macros, inline)",
+    "make":    "Makefiles and make fragments (build description)",
 }
-
 # Default scan exclusions. POLICY, DB-owned: rows are inserted only at
 # DB creation / migration; deleting a row is a deliberate per-project
 # un-exclusion and seeding must never resurrect it. descr is code-owned.
@@ -332,27 +337,33 @@ def main_db_path() -> Path:
 
 def carry_config_from(src: Path) -> dict[str, int]:
     """Copy DB-owned configuration from another ai-checker db into the
-    CURRENT one, in ONE transaction (ATTACH): params values plus the
-    policy columns (terminal/resolved, allowed, enabled, tracker
-    values/colors). Code-owned columns stay as seeded here.
-    Attaching a project must not re-ask for llm url/token/tracker creds.
+    CURRENT one. Source is read on its OWN connection; target writes
+    run in the caller's single transaction. ATTACH/DETACH must not be
+    used here: DETACH fails with 'database src is locked' while the
+    write transaction opened by connect() is still live.
     Missing source or missing table = skip, not crash."""
+
+    if not src.is_file() or src.resolve() == DB_PATH.resolve():
+        return {}
     out: dict[str, int] = {}
-    if not src.is_file():
-        return out
-    with connect() as con:
-        con.execute("ATTACH DATABASE ? AS src", (str(src),))
-        try:
-            have = {r[0] for r in con.execute(
-                "SELECT name FROM src.sqlite_master WHERE type='table'")}
+    s = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+    s.row_factory = sqlite3.Row
+    try:
+        have = {r[0] for r in s.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        with connect() as con:
             if "params" in have:
-                out["params"] = con.execute(
+                rows = [(r["module"], r["name"], r["value"],
+                         r["default_value"], r["dt"])
+                        for r in s.execute("SELECT module, name, value, "
+                                           "default_value, dt FROM params")]
+                con.executemany(
                     "INSERT INTO params (module,name,value,default_value,dt) "
-                    "SELECT module,name,value,default_value,dt FROM src.params "
-                    "WHERE true "                      # ON = upsert, not join
+                    "VALUES (?,?,?,?,?) "
                     "ON CONFLICT(module,name) DO UPDATE SET "
                     "  value=excluded.value, "
-                    "  default_value=excluded.default_value").rowcount
+                    "  default_value=excluded.default_value", rows)
+                out["params"] = len(rows)
             # (table, DB-owned columns, key columns)
             for table, cols, key in (
                     ("statuses", ("terminal", "resolved"), ("name",)),
@@ -363,16 +374,19 @@ def carry_config_from(src: Path) -> dict[str, int]:
                      ("status", "actor", "new_status"))):
                 if table not in have:
                     continue
-                match = " AND ".join(f"s.{k} = {table}.{k}" for k in key)
-                sets = ", ".join(
-                    f"{c} = (SELECT s.{c} FROM src.{table} s WHERE {match})"
-                    for c in cols)
-                out[table] = con.execute(
-                    f"UPDATE {table} SET {sets} "
-                    f"WHERE EXISTS (SELECT 1 FROM src.{table} s "
-                    f"WHERE {match})").rowcount
-        finally:
-            con.execute("DETACH DATABASE src")
+                sel = ", ".join(key + cols)
+                src_rows = [tuple(r) for r in s.execute(
+                    f"SELECT {sel} FROM {table}")]
+                if not src_rows:
+                    continue
+                sets = ", ".join(f"{c} = ?" for c in cols)
+                where = " AND ".join(f"{k} = ?" for k in key)
+                cur = con.executemany(
+                    f"UPDATE {table} SET {sets} WHERE {where}",
+                    [row[len(key):] + row[:len(key)] for row in src_rows])
+                out[table] = cur.rowcount
+    finally:
+        s.close()
     return out
 
 
@@ -2331,19 +2345,37 @@ def test_sync_tracker_enabled() -> None:
 
 
 def _seed_projfiletypes(con: sqlite3.Connection) -> None:
-    """type rows code-owned; extension list DB-owned (insert-if-missing,
-    a user may widen it); descr code-owned. One row per type: extension
-    holds the comma list (same convention as check.extensions)."""
     now = _now_iso()
-    exts: dict[str, list[str]] = {}
+    tokens: dict[str, list[str]] = {}
     for ext, t in FILE_TYPE_MAP.items():
-        exts.setdefault(t, []).append(ext)
+        tokens.setdefault(t, []).append(ext)
+    for name, t in FILE_TYPE_NAMES.items():
+        tokens.setdefault(t, []).append(name)
     for t, descr in PROJ_FILE_TYPES.items():
         con.execute(
             "INSERT INTO projfiletypes (type, extension, descr, dt) "
             "VALUES (?, ?, ?, ?) "
             "ON CONFLICT(type) DO UPDATE SET descr = excluded.descr",
-            (t, ",".join(sorted(exts.get(t, []))), descr, now))
+            (t, ",".join(sorted(tokens.get(t, []))), descr, now))
+
+
+def _file_type_tokens() -> dict[str, str]:
+    out: dict[str, str] = {}
+    for r in get_file_types():
+        for tok in (r["extension"] or "").split(","):
+            tok = tok.strip()
+            if tok:
+                out[tok] = r["type"]
+    return out
+
+
+def file_type_by_ext() -> dict[str, str]:
+    return {k: v for k, v in _file_type_tokens().items() if k.startswith(".")}
+
+
+def file_type_by_name() -> dict[str, str]:
+    return {k: v for k, v in _file_type_tokens().items()
+            if not k.startswith(".")}
 
 
 def _seed_projdefexclude(con: sqlite3.Connection) -> None:
@@ -2367,16 +2399,6 @@ def proj_excludes() -> tuple[set[str], set[str]]:
             "SELECT name, isfile FROM projdefexclude").fetchall()
     return ({r["name"] for r in rows if not r["isfile"]},
             {r["name"] for r in rows if r["isfile"]})
-
-def file_type_by_ext() -> dict[str, str]:
-    """ext -> type from projfiletypes (DB-owned extension lists)."""
-    out: dict[str, str] = {}
-    for r in get_file_types():
-        for e in (r["extension"] or "").split(","):
-            e = e.strip().lower()
-            if e:
-                out[e] = r["type"]
-    return out
 
 
 def projfiles_sync(scanned: dict[str, str]) -> dict[str, int]:
