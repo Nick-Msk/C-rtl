@@ -1430,7 +1430,7 @@ def get_project_files(file_type: str | None = None,
                       module: str | None = None) -> list[dict]:
     q = ("SELECT f.name, f.type, f.module, f.descr, f.del, f.excl, "
          "       m.excl AS module_excl "
-         "FROM projfiles f JOIN projmodule m ON m.name = f.module "
+         "FROM projfiles f JOIN projmodules m ON m.name = f.module "
          "WHERE 1=1")
     params: list = []
     if not include_deleted:
@@ -2420,7 +2420,7 @@ def project_db_path(name: str) -> Path:
 
 
 def proj_modules(include_deleted: bool = False) -> list[dict]:
-    q = "SELECT name, relativepath, descr, del, excl FROM projmodule"
+    q = "SELECT name, relativepath, descr, del, excl FROM projmodules"
     if not include_deleted:
         q += " WHERE del = 0"
     with connect() as con:
@@ -2459,24 +2459,24 @@ def projmodules_sync(scanned: dict[str, str]) -> dict[str, int]:
         else dict(scanned)
     with connect() as con:
         cur = {r["name"]: r["del"] for r in con.execute(
-            "SELECT name, del FROM projmodule")}
+            "SELECT name, del FROM projmodules")}
         for name, rel in want.items():
             old = cur.get(name)
             if old is None:
                 descr = "all proj defaulted" if name == "." else ""
                 con.execute(
-                    "INSERT INTO projmodule "
+                    "INSERT INTO projmodules "
                     "(name, relativepath, descr, del, excl, dt) "
                     "VALUES (?, ?, ?, 0, 0, ?)", (name, rel, descr, now))
                 c["added"] += 1
                 print(f"[ai-proj] module {name} ({rel}) added")
             elif old == 1:
-                con.execute("UPDATE projmodule SET del=0, relativepath=?, "
+                con.execute("UPDATE projmodules SET del=0, relativepath=?, "
                             "dt=? WHERE name=?", (rel, now, name))
                 c["restored"] += 1
         for name, del_flag in cur.items():
             if name not in want and del_flag == 0:
-                con.execute("UPDATE projmodule SET del=1, dt=? WHERE name=?",
+                con.execute("UPDATE projmodules SET del=1, dt=? WHERE name=?",
                             (now, name))
                 c["deleted"] += 1
     return c

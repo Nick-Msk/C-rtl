@@ -333,10 +333,9 @@ CREATE TABLE IF NOT EXISTS projpaths (
     dt   TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS projmodule (
+CREATE TABLE IF NOT EXISTS projmodules (
     name         TEXT PRIMARY KEY,
     relativepath TEXT NOT NULL UNIQUE,
-    module       TEXT NOT NULL DEFAULT '.' REFERENCES projmodule(name),
     descr        TEXT,
     del          INTEGER NOT NULL DEFAULT 0 CHECK (del IN (0, 1)),
     excl         INTEGER NOT NULL DEFAULT 0 CHECK (excl IN (0, 1)),
@@ -344,20 +343,21 @@ CREATE TABLE IF NOT EXISTS projmodule (
 );
 
 CREATE TABLE IF NOT EXISTS projfiles (
-    name TEXT PRIMARY KEY,
-    type TEXT NOT NULL REFERENCES projfiletypes(type),
-    descr TEXT,
-    del  INTEGER NOT NULL DEFAULT 0 CHECK (del IN (0, 1)),
-    dt   TEXT NOT NULL
+    name        TEXT PRIMARY KEY,
+    type        TEXT NOT NULL REFERENCES projfiletypes(type),
+    module      TEXT NOT NULL DEFAULT '.' REFERENCES projmodule(name),
+    descr       TEXT,
+    del         INTEGER NOT NULL DEFAULT 0 CHECK (del IN (0, 1)),
+    dt          TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_projfiles_type ON projfiles(type);
 CREATE INDEX IF NOT EXISTS idx_projfiles_del ON projfiles(del);
 
 CREATE TABLE IF NOT EXISTS projdefexclude (
-    name   TEXT PRIMARY KEY,
-    isfile INTEGER NOT NULL CHECK (isfile IN (0, 1)),  -- 0: компонент каталога, 1: имя файла
-    descr  TEXT,
-    dt     TEXT NOT NULL
+    name        TEXT PRIMARY KEY,
+    isfile      INTEGER NOT NULL CHECK (isfile IN (0, 1)),  -- 0: компонент каталога, 1: имя файла
+    descr       TEXT,
+    dt          TEXT NOT NULL
 );
 
