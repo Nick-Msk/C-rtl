@@ -771,6 +771,13 @@ def _classify_with_llm(finding,
         single = verdict.get("edit")
         raw_edits = [single] if single else []
 
+    if ctx.get("propose") and not raw_edits:
+        print("  PROPOSE: no edits produced — confirming no_action")
+        _db_set(report_path, finding, db.STATUS_NO_ACTION, actor=actor,
+                reason=reason or "propose produced no edits: nothing to fix")
+        skipped.append(f"{full_key}: propose produced no edits")
+        return None
+
     if ctx.get("propose"):
         parsed, verr = validate_edits_propose(raw_edits, project)
     else:
@@ -1361,7 +1368,7 @@ def _process_project(label: str, report_path: Path, project: Path,
     for idx, finding in enumerate(findings, 1):
         t_finding = time.perf_counter()
         files = gather_context_files(finding, project)
-        
+
         _handle_finding(idx, len(findings), finding, project,
                         report_path, files, args, model, ctx,
                         applied, skipped, needs_review)
