@@ -381,6 +381,22 @@ def carry_config_from(src: Path) -> dict[str, int]:
                     f"UPDATE {table} SET {sets} WHERE {where}",
                     [row[len(key):] + row[:len(key)] for row in src_rows])
                 out[table] = cur.rowcount
+                
+                # NEW: delete rows that don't exist in source
+                src_keys = [row[:len(key)] for row in src_rows]
+                if src_keys:
+                    # Build WHERE NOT (key1=? AND key2=? ...) OR (key1=? AND key2=? ...)
+                    not_in_clauses = []
+                    for k in src_keys:
+                        clause = "(" + " AND ".join(f"{col}=?" for col in key) + ")"
+                        not_in_clauses.append(clause)
+                    not_in_where = "NOT (" + " OR ".join(not_in_clauses) + ")"
+                    flat_keys = [v for row in src_keys for v in row]
+                    del_cur = con.execute(
+                        f"DELETE FROM {table} WHERE {not_in_where}",
+                        flat_keys)
+                    if del_cur.rowcount:
+                        out[f"{table}_deleted"] = del_cur.rowcount
     finally:
         s.close()
     return out
