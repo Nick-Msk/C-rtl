@@ -348,6 +348,7 @@ CREATE TABLE IF NOT EXISTS projfiles (
     module      TEXT NOT NULL DEFAULT '.' REFERENCES projmodule(name),
     descr       TEXT,
     del         INTEGER NOT NULL DEFAULT 0 CHECK (del IN (0, 1)),
+    excl        INTEGER NOT NULL DEFAULT 0 CHECK (excl IN (0, 1)),
     dt          TEXT NOT NULL
 );
 
