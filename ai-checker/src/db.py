@@ -1425,22 +1425,26 @@ def get_current_project() -> str | None:
 
 
 def get_project_files(file_type: str | None = None,
-                      include_deleted: bool = False) -> list[dict]:
-    """Files from projfiles table. By default excludes deleted (del=1)."""
-    proj = get_current_project()
-    if not proj:
-        return []
-    q = ("SELECT f.name, f.type, f.descr, f.del "
-         "FROM projfiles f WHERE 1=1")
+                      include_deleted: bool = False,
+                      include_excluded: bool = False,
+                      module: str | None = None) -> list[dict]:
+    q = ("SELECT f.name, f.type, f.module, f.descr, f.del, f.excl, "
+         "       m.excl AS module_excl "
+         "FROM projfiles f JOIN projmodule m ON m.name = f.module "
+         "WHERE 1=1")
     params: list = []
     if not include_deleted:
         q += " AND f.del = 0"
+    if not include_excluded:
+        q += " AND f.excl = 0 AND m.excl = 0"
     if file_type:
         q += " AND f.type = ?"
         params.append(file_type)
-    q += " ORDER BY f.name"
+    if module:
+        q += " AND f.module = ?"
+        params.append(module)
     with connect() as con:
-        return [dict(r) for r in con.execute(q, params)]
+        return [dict(r) for r in con.execute(q + " ORDER BY f.name", params)]
 
 
 def get_project_paths() -> list[str]:
@@ -2401,37 +2405,6 @@ def proj_excludes() -> tuple[set[str], set[str]]:
             {r["name"] for r in rows if r["isfile"]})
 
 
-def projfiles_sync(scanned: dict[str, str]) -> dict[str, int]:
-    """Reconcile projfiles with a fresh scan {rel_name: type} in ONE
-    transaction: new -> active, deleted-and-back -> revived, type
-    changed -> retyped, missing -> del=1 (history kept)."""
-    now = _now_iso()
-    c = {"added": 0, "restored": 0, "retyped": 0, "deleted": 0}
-    with connect() as con:
-        cur = {r["name"]: (r["del"], r["type"]) for r in con.execute(
-            "SELECT name, del, type FROM projfiles")}
-        for name, t in scanned.items():
-            old = cur.get(name)
-            if old is None:
-                con.execute("INSERT INTO projfiles (name,type,descr,del,dt) "
-                            "VALUES (?,?,'',0,?)", (name, t, now))
-                c["added"] += 1
-            elif old[0] == 1:
-                con.execute("UPDATE projfiles SET type=?, del=0, dt=? "
-                            "WHERE name=?", (t, now, name))
-                c["restored"] += 1
-            elif old[1] != t:
-                con.execute("UPDATE projfiles SET type=?, dt=? WHERE name=?",
-                            (t, now, name))
-                c["retyped"] += 1
-        for name, (del_flag, _t) in cur.items():
-            if name not in scanned and del_flag == 0:
-                con.execute("UPDATE projfiles SET del=1, dt=? WHERE name=?",
-                            (now, name))
-                c["deleted"] += 1
-    return c
-
-
 def set_project_paths(paths: list[str]) -> None:
     """Replace the scan roots of the CURRENT db."""
     now = _now_iso()
@@ -2444,6 +2417,135 @@ def set_project_paths(paths: list[str]) -> None:
 
 def project_db_path(name: str) -> Path:
     return _CONFIG / f"check-{name}.db"
+
+
+def proj_modules(include_deleted: bool = False) -> list[dict]:
+    q = "SELECT name, relativepath, descr, del, excl FROM projmodule"
+    if not include_deleted:
+        q += " WHERE del = 0"
+    with connect() as con:
+        return [dict(r) for r in con.execute(q + " ORDER BY name")]
+
+
+def proj_module_by_path(relpath: str) -> dict | None:
+    relpath = relpath.strip("/") or "."
+    for m in proj_modules():
+        if m["relativepath"] == relpath:
+            return m
+    return None
+
+
+def _module_matcher():
+    """Longest relativepath prefix wins; '.' owns the leftovers."""
+    mods = sorted(proj_modules(), key=lambda m: len(m["relativepath"]),
+                  reverse=True)
+
+    def match(name: str):
+        for m in mods:
+            rel = m["relativepath"]
+            if rel == "." or name == rel or name.startswith(rel + "/"):
+                return m
+        return None
+    return match
+
+
+def projmodules_sync(scanned: dict[str, str]) -> dict[str, int]:
+    """name -> relativepath from the scan. excl/descr DB-owned, never
+    reset. '.' lives only while no real submodule exists."""
+    now = _now_iso()
+    c = {"added": 0, "restored": 0, "deleted": 0}
+    real = {n: p for n, p in scanned.items() if n != "."}
+    want = {n: p for n, p in scanned.items() if n != "."} if real \
+        else dict(scanned)
+    with connect() as con:
+        cur = {r["name"]: r["del"] for r in con.execute(
+            "SELECT name, del FROM projmodule")}
+        for name, rel in want.items():
+            old = cur.get(name)
+            if old is None:
+                descr = "all proj defaulted" if name == "." else ""
+                con.execute(
+                    "INSERT INTO projmodule "
+                    "(name, relativepath, descr, del, excl, dt) "
+                    "VALUES (?, ?, ?, 0, 0, ?)", (name, rel, descr, now))
+                c["added"] += 1
+                print(f"[ai-proj] module {name} ({rel}) added")
+            elif old == 1:
+                con.execute("UPDATE projmodule SET del=0, relativepath=?, "
+                            "dt=? WHERE name=?", (rel, now, name))
+                c["restored"] += 1
+        for name, del_flag in cur.items():
+            if name not in want and del_flag == 0:
+                con.execute("UPDATE projmodule SET del=1, dt=? WHERE name=?",
+                            (now, name))
+                c["deleted"] += 1
+    return c
+
+
+def projfiles_sync(scanned: dict[str, str]) -> dict[str, int]:
+    """scanned: rel_name -> type. module is DATA: a named module is a
+    user pin and survives refresh; '.' means unassigned and
+    is re-derived by longest relativepath prefix on every scan."""
+    now = _now_iso()
+    c = {"added": 0, "restored": 0, "retyped": 0, "moved": 0, "deleted": 0}
+    mods = sorted(proj_modules(), key=lambda m: len(m["relativepath"]),
+                  reverse=True)
+    alive = {m["name"]: m for m in mods}
+
+    def auto(name: str) -> str:
+        for m in mods:
+            rel = m["relativepath"]
+            if rel != "." and (name == rel or name.startswith(rel + "/")):
+                return m["name"]
+        return "."
+
+    with connect() as con:
+        cur = {r["name"]: (r["del"], r["type"], r["module"])
+               for r in con.execute(
+                   "SELECT name, del, type, module FROM projfiles")}
+        for name, t in scanned.items():
+            old = cur.get(name)
+            if old is None:
+                mod = auto(name)
+                con.execute(
+                    "INSERT INTO projfiles (name,type,module,descr,del,excl,dt) "
+                    "VALUES (?,?,?,'',0,0,?)", (name, t, mod, now))
+                c["added"] += 1
+                as_excl = " as excluded" if alive[mod]["excl"] else ""
+                print(f"[ai-proj] File {name} added to {mod}{as_excl}")
+                continue
+            del_flag, old_t, old_mod = old
+            # named module = pin; default/ dead module = re-auto
+            mod = old_mod if (old_mod != "."
+                              and old_mod in alive) else auto(name)
+            if del_flag == 1:
+                con.execute("UPDATE projfiles SET type=?, module=?, del=0, "
+                            "dt=? WHERE name=?", (t, mod, now, name))
+                c["restored"] += 1
+            elif old_t != t or old_mod != mod:
+                con.execute("UPDATE projfiles SET type=?, module=?, dt=? "
+                            "WHERE name=?", (t, mod, now, name))
+                c["retyped" if old_t != t else "moved"] += 1
+                if old_mod != mod:
+                    print(f"[ai-proj] File {name} moved {old_mod} -> {mod}")
+        for name, (del_flag, _t, _m) in cur.items():
+            if name not in scanned and del_flag == 0:
+                con.execute("UPDATE projfiles SET del=1, dt=? WHERE name=?",
+                            (now, name))
+                c["deleted"] += 1
+    return c
+
+
+def projfile_set_module(name: str, module: str) -> bool:
+    """Manual pin: move a file to a named module (or back to auto)."""
+    if module != "." and module not in {
+            m["name"] for m in proj_modules()}:
+        return False
+    with connect() as con:
+        cur = con.execute(
+            "UPDATE projfiles SET module=?, dt=? WHERE name=?",
+            (module, _now_iso(), name))
+    return cur.rowcount > 0
 
 
 @contextmanager
@@ -2464,4 +2566,4 @@ def point_at_lock() -> Path:
     global DB_PATH
     DB_PATH = _test_db_path() if _TESTING else _current_project_db()
     return DB_PATH
-        
+
