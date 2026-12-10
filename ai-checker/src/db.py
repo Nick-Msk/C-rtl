@@ -281,6 +281,11 @@ PROMPT_FILES_META: dict[tuple[str, str], tuple[str, str]] = {
     ("check_suppress", "en"): ("prompt_check_suppress.en", "suppression hint template"),
 }
 
+# Structural auto-bucket: name == relativepath == '.'. Code-owned:
+# seed, auto()-fallback and the schema DEFAULT must all use this one
+# value; a rename touches exactly here (+ check.sql literal).
+PROJ_MODULE_DEFAULT = "."
+
 # File type classification: extension -> type. Code-owned reference
 # dictionary, like STATUSES_META / PROMPT_LEVELS; seeded into
 # projfiletypes. Moves to dictionary.py later with the rest.
@@ -1326,6 +1331,7 @@ def _seed_all(con: sqlite3.Connection) -> None:
     _seed_params(con)
     _seed_prompt_levels(con)
     _seed_prompt_files(con)
+    _seed_projmodules_default(con)
     _seed_projfiletypes(con)
     _seed_projdefexclude(con)
     import db_status
@@ -2348,6 +2354,14 @@ def test_sync_tracker_enabled() -> None:
                     (backend,))
 
 
+def _seed_projmodules_default(con: sqlite3.Connection) -> None:
+    con.execute(
+        "INSERT OR IGNORE INTO projmodules "
+        "(name, relativepath, descr, del, excl, dt) "
+        "VALUES (?, ?, 'all proj defaulted', 0, 0, ?)",
+        (PROJ_MODULE_DEFAULT, PROJ_MODULE_DEFAULT, _now_iso()))
+
+
 def _seed_projfiletypes(con: sqlite3.Connection) -> None:
     now = _now_iso()
     tokens: dict[str, list[str]] = {}
@@ -2475,6 +2489,8 @@ def projmodules_sync(scanned: dict[str, str]) -> dict[str, int]:
                             "dt=? WHERE name=?", (rel, now, name))
                 c["restored"] += 1
         for name, del_flag in cur.items():
+            if name == PROJ_MODULE_DEFAULT:
+                continue                      # structural, always alive
             if name not in want and del_flag == 0:
                 con.execute("UPDATE projmodules SET del=1, dt=? WHERE name=?",
                             (now, name))
@@ -2495,9 +2511,10 @@ def projfiles_sync(scanned: dict[str, str]) -> dict[str, int]:
     def auto(name: str) -> str:
         for m in mods:
             rel = m["relativepath"]
-            if rel != "." and (name == rel or name.startswith(rel + "/")):
+            if rel != PROJ_MODULE_DEFAULT and (
+                    name == rel or name.startswith(rel + "/")):
                 return m["name"]
-        return "."
+        return PROJ_MODULE_DEFAULT
 
     with connect() as con:
         cur = {r["name"]: (r["del"], r["type"], r["module"])
@@ -2516,7 +2533,7 @@ def projfiles_sync(scanned: dict[str, str]) -> dict[str, int]:
                 continue
             del_flag, old_t, old_mod = old
             # named module = pin; default/ dead module = re-auto
-            mod = old_mod if (old_mod != "."
+            mod = old_mod if (old_mod != PROJ_MODULE_DEFAULT
                               and old_mod in alive) else auto(name)
             if del_flag == 1:
                 con.execute("UPDATE projfiles SET type=?, module=?, del=0, "

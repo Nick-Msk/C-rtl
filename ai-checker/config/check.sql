@@ -345,7 +345,7 @@ CREATE TABLE IF NOT EXISTS projmodules (
 CREATE TABLE IF NOT EXISTS projfiles (
     name        TEXT PRIMARY KEY,
     type        TEXT NOT NULL REFERENCES projfiletypes(type),
-    module      TEXT NOT NULL DEFAULT '.' REFERENCES projmodule(name),
+    module      TEXT NOT NULL DEFAULT '.' REFERENCES projmodules(name),
     descr       TEXT,
     del         INTEGER NOT NULL DEFAULT 0 CHECK (del IN (0, 1)),
     excl        INTEGER NOT NULL DEFAULT 0 CHECK (excl IN (0, 1)),
