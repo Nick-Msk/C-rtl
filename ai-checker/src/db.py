@@ -751,6 +751,7 @@ def connect():
                 f"check.db schema v{v}, expected v{SCHEMA_VERSION}; "
                 f"delete {DB_PATH} to recreate (data will be lost)"
             )
+        _seed_projmodules_default(con)
         yield con
         con.commit()
     except Exception:
