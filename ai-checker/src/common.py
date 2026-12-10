@@ -118,8 +118,9 @@ if _WS is None:
 def discover_projects() -> list[Path]:
     """Discover projects: lock file -> workspace descriptor -> heuristic."""
     # 1. Lock file (explicit project)
-    project = db.get_current_project()
-    if project:
+    import db  # lazy: db imports common at module level
+    
+    if db.get_current_project():
         paths = db.get_project_paths()
         if paths:
             return [Path(p) for p in paths]

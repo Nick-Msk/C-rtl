@@ -60,25 +60,31 @@ def refresh(project: str | None = None) -> None:
           f"{len(scanned)} active")
 
 
-def attach(name: str, root: Path) -> None:
-    root = root.resolve()
+def attach(root: str | Path, name: str = "") -> None:
+    raw = str(root).strip()
+    if not raw:
+        sys.exit("[ai-proj] usage: make ai-proj-attach PROJPATH=<dir> [NAME=<name>]")
+    root = Path(raw).expanduser().resolve()
     if not root.is_dir():
         sys.exit(f"[ai-proj] not a directory: {root}")
+    name = (name or root.name).strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+        sys.exit(f"[ai-proj] bad project name {name!r} (from {root}); "
+                 f"pass NAME=<identifier>")
     path = db.project_db_path(name)
     with db.use_db(path):
         with db.connect():
-            pass                      # schema + all seeds
+            pass                      # first touch: schema + all seeds
         carried = db.carry_config_from(db.main_db_path())
         db.set_project_paths([str(root)])
+    for lf in AI_ROOT.glob("lock.*"):  # exactly ONE current project
+        lf.unlink()
     (AI_ROOT / f"lock.{name}").write_text(str(root) + "\n", encoding="utf-8")
-    print(f"[ai-proj] attached {name}: db={path} lock=lock.{name}")
+    print(f"[ai-proj] attached {name}: root={root} db={path} lock=lock.{name}")
     if carried:
         print("[ai-proj] carried from check.db: "
               + ", ".join(f"{k}={v}" for k, v in sorted(carried.items())))
-    else:
-        print("[ai-proj] note: no check.db to carry from; defaults only")
     refresh(name)
-
 
 def detach() -> None:
     locks = sorted(AI_ROOT.glob("lock.*"))
@@ -94,17 +100,16 @@ def detach() -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description="project inventory management")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("attach", help="create check-<name>.db + lock.<name>")
-    a.add_argument("name")
-    a.add_argument("root", nargs="?", default="",
-                   help="project dir (default: sibling ../<name>)")
+    a = sub.add_parser("attach", help="attach a project from any path")
+    a.add_argument("root", help="project dir, absolute or relative to cwd")
+    a.add_argument("name", nargs="?", default="",
+                   help="override project name (default: dir basename)")
     sub.add_parser("refresh", help="re-scan projpaths -> projfiles")
     sub.add_parser("reset", help="remove lock file (DB preserved)")
     sub.add_parser("list", help="current project + per-type counts")
     args = ap.parse_args()
     if args.cmd == "attach":
-        root = Path(args.root) if args.root else AI_ROOT.parent / args.name
-        attach(args.name, root)
+        attach(args.root, args.name)
     elif args.cmd == "refresh":
         refresh()
     elif args.cmd == "reset":
