@@ -28,7 +28,7 @@ import llm_stub
 TOOL = Path(__file__).resolve().parent.parent
 TESTS = TOOL / "tests"
 sys.path.insert(0, str(TOOL / "src"))
-
+db.DB_PATH = db.main_db_path()  # not sure
 
 TESTDB = db.test_db_path()
 

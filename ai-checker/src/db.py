@@ -20,22 +20,18 @@ from pathlib import Path
 from common import FILE_REF_RE, OUT_ROOT, ROOT, parse_excluded_tag, parse_findings
 from db_validate import validate_params
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 19
 
 def _current_project_db() -> Path:
     """Read lock.<project> from AI_ROOT, return config/check-<project>.db.
     Falls back to config/check.db if no lock file (legacy mode)."""
-    lock_files = list(_HERE.parent.glob("lock.*"))
-    if not lock_files:
+    locks = sorted(_HERE.parent.glob("lock.*"))
+    if not locks:
         return _CONFIG / "check.db"
-    if len(lock_files) > 1:
-        print(f"[ai-checker] warn: multiple lock files: {[f.name for f in lock_files]}; "
-              f"using first", file=sys.stderr)
-    project = lock_files[0].suffix[1:]  # lock.fs2 -> fs2
-    return _CONFIG / f"check-{project}.db"
-
-SCHEMA_PATH = Path(__file__).resolve().parent / "config" / "check.sql"
-_schema_cache: str | None = None
+    if len(locks) > 1:
+        print(f"[ai-checker] warn: multiple lock files: "
+              f"{[f.name for f in locks]}; using first", file=sys.stderr)
+    return project_db_path(locks[0].suffix[1:])
 
 CONFIG_TABLES = ("statuses", "params", "transition_status")
 
@@ -335,11 +331,6 @@ PROJ_DEF_EXCLUDE: list[tuple[str, int, str]] = [
 _RESOLVED_SQL = "status IN (SELECT name FROM statuses WHERE resolved = 1)"
 
 
-def main_db_path() -> Path:
-    """The original single-project db: source of infra config."""
-    return _CONFIG / "check.db"
-
-
 def carry_config_from(src: Path) -> dict[str, int]:
     """Copy DB-owned configuration from another ai-checker db into the
     CURRENT one. Source is read on its OWN connection; target writes
@@ -394,34 +385,21 @@ def carry_config_from(src: Path) -> dict[str, int]:
         s.close()
     return out
 
-
-def _test_db_path() -> Path:
-    """test.db lives in MAIN params. Raw read: DB_PATH not chosen yet."""
-    try:
-        con = sqlite3.connect(_CONFIG / "check.db")
-        row = con.execute("SELECT value FROM params "
-                          "WHERE module='test' AND name='db'").fetchone()
-        con.close()
-    except sqlite3.Error:
-        row = None
-    raw = (row[0] if row else "") or "config/test_check.db"
-    p = Path(raw)
-    return p if p.is_absolute() else _HERE.parent / p
-
-
 _HERE           = Path(__file__).resolve().parent        # .../ai-checker/src
 _CONFIG         = _HERE.parent / "config"                # .../ai-checker/config
 _TESTING = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
-DB_PATH = _test_db_path() if _TESTING else _current_project_db()
 
+def main_db_path() -> Path:
+    """The original single-project db: source of infra config."""
+    return _CONFIG / "check.db"
 
-def test_db_path() -> Path:
-    return _test_db_path()
+def project_db_path(name: str) -> Path:
+    return _CONFIG / f"check-{name}.db"
+
 
 SCHEMA_PATH     = _CONFIG / "check.sql"
 _CODE_SPAN_RE   = re.compile(r"`([^`]+)`")
 _IDENT_RE       = re.compile(r"[A-Za-z_]\w*")
-
 _schema_cache: str | None = None
 
 _TOKENS_AGG = (
@@ -480,8 +458,7 @@ TEST_EXPECTED = [
 ]
         
 def _test_db_path() -> Path:
-    """test.db lives in MAIN params (source of truth). Raw read:
-    DB_PATH is not chosen yet, connect() must not be used here."""
+    """test.db lives in MAIN params; raw read, connect() not usable yet."""
     try:
         con = sqlite3.connect(_CONFIG / "check.db")
         row = con.execute("SELECT value FROM params "
@@ -494,7 +471,10 @@ def _test_db_path() -> Path:
     return p if p.is_absolute() else _HERE.parent / p
 
 
-DB_PATH = _test_db_path() if _TESTING else _CONFIG / "check.db"
+def test_db_path() -> Path:
+    return _test_db_path()
+
+DB_PATH = _test_db_path() if _TESTING else _current_project_db()
 
 
 def _seed_prompt_levels(con: sqlite3.Connection) -> None:
@@ -2430,10 +2410,6 @@ def set_project_paths(paths: list[str]) -> None:
         for p in paths:
             con.execute("INSERT OR IGNORE INTO projpaths (path, dt) "
                         "VALUES (?, ?)", (str(Path(p).resolve()), now))
-
-
-def project_db_path(name: str) -> Path:
-    return _CONFIG / f"check-{name}.db"
 
 
 def proj_modules(include_deleted: bool = False) -> list[dict]:

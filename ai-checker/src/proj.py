@@ -65,6 +65,16 @@ def refresh(project: str | None = None) -> None:
           f"{len(scanned)} active")
 
 
+def list_modules() -> None:
+    """Print module names from current project's DB (one per line)."""
+    db.point_at_lock()
+    proj = db.get_current_project()
+    if not proj:
+        return
+    for m in db.proj_modules():
+        print(m["name"])
+
+
 def attach(root: str | Path, name: str = "") -> None:
     raw = str(root).strip()
     if not raw:
@@ -123,6 +133,8 @@ def _run(args) -> int:
     elif args.cmd == "splits":
         import split_common
         print(", ".join(split_common.available()) or "(none)")
+    elif args.cmd == "list-modules":
+        list_modules()
     else:
         proj = db.get_current_project()
         if not proj:
@@ -149,6 +161,7 @@ def main() -> int:
     s = sub.add_parser("split", help="assign modules via a strategy")
     s.add_argument("strategy")
     sub.add_parser("splits", help="list available split strategies")
+    sub.add_parser("list-modules", help="list modules of current project")
     return _run(ap.parse_args())
 
 if __name__ == "__main__":

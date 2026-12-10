@@ -399,16 +399,31 @@ def resolve_path(token: str, project: Path) -> Path | None:
 
 
 def gather_files(project: Path, *,
-                 exclude_dirs: list[str] | None = None,
-                 exts: list[str] | None = None,
                  file_type: str | None = None) -> list[Path]:
-    """Files from projfiles table (if exists) or fallback to directory scan.
+    """Source files of a project, driven by projfiles/projfiletypes.
+    Exclusions (dirs, root files) live in projdefexclude; extensions
+    come from projfiletypes. No legacy hard-coded lists here.
+
+    Fallback: if the current DB has no projfiles rows (e.g. a freshly
+    attached project before the first refresh, or TESTING sandbox
+    without inventory), fall back to a raw recursive scan limited
+    only by the project's own file-type dictionary.
     """
-    # Try projfiles table first
-    db_files = db.get_project_files(project.name, file_type=file_type)
-    if db_files:
-        return [project / f["name"] for f in db_files
-                if (project / f["name"]).is_file()]
+    rows = db.get_project_files(file_type=file_type)
+    if rows:
+        return sorted(p for r in rows
+                      if (p := project / r["name"]).is_file())
+    # Legacy fallback: no inventory yet — scan with the same
+    # extension set the dictionary defines, no other filters.
+    exts = {e for e, t in db.file_type_by_ext().items()
+            if file_type is None or t == file_type}
+    if not exts:
+        exts = {".c", ".h"}              # last-resort sane default
+    out: list[Path] = []
+    for f in sorted(project.rglob("*")):
+        if f.is_file() and f.suffix.lower() in exts:
+            out.append(f)
+    return out
     
 
 def excluded_tag(dirs: list[str]) -> str:

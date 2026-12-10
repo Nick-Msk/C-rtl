@@ -478,10 +478,7 @@ def _resolve_jobs(args) -> list[tuple[str, list[Path]]]:
         projects = [p for p in projects if p.name == args.project]
         if not projects:
             sys.exit(f"ERROR: unknown project '{args.project}'")
-    return [(p.name, gather_files(p, 
-                                  exclude_dirs=args.exclude_dir,
-                                  exts=db.check_extensions()))
-        for p in projects]
+    return [(p.name, gather_files(p)) for p in projects]
 
 
 # ── per-project state ──────────────────────────────────────────────

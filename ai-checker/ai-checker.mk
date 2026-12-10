@@ -2,12 +2,10 @@ _AI_MK := $(lastword $(MAKEFILE_LIST))
 
 AI_CHECKER_DIR    ?= $(abspath $(dir $(_AI_MK)))
 AI_CHECKER_ROOT   ?= $(CURDIR)
-AI_CHECKER_CONFIG ?= $(wildcard $(CURDIR)/ai-checker.workspace.py)
 AI_CHECKER_PROJECTS ?=
 
 AI_RUN = cd "$(AI_CHECKER_DIR)" && \
 	AI_CHECKER_ROOT="$(AI_CHECKER_ROOT)" \
-	AI_CHECKER_CONFIG="$(AI_CHECKER_CONFIG)" \
 	AI_CHECKER_PROJECTS="$(AI_CHECKER_PROJECTS)" \
 	PYTHONPATH="$(AI_CHECKER_DIR)/src" \
 	uv run python
@@ -292,15 +290,19 @@ ai-help:  ## full AI help (knobs, examples, env vars)
 
 # Machine-readable target list for shell completion.
 # Concrete ai-* targets + per-project expansion. Projects come from
-# AI_PROJECTS (set by the embedding Makefile); if empty, ask workspace.
+# lock.<name> files (new architecture) or known_projects() in check.db
+# (legacy, no lock file).
 _ai_targets:
 	@grep -hE '^ai-[a-zA-Z0-9_-]+:' $(MAKEFILE_LIST) | \
 	    sed 's/:.*//' | sort -u | grep -v '^_'
-	@projs="$(AI_PROJECTS)"; \
+	@projs=""; \
+	 for lf in $(AI_CHECKER_DIR)/lock.*; do \
+	   [ -f "$$lf" ] && projs="$$projs $$(basename $$lf | sed 's/^lock\.//')"; \
+	 done; \
 	 if [ -z "$$projs" ]; then \
 	   projs=$$(cd "$(AI_CHECKER_DIR)" && PYTHONPATH=src \
-	   	  uv run python -c \
-	     "import workspace; print(' '.join(workspace.project_names() or []))" \
+	     uv run python -c \
+	     "import db; print(' '.join(db.known_projects()))" \
 	     2>/dev/null); \
 	 fi; \
 	 for p in $$projs; do \
