@@ -439,9 +439,8 @@ def parse_excluded_tag(stem: str) -> list[str]:
     return []
 
 
-def gather_context_files(finding: dict, project: Path, *,
-                         exclude_dirs: list[str] | None = None,
-                         exts: list[str] | None = None) -> list[Path]:
+def gather_context_files(finding: dict, 
+                         project: Path) -> list[Path]:
     """Files mentioned in finding, or whole project as fallback."""
     # 1. Try to find mentioned files
     hits: list[Path] = []
@@ -453,6 +452,9 @@ def gather_context_files(finding: dict, project: Path, *,
             hits.append(p)
     if hits:
         return hits
+    gf = gather_files(project)
+    return ([f for f in gf if f.suffix.lower() not in HEADER_EXTS]
+            + [f for f in gf if f.suffix.lower() in HEADER_EXTS])
 
 # ── Type-digest location (used by both sides) ───────────────────────
 def types_digest_path(project_name: str) -> Path:

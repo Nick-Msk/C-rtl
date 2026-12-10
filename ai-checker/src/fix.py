@@ -1348,9 +1348,8 @@ def _process_project(label: str, report_path: Path, project: Path,
     baseline = ensure_baseline_branch(project.name, rid, base_sha, reset=refresh)
     ctx["base_sha"], ctx["base_branch"], ctx["check_runid"] = base_sha, baseline, rid
 
-    oc, ol = wc_files(gather_files(project,
-                                   exclude_dirs=ctx["exclude_dirs"],
-                                   exts=db.check_extensions()))
+    oc, ol = wc_files(gather_files(project))
+
     ctx["usage"]["origin_chars"] = oc
     ctx["usage"]["origin_lines"] = ol
     try:
@@ -1361,9 +1360,8 @@ def _process_project(label: str, report_path: Path, project: Path,
 
     for idx, finding in enumerate(findings, 1):
         t_finding = time.perf_counter()
-        files = gather_context_files(finding, project,
-                                     exclude_dirs=ctx["exclude_dirs"],
-                                     exts=db.check_extensions())
+        files = gather_context_files(finding, project)
+        
         _handle_finding(idx, len(findings), finding, project,
                         report_path, files, args, model, ctx,
                         applied, skipped, needs_review)
