@@ -281,6 +281,19 @@ PROMPT_FILES_META: dict[tuple[str, str], tuple[str, str]] = {
     ("check_suppress", "en"): ("prompt_check_suppress.en", "suppression hint template"),
 }
 
+# File type classification: extension -> type. Code-owned reference
+# dictionary, like STATUSES_META / PROMPT_LEVELS; seeded into
+# projfiletypes. Moves to dictionary.py later with the rest.
+FILE_TYPE_MAP: dict[str, str] = {
+    ".c": "source", ".cpp": "source", ".cc": "source", ".cxx": "source",
+    ".h": "include", ".hpp": "include", ".hxx": "include", ".inl": "include",
+}
+
+PROJ_FILE_TYPES: dict[str, str] = {
+    "source":  "C/C++ implementation files",
+    "include": "Header files (declarations, macros, inline)",
+}
+
 # Default scan exclusions. POLICY, DB-owned: rows are inserted only at
 # DB creation / migration; deleting a row is a deliberate per-project
 # un-exclusion and seeding must never resurrect it. descr is code-owned.
@@ -311,9 +324,57 @@ PROJ_DEF_EXCLUDE: list[tuple[str, int, str]] = [
 
 _RESOLVED_SQL = "status IN (SELECT name FROM statuses WHERE resolved = 1)"
 
-_HERE           = Path(__file__).resolve().parent        # .../ai-checker/src
-_CONFIG         = _HERE.parent / "config"                # .../ai-checker/config
-_TESTING = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
+
+def main_db_path() -> Path:
+    """The original single-project db: source of infra config."""
+    return _CONFIG / "check.db"
+
+
+def carry_config_from(src: Path) -> dict[str, int]:
+    """Copy DB-owned configuration from another ai-checker db into the
+    CURRENT one, in ONE transaction (ATTACH): params values plus the
+    policy columns (terminal/resolved, allowed, enabled, tracker
+    values/colors). Code-owned columns stay as seeded here.
+    Attaching a project must not re-ask for llm url/token/tracker creds.
+    Missing source or missing table = skip, not crash."""
+    out: dict[str, int] = {}
+    if not src.is_file():
+        return out
+    with connect() as con:
+        con.execute("ATTACH DATABASE ? AS src", (str(src),))
+        try:
+            have = {r[0] for r in con.execute(
+                "SELECT name FROM src.sqlite_master WHERE type='table'")}
+            if "params" in have:
+                out["params"] = con.execute(
+                    "INSERT INTO params (module,name,value,default_value,dt) "
+                    "SELECT module,name,value,default_value,dt FROM src.params "
+                    "WHERE true "                      # ON = upsert, not join
+                    "ON CONFLICT(module,name) DO UPDATE SET "
+                    "  value=excluded.value, "
+                    "  default_value=excluded.default_value").rowcount
+            # (table, DB-owned columns, key columns)
+            for table, cols, key in (
+                    ("statuses", ("terminal", "resolved"), ("name",)),
+                    ("trackers", ("enabled",), ("tracker",)),
+                    ("tracker_params", ("value",), ("tracker", "param")),
+                    ("tracker_labels", ("color",), ("tracker", "label_name")),
+                    ("transition_status", ("allowed",),
+                     ("status", "actor", "new_status"))):
+                if table not in have:
+                    continue
+                match = " AND ".join(f"s.{k} = {table}.{k}" for k in key)
+                sets = ", ".join(
+                    f"{c} = (SELECT s.{c} FROM src.{table} s WHERE {match})"
+                    for c in cols)
+                out[table] = con.execute(
+                    f"UPDATE {table} SET {sets} "
+                    f"WHERE EXISTS (SELECT 1 FROM src.{table} s "
+                    f"WHERE {match})").rowcount
+        finally:
+            con.execute("DETACH DATABASE src")
+    return out
+
 
 def _test_db_path() -> Path:
     """test.db lives in MAIN params. Raw read: DB_PATH not chosen yet."""
@@ -329,11 +390,14 @@ def _test_db_path() -> Path:
     return p if p.is_absolute() else _HERE.parent / p
 
 
+_HERE           = Path(__file__).resolve().parent        # .../ai-checker/src
+_CONFIG         = _HERE.parent / "config"                # .../ai-checker/config
+_TESTING = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
+DB_PATH = _test_db_path() if _TESTING else _current_project_db()
+
+
 def test_db_path() -> Path:
     return _test_db_path()
-
-
-DB_PATH = _test_db_path() if _TESTING else _CONFIG / "check.db"
 
 SCHEMA_PATH     = _CONFIG / "check.sql"
 _CODE_SPAN_RE   = re.compile(r"`([^`]+)`")
@@ -1248,7 +1312,8 @@ def _seed_all(con: sqlite3.Connection) -> None:
     _seed_params(con)
     _seed_prompt_levels(con)
     _seed_prompt_files(con)
-    _refresh_projdefexclude_descr(con)
+    _seed_projfiletypes(con)
+    _seed_projdefexclude(con)
     import db_status
     db_status.seed(con)
 
@@ -1345,11 +1410,10 @@ def get_current_project() -> str | None:
     return lock_files[0].suffix[1:]
 
 
-def get_project_files(project: str | None = None,
-                      file_type: str | None = None,
+def get_project_files(file_type: str | None = None,
                       include_deleted: bool = False) -> list[dict]:
     """Files from projfiles table. By default excludes deleted (del=1)."""
-    proj = project or get_current_project()
+    proj = get_current_project()
     if not proj:
         return []
     q = ("SELECT f.name, f.type, f.descr, f.del "
@@ -2113,7 +2177,7 @@ def use_test_db():
     old = DB_PATH
     DB_PATH = _test_db_path()
     try:
-        yield
+        with use_db(DB_PATH): yield
     finally:
         DB_PATH = old
 
@@ -2266,21 +2330,35 @@ def test_sync_tracker_enabled() -> None:
                     (backend,))
 
 
-def _seed_projdefexclude_defaults(con: sqlite3.Connection) -> None:
-    """INSERT the default set. Called ONLY at creation/migration."""
+def _seed_projfiletypes(con: sqlite3.Connection) -> None:
+    """type rows code-owned; extension list DB-owned (insert-if-missing,
+    a user may widen it); descr code-owned. One row per type: extension
+    holds the comma list (same convention as check.extensions)."""
     now = _now_iso()
-    for name, isfile, descr in PROJ_DEF_EXCLUDE:
+    exts: dict[str, list[str]] = {}
+    for ext, t in FILE_TYPE_MAP.items():
+        exts.setdefault(t, []).append(ext)
+    for t, descr in PROJ_FILE_TYPES.items():
         con.execute(
-            "INSERT OR IGNORE INTO projdefexclude (name, isfile, descr, dt) "
-            "VALUES (?, ?, ?, ?)", (name, isfile, descr, now))
+            "INSERT INTO projfiletypes (type, extension, descr, dt) "
+            "VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(type) DO UPDATE SET descr = excluded.descr",
+            (t, ",".join(sorted(exts.get(t, []))), descr, now))
 
 
-def _refresh_projdefexclude_descr(con: sqlite3.Connection) -> None:
-    """descr code-owned; rows themselves are never inserted here."""
+def _seed_projdefexclude(con: sqlite3.Connection) -> None:
+    """Defaults go into an EMPTY table only: seed_defaults() runs on
+    every invocation, insert-if-missing would resurrect a row the
+    user deleted one second later. descr of known names refreshed."""
+    now = _now_iso()
+    if con.execute("SELECT COUNT(*) FROM projdefexclude").fetchone()[0] == 0:
+        for name, isfile, descr in PROJ_DEF_EXCLUDE:
+            con.execute(
+                "INSERT INTO projdefexclude (name, isfile, descr, dt) "
+                "VALUES (?, ?, ?, ?)", (name, isfile, descr, now))
     for name, _isfile, descr in PROJ_DEF_EXCLUDE:
         con.execute("UPDATE projdefexclude SET descr = ? WHERE name = ?",
                     (descr, name))
-
 
 def proj_excludes() -> tuple[set[str], set[str]]:
     """(dir_components, file_names) excluded from scanning, per current DB."""
@@ -2289,4 +2367,79 @@ def proj_excludes() -> tuple[set[str], set[str]]:
             "SELECT name, isfile FROM projdefexclude").fetchall()
     return ({r["name"] for r in rows if not r["isfile"]},
             {r["name"] for r in rows if r["isfile"]})
+
+def file_type_by_ext() -> dict[str, str]:
+    """ext -> type from projfiletypes (DB-owned extension lists)."""
+    out: dict[str, str] = {}
+    for r in get_file_types():
+        for e in (r["extension"] or "").split(","):
+            e = e.strip().lower()
+            if e:
+                out[e] = r["type"]
+    return out
+
+
+def projfiles_sync(scanned: dict[str, str]) -> dict[str, int]:
+    """Reconcile projfiles with a fresh scan {rel_name: type} in ONE
+    transaction: new -> active, deleted-and-back -> revived, type
+    changed -> retyped, missing -> del=1 (history kept)."""
+    now = _now_iso()
+    c = {"added": 0, "restored": 0, "retyped": 0, "deleted": 0}
+    with connect() as con:
+        cur = {r["name"]: (r["del"], r["type"]) for r in con.execute(
+            "SELECT name, del, type FROM projfiles")}
+        for name, t in scanned.items():
+            old = cur.get(name)
+            if old is None:
+                con.execute("INSERT INTO projfiles (name,type,descr,del,dt) "
+                            "VALUES (?,?,'',0,?)", (name, t, now))
+                c["added"] += 1
+            elif old[0] == 1:
+                con.execute("UPDATE projfiles SET type=?, del=0, dt=? "
+                            "WHERE name=?", (t, now, name))
+                c["restored"] += 1
+            elif old[1] != t:
+                con.execute("UPDATE projfiles SET type=?, dt=? WHERE name=?",
+                            (t, now, name))
+                c["retyped"] += 1
+        for name, (del_flag, _t) in cur.items():
+            if name not in scanned and del_flag == 0:
+                con.execute("UPDATE projfiles SET del=1, dt=? WHERE name=?",
+                            (now, name))
+                c["deleted"] += 1
+    return c
+
+
+def set_project_paths(paths: list[str]) -> None:
+    """Replace the scan roots of the CURRENT db."""
+    now = _now_iso()
+    with connect() as con:
+        con.execute("DELETE FROM projpaths")
+        for p in paths:
+            con.execute("INSERT OR IGNORE INTO projpaths (path, dt) "
+                        "VALUES (?, ?)", (str(Path(p).resolve()), now))
+
+
+def project_db_path(name: str) -> Path:
+    return _CONFIG / f"check-{name}.db"
+
+
+@contextmanager
+def use_db(path: Path):
+    """Point every db consumer at an explicit db for the block."""
+    global DB_PATH
+    old = DB_PATH
+    DB_PATH = Path(path)
+    try:
+        yield
+    finally:
+        DB_PATH = old
+
+
+def point_at_lock() -> Path:
+    """Re-resolve DB_PATH from TESTING/lock. CLI tools call it after
+    changing lock files; import does it once."""
+    global DB_PATH
+    DB_PATH = _test_db_path() if _TESTING else _current_project_db()
+    return DB_PATH
         

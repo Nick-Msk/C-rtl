@@ -1,172 +1,126 @@
-"""Project file inventory: scan, classify, persist.
-One-time scan populates projfiles; all other modules read from DB.
-Exclusions (directories, file patterns) live ONLY here.
+"""Project file inventory: walk the filesystem, call db helpers.
+Dictionaries (extension->type, default exclusions) live in db.py and
+are seeded into projfiletypes / projdefexclude; no SQL in this module.
 """
 from __future__ import annotations
 
+import argparse
+import re
 import sys
 from pathlib import Path
 
 import db
 from common import AI_ROOT
 
-# File type classification: extension -> type
-FILE_TYPE_MAP: dict[str, str] = {
-    ".c": "source",
-    ".cpp": "source",
-    ".cc": "source",
-    ".cxx": "source",
-    ".h": "include",
-    ".hpp": "include",
-    ".hxx": "include",
-    ".inl": "include",
-}
+TEST_DIR_RE = re.compile(r"(?:^|/)tests?/")
 
 
-def _classify_file(path: Path, project_root: Path,
-                   excl_dirs: set[str], excl_files: set[str]) -> str | None:
-    rel = path.relative_to(project_root)
-    if any(part in excl_dirs or part.startswith(".")
-           for part in rel.parts):
+def _classify(rel: Path, ext_map: dict[str, str],
+              excl_dirs: set[str], excl_files: set[str]) -> str | None:
+    if any(p in excl_dirs or p.startswith(".") for p in rel.parts):
         return None
     if len(rel.parts) == 1 and rel.name in excl_files:
         return None
-    ext = path.suffix.lower()
-    if ext not in FILE_TYPE_MAP:
+    t = ext_map.get(rel.suffix.lower())
+    if t is None:
         return None
-    
-    return FILE_TYPE_MAP[ext]
+    return "test" if TEST_DIR_RE.search(str(rel)) else t
 
 
-def scan_project(project_path: Path) -> list[tuple[str, str]]:
-    if not project_path.is_dir():
-        return []
+def scan_project(root: Path) -> dict[str, str]:
+    if not root.is_dir():
+        return {}
+    ext_map = db.file_type_by_ext()
     excl_dirs, excl_files = db.proj_excludes()
-    files: list[tuple[str, str]] = []
-    for path in sorted(project_path.rglob("*")):
-        if not path.is_file():
+    out: dict[str, str] = {}
+    for p in sorted(root.rglob("*")):
+        if not p.is_file():
             continue
-        ftype = _classify_file(path, project_root=project_path,
-                               excl_dirs=excl_dirs, excl_files=excl_files)
-        if ftype is None:
-            continue
-        files.append((str(path.relative_to(project_path)), ftype))
-    return files
+        rel = p.relative_to(root)
+        t = _classify(rel, ext_map, excl_dirs, excl_files)
+        if t:
+            out[str(rel)] = t
+    return out
 
 
-def _seed_file_types(con) -> None:
-    """Ensure all known file types exist."""
-    now = db._now_iso()
-    for ext, ftype in FILE_TYPE_MAP.items():
-        descr = {
-            "source": "C/C++ implementation files",
-            "include": "Header files (declarations, macros, inline)",
-            "test": "Test files (unit tests, integration tests)",
-        }.get(ftype, "")
-        con.execute(
-            "INSERT OR IGNORE INTO projfiletypes (type, extension, descr, dt) "
-            "VALUES (?, ?, ?, ?)",
-            (ftype, ext, descr, now))
-
-
-def attach_project(project_name: str, project_path: Path) -> None:
-    """Create project DB, scan files, write lock file."""
-    db_path = db._CONFIG / f"check-{project_name}.db"
-    
-    # Create DB with schema
-    old_path = db.DB_PATH
-    db.DB_PATH = db_path
-    try:
-        with db.connect() as con:
-            con.executescript(db._schema_sql())
-            db._seed_all(con)
-            _seed_file_types(con)
-            # Store project path
-            now = db._now_iso()
-            con.execute(
-                "INSERT OR REPLACE INTO projpaths (path, dt) VALUES (?, ?)",
-                (str(project_path.resolve()), now))
-    finally:
-        db.DB_PATH = old_path
-    
-    # Write lock file
-    lock_file = AI_ROOT / f"lock.{project_name}"
-    lock_file.write_text(f"{project_path.resolve()}\n", encoding="utf-8")
-    
-    # Scan and populate projfiles
-    refresh_project_files(project_name)
-    
-    print(f"[ai-proj] attached project '{project_name}' at {project_path}")
-    print(f"[ai-proj] DB: {db_path}")
-    print(f"[ai-proj] lock: {lock_file}")
-
-
-def refresh_project_files(project_name: str | None = None) -> None:
-    """Re-scan project paths, update projfiles table.
-    Marks missing files as deleted (del=1), new files as active (del=0)."""
-    proj = project_name or db.get_current_project()
+def refresh(project: str | None = None) -> None:
+    db.point_at_lock()
+    proj = project or db.get_current_project()
     if not proj:
-        print("[ai-proj] no project attached (no lock file)", file=sys.stderr)
-        return
-    
+        sys.exit("[ai-proj] no lock file; make ai-proj-attach-<name> first")
     paths = db.get_project_paths()
     if not paths:
-        print(f"[ai-proj] no paths configured for project {proj}", file=sys.stderr)
-        return
-    
-    # Scan all paths
-    all_files: dict[str, str] = {}  # rel_path -> type
-    for path_str in paths:
-        path = Path(path_str)
-        scanned = scan_project(path)
-        for rel, ftype in scanned:
-            all_files[rel] = ftype
-    
-    # Update DB
-    now = db._now_iso()
-    with db.connect() as con:
-        # Get current files
-        current = {r["name"]: r["del"] for r in con.execute(
-            "SELECT name, del FROM projfiles")}
-        
-        added = 0
-        updated = 0
-        deleted = 0
-        
-        # Insert/update new files
-        for name, ftype in all_files.items():
-            if name not in current:
-                con.execute(
-                    "INSERT INTO projfiles (name, type, descr, del, dt) "
-                    "VALUES (?, ?, '', 0, ?)",
-                    (name, ftype, now))
-                added += 1
-            elif current[name] == 1:
-                # Was deleted, now exists again
-                con.execute(
-                    "UPDATE projfiles SET type=?, del=0, dt=? WHERE name=?",
-                    (ftype, now, name))
-                updated += 1
-        
-        # Mark missing files as deleted
-        for name in current.items():
-            if name not in all_files and current[name] == 0:
-                con.execute(
-                    "UPDATE projfiles SET del=1, dt=? WHERE name=?",
-                    (now, name))
-                deleted += 1
-    
-    print(f"[ai-proj] refreshed {proj}: "
-          f"{added} added, {updated} restored, {deleted} deleted, "
-          f"{len(all_files)} total active files")
+        sys.exit(f"[ai-proj] no projpaths rows for {proj}")
+    scanned: dict[str, str] = {}
+    for root in paths:
+        scanned.update(scan_project(Path(root)))
+    c = db.projfiles_sync(scanned)
+    print(f"[ai-proj] {proj}: +{c['added']} added, {c['restored']} restored, "
+          f"{c['retyped']} retyped, {c['deleted']} deleted, "
+          f"{len(scanned)} active")
 
 
-def detach_project() -> None:
-    """Remove lock file (does not delete DB)."""
-    lock_files = list(AI_ROOT.glob("lock.*"))
-    if not lock_files:
-        print("[ai-proj] no lock file to remove", file=sys.stderr)
+def attach(name: str, root: Path) -> None:
+    root = root.resolve()
+    if not root.is_dir():
+        sys.exit(f"[ai-proj] not a directory: {root}")
+    path = db.project_db_path(name)
+    with db.use_db(path):
+        with db.connect():
+            pass                      # schema + all seeds
+        carried = db.carry_config_from(db.main_db_path())
+        db.set_project_paths([str(root)])
+    (AI_ROOT / f"lock.{name}").write_text(str(root) + "\n", encoding="utf-8")
+    print(f"[ai-proj] attached {name}: db={path} lock=lock.{name}")
+    if carried:
+        print("[ai-proj] carried from check.db: "
+              + ", ".join(f"{k}={v}" for k, v in sorted(carried.items())))
+    else:
+        print("[ai-proj] note: no check.db to carry from; defaults only")
+    refresh(name)
+
+
+def detach() -> None:
+    locks = sorted(AI_ROOT.glob("lock.*"))
+    if not locks:
+        print("[ai-proj] no lock file", file=sys.stderr)
         return
-    for lf in lock_files:
+    for lf in locks:
         lf.unlink()
         print(f"[ai-proj] removed {lf.name}")
+    db.point_at_lock()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="project inventory management")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("attach", help="create check-<name>.db + lock.<name>")
+    a.add_argument("name")
+    a.add_argument("root", nargs="?", default="",
+                   help="project dir (default: sibling ../<name>)")
+    sub.add_parser("refresh", help="re-scan projpaths -> projfiles")
+    sub.add_parser("reset", help="remove lock file (DB preserved)")
+    sub.add_parser("list", help="current project + per-type counts")
+    args = ap.parse_args()
+    if args.cmd == "attach":
+        root = Path(args.root) if args.root else AI_ROOT.parent / args.name
+        attach(args.name, root)
+    elif args.cmd == "refresh":
+        refresh()
+    elif args.cmd == "reset":
+        detach()
+    else:
+        proj = db.get_current_project()
+        if not proj:
+            print("[ai-proj] no lock file")
+            return 0
+        counts: dict[str, int] = {}
+        for f in db.get_project_files():
+            counts[f["type"]] = counts.get(f["type"], 0) + 1
+        print(f"[ai-proj] {proj}: {sum(counts.values())} active file(s): "
+              + ", ".join(f"{t}={n}" for t, n in sorted(counts.items())))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
