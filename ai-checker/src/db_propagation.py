@@ -210,6 +210,50 @@ def _extract_checks(create_sql: str) -> list[str]:
     return checks
 
 
+def _carry_rule_tables(s, con, rules: list[dict],
+                       have: set[str], out: dict[str, int]) -> None:
+    """Oneway mirror of one rule table: rows present in src are UPSERTed
+    (missing inserted, existing updated on the carried columns only),
+    rows absent from src are DELETED from target. `value` must be the
+    table PK (true for every seeded rule): ON CONFLICT relies on it.
+    Loud: per-table totals plus every deletion."""
+    for rule in rules:
+        table = rule["tname"]
+        cols = [c.strip() for c in rule["colname"].split(",") if c.strip()]
+        key = [k.strip() for k in rule["value"].split(",") if k.strip()]
+        if not cols or not key or table not in have:
+            continue
+        tgt_cols = {r[1] for r in con.execute(f'PRAGMA table_info("{table}")')}
+        extra = [] if "descr" in cols else ["descr"]   # list, не tuple!
+        if not set(key + cols) <= tgt_cols or not set(extra) <= tgt_cols:
+            continue
+        sel = ", ".join(key + cols + extra)
+        src_rows = [tuple(r) for r in s.execute(f"SELECT {sel} FROM {table}")]
+        if not src_rows:
+            continue          # empty source = suspicious, never a wipe command
+        src_keys = {row[:len(key)] for row in src_rows}
+        tgt_keys = {tuple(r) for r in con.execute(
+            f"SELECT {', '.join(key)} FROM {table}")}
+        ph = ",".join("?" * (len(key) + len(cols) + len(extra)))
+        sets = ", ".join(f"{c} = excluded.{c}" for c in cols)
+        con.executemany(
+            f"INSERT INTO {table} ({', '.join(key + cols + extra)}) "
+            f"VALUES ({ph}) ON CONFLICT({', '.join(key)}) "
+            f"DO UPDATE SET {sets}", src_rows)
+        new, upd = len(src_keys - tgt_keys), len(src_keys & tgt_keys)
+        rem = 0
+        where = " AND ".join(f"{k} = ?" for k in key)
+        for tk in sorted(tgt_keys - src_keys):
+            con.execute(f"DELETE FROM {table} WHERE {where}", tk)
+            rem += 1
+            kdesc = ", ".join(f"{k}={v}" for k, v in zip(key, tk))
+            print(f"[carry] config: {table} ({kdesc}) deleted "
+                  f"(absent in source)")
+        out[table] = new + upd
+        if new or rem:
+            print(f"[carry] config: {table}: +{new} new, ~{upd} updated, "
+                  f"-{rem} removed")
+            
 def carry_ddl_tables(src: Path, stats: dict) -> None:
     """Create tables present in src but missing in the CURRENT db.
     Prints every created table; extras in target are reported, kept."""
@@ -388,9 +432,11 @@ def carry_ddl_summary(stats: dict) -> None:
 def carry_config_from(src: Path) -> dict[str, int]:
     """Oneway config sync: make CURRENT db's carried config match src.
     Rules come from src's data_transfer table (fallback: DEFAULT_RULES
-    while a db has none). For each carried table: matching rows updated,
-    rows absent from src deleted. Every deletion is printed. All writes
-    run in the caller's single transaction. Missing src/table = skip."""
+    while a db has none); the rules table mirrors itself too. For each
+    carried table: rows present in src are UPSERTed (this is what
+    delivers NEW rows, e.g. fresh transition_status), rows absent from
+    src are deleted. Every change is printed. All writes run in the
+    caller's single transaction. Missing src/table = skip."""
     if not src.is_file() or src.resolve() == db.DB_PATH.resolve():
         return {}
     out: dict[str, int] = {}
@@ -403,10 +449,12 @@ def carry_config_from(src: Path) -> dict[str, int]:
         if "data_transfer" in have:
             rules = [dict(r) for r in s.execute(
                 "SELECT tname, colname, value FROM data_transfer")]
+            rules.append({"tname": "data_transfer",
+                          "colname": "value,descr,direction,dt",
+                          "value": "tname,colname"})   # rules mirror themselves
         if not rules:
-            if "data_transfer" in have:
-                print("[carry] config: source data_transfer is empty — "
-                      "falling back to built-in rules")
+            print("[carry] config: source has no data_transfer — "
+                  "falling back to built-in rules")
             rules = [{"tname": t, "colname": c, "value": v}
                      for t, c, v in DEFAULT_RULES]
         with db.connect() as con:
@@ -433,31 +481,7 @@ def carry_config_from(src: Path) -> dict[str, int]:
                         print(f"[carry] config: params "
                               f"{tr['module']}.{tr['name']} deleted "
                               f"(absent in source)")
-            for rule in rules:
-                table = rule["tname"]
-                cols = [c.strip() for c in rule["colname"].split(",") if c.strip()]
-                key = [k.strip() for k in rule["value"].split(",") if k.strip()]
-                if not cols or not key or table not in have:
-                    continue
-                sel = ", ".join(key + cols)
-                src_rows = [tuple(r) for r in s.execute(f"SELECT {sel} FROM {table}")]
-                if not src_rows:
-                    continue
-                sets = ", ".join(f"{c}=?" for c in cols)
-                where = " AND ".join(f"{k}=?" for k in key)
-                cur = con.executemany(
-                    f"UPDATE {table} SET {sets} WHERE {where}",
-                    [row[len(key):] + row[:len(key)] for row in src_rows])
-                out[table] = cur.rowcount
-                src_key_set = {row[:len(key)] for row in src_rows}
-                for tr in con.execute(f"SELECT {', '.join(key)} FROM {table}"):
-                    if tuple(tr) not in src_key_set:
-                        con.execute(f"DELETE FROM {table} WHERE {where}", tuple(tr))
-                        dk = f"{table}_deleted"
-                        out[dk] = out.get(dk, 0) + 1
-                        kdesc = ", ".join(f"{k}={v}" for k, v in zip(key, tuple(tr)))
-                        print(f"[carry] config: {table} ({kdesc}) deleted "
-                              f"(absent in source)")
+            _carry_rule_tables(s, con, rules, have, out)   # ← вместо цикла for rule
     finally:
         s.close()
     return out

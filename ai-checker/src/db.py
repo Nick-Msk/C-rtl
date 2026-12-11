@@ -205,7 +205,11 @@ STATUS_PROPOSALS = {
         "drop: git branch -D <branch>",
     "rejected":
         "Reopen: make ai-reopen-<project> FIXLIST=<keys>",
-    "added": "", "merged": "", "suppressed": "", "stale": "",
+    "added":
+        "Classify: make ai-fix-<project> FIXLIST=<keys>; "
+        "or force a patch draft straight away: "
+        "make ai-fix-propose-<project> FIXLIST=<keys> "
+        "(one-shot propose+commit: ai-fix-propose-commit-<project>)",
     "llm-error":
         "Retry: make ai-fix-<project>  (retries all eligible findings); "
         "retry specific: make ai-fix-<project> FIXLIST=<keys>; "

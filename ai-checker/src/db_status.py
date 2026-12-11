@@ -64,8 +64,16 @@ TRANSITIONS: list[tuple[str, str, str, str]] = [
     (db.STATUS_FAILED,      ACT_PROPOSE,    db.STATUS_NO_ACTION,     "propose confirmed not a defect"),
     (db.STATUS_FAILED,      ACT_PROPOSE,    db.STATUS_ANALYZE,       "propose confirmed non-local defect"),
     (db.STATUS_ANALYZE,     ACT_PROPOSE,    db.STATUS_NO_ACTION,     "propose refetch confirmed not a defect"),
-    # (db.STATUS_PROPOSED,    ACT_PROPOSE,    db.STATUS_NO_ACTION,     "propose refetch confirmed not a defect"),
-    # (db.STATUS_PROPOSED,    ACT_PROPOSE,    db.STATUS_ANALYZE,       "propose refetch confirmed non-local"),
+    # propose straight from added: the user insists on a patch draft
+    # without paying for a classify pass that may refuse
+    (db.STATUS_ADDED,     ACT_PROPOSE,  db.STATUS_PROPOSED,
+     "forced patch without prior classify"),
+    (db.STATUS_ADDED,     ACT_PROPOSE,  db.STATUS_FAILED,
+     "forced proposal failed validation"),
+    (db.STATUS_ADDED,     ACT_PROPOSE,  db.STATUS_NO_ACTION,
+     "propose confirmed not a defect"),
+    (db.STATUS_ADDED,     ACT_PROPOSE,  db.STATUS_ANALYZE,
+     "propose confirmed non-local defect"),
     # merge
     (db.STATUS_FIXED, ACT_MERGE,            db.STATUS_MERGED,       "patch merged into base"),
     # reject (origin-agnostic)
