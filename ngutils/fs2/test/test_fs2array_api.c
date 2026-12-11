@@ -1437,6 +1437,8 @@ Test(fs2_array_sort, merge_a_not_packed_aborts, .signal = SIGINT) {
 
     fs2arr_mergesorted_new(&a, &b, fs2_cmp_wrap);
     /* unreachable */
+    fs2arr_free(&a);
+    fs2arr_free(&b);
 }
 
 Test(fs2_array_sort, merge_b_not_packed_aborts, .signal = SIGINT) {
@@ -1452,6 +1454,8 @@ Test(fs2_array_sort, merge_b_not_packed_aborts, .signal = SIGINT) {
 
     fs2arr_mergesorted_new(&a, &b, fs2_cmp_wrap);
     /* unreachable */
+    fs2arr_free(&a);
+    fs2arr_free(&b);
 }
 
 /* After compact, same arrays work fine */
