@@ -353,42 +353,58 @@ PROJ_DEF_EXCLUDE: list[tuple[str, int, str]] = [
 _RESOLVED_SQL = "status IN (SELECT name FROM statuses WHERE resolved = 1)"
 
 def carry_config_from(src: Path) -> dict[str, int]:
-    """Copy DB-owned config from src into CURRENT db, driven by the
-    data_transfer rules read from SOURCE. Additive/update only — rows
-    present in target but absent from source are left untouched (no
-    deletions). Missing src or table = skip, not crash."""
+    """Reconcile DB-owned config of the CURRENT db with src, driven by the
+    data_transfer rules read from SOURCE. For each carried table: matching
+    rows are updated, and rows DECLARED FOR TRANSFER but absent from source
+    are DELETED from the target (each deletion printed). Nothing silent.
+    Missing src/table = skip, not crash."""
     if not src.is_file() or src.resolve() == DB_PATH.resolve():
         return {}
     out: dict[str, int] = {}
     s = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
     s.row_factory = sqlite3.Row
     try:
-        have = {r[0] for r in s.execute(
+        have_src = {r[0] for r in s.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
         rules = ([dict(r) for r in s.execute(
                      "SELECT tname, colname, value FROM data_transfer")]
-                 if "data_transfer" in have else [])
+                 if "data_transfer" in have_src else [])
         with connect() as con:
-            # params: upsert (new params may appear)
-            if "params" in have:
-                rows = [(r["module"], r["name"], r["value"],
-                         r["default_value"], r["dt"])
-                        for r in s.execute("SELECT module,name,value,"
-                                           "default_value,dt FROM params")]
+            have_tgt = {r[0] for r in con.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+
+            # params: upsert all source rows, then drop target-only rows
+            if "params" in have_src and "params" in have_tgt:
+                src_rows = s.execute(
+                    "SELECT module,name,value,default_value,dt FROM params"
+                ).fetchall()
                 con.executemany(
                     "INSERT INTO params (module,name,value,default_value,dt) "
                     "VALUES (?,?,?,?,?) "
                     "ON CONFLICT(module,name) DO UPDATE SET "
                     "  value=excluded.value, "
-                    "  default_value=excluded.default_value", rows)
-                out["params"] = len(rows)
-            # the rules themselves: copy so the target has them
-            if "data_transfer" in have:
+                    "  default_value=excluded.default_value",
+                    [(r["module"], r["name"], r["value"],
+                      r["default_value"], r["dt"]) for r in src_rows])
+                out["params"] = len(src_rows)
+                src_keys = {(r["module"], r["name"]) for r in src_rows}
+                for tr in con.execute("SELECT module,name FROM params"):
+                    if (tr["module"], tr["name"]) not in src_keys:
+                        con.execute("DELETE FROM params "
+                                    "WHERE module=? AND name=?",
+                                    (tr["module"], tr["name"]))
+                        out["params_deleted"] = out.get("params_deleted", 0) + 1
+                        print(f"[ai-proj] carried: params "
+                              f"{tr['module']}.{tr['name']} deleted "
+                              f"(absent in source)")
+
+            # carry the rules themselves so the target self-documents
+            if "data_transfer" in have_src and "data_transfer" in have_tgt:
                 dt_rows = [(r["tname"], r["colname"], r["value"],
                             r["descr"], r["direction"], r["dt"])
-                           for r in s.execute("SELECT tname,colname,value,"
-                                              "descr,direction,dt "
-                                              "FROM data_transfer")]
+                           for r in s.execute(
+                               "SELECT tname,colname,value,descr,"
+                               "direction,dt FROM data_transfer")]
                 con.executemany(
                     "INSERT INTO data_transfer "
                     "(tname,colname,value,descr,direction,dt) "
@@ -397,12 +413,14 @@ def carry_config_from(src: Path) -> dict[str, int]:
                     "  value=excluded.value, descr=excluded.descr, "
                     "  direction=excluded.direction", dt_rows)
                 out["data_transfer"] = len(dt_rows)
-            # each rule: UPDATE only (rows already seeded by _seed_all)
+
+            # each rule: update matches, delete rows absent from source
             for rule in rules:
                 table = rule["tname"]
                 cols = [c.strip() for c in rule["colname"].split(",") if c.strip()]
-                key  = [k.strip() for k in rule["value"].split(",") if k.strip()]
-                if not cols or table not in have:
+                key = [k.strip() for k in rule["value"].split(",") if k.strip()]
+                if not cols or not key or table not in have_src \
+                        or table not in have_tgt:
                     continue
                 sel = ", ".join(key + cols)
                 src_rows = [tuple(r) for r in s.execute(
@@ -415,6 +433,18 @@ def carry_config_from(src: Path) -> dict[str, int]:
                     f"UPDATE {table} SET {sets} WHERE {where}",
                     [row[len(key):] + row[:len(key)] for row in src_rows])
                 out[table] = cur.rowcount
+                src_key_set = {row[:len(key)] for row in src_rows}
+                for tr in con.execute(
+                        f"SELECT {', '.join(key)} FROM {table}"):
+                    if tuple(tr) not in src_key_set:
+                        con.execute(f"DELETE FROM {table} WHERE {where}",
+                                    tuple(tr))
+                        dk = f"{table}_deleted"
+                        out[dk] = out.get(dk, 0) + 1
+                        kdesc = ", ".join(f"{k}={v}"
+                                          for k, v in zip(key, tuple(tr)))
+                        print(f"[ai-proj] carried: {table} ({kdesc}) "
+                              f"deleted (absent in source)")
     finally:
         s.close()
     return out
@@ -424,6 +454,7 @@ def carry_ddls(src: Path) -> list[str]:
     """Copy CREATE TABLE ddl for tables that exist in src but are missing
     in the CURRENT db. Tables only for now (indexes/triggers later if
     needed). Returns names of tables created. Missing src = no-op."""
+    
     if not src.is_file() or src.resolve() == DB_PATH.resolve():
         return []
     created: list[str] = []
@@ -440,6 +471,7 @@ def carry_ddls(src: Path) -> list[str]:
                     continue
                 con.execute(ddl)
                 created.append(name)
+                print(f"[ai-proj] carried ddl: table {name} created")
     finally:
         s.close()
     return created
