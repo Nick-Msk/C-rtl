@@ -25,97 +25,210 @@ DEFAULT_RULES: list[tuple[str, str, str]] = [
 ]
 
 
+def _strip_sql_comments(sql: str) -> str:
+    """Remove SQL comments from DDL text.
+    
+    Handles:
+    - Single-line comments: -- ... to end of line
+    - Preserves string literals (comments inside strings are not removed)
+    
+    Does NOT handle multi-line /* */ comments (rare in SQLite schemas).
+    """
+    result = []
+    i = 0
+    in_string = False
+    string_char = None
+    
+    while i < len(sql):
+        char = sql[i]
+        
+        # Handle string literals
+        if not in_string and char in ('"', "'", '`'):
+            in_string = True
+            string_char = char
+            result.append(char)
+            i += 1
+            continue
+        elif in_string and char == string_char:
+            # Check for escaped quote (doubled)
+            if i + 1 < len(sql) and sql[i + 1] == string_char:
+                result.append(char)
+                result.append(sql[i + 1])
+                i += 2
+                continue
+            else:
+                in_string = False
+                string_char = None
+                result.append(char)
+                i += 1
+                continue
+        
+        # Handle single-line comments (only outside strings)
+        if not in_string and i + 1 < len(sql) and sql[i:i+2] == '--':
+            # Skip until end of line
+            while i < len(sql) and sql[i] != '\n':
+                i += 1
+            continue
+        
+        result.append(char)
+        i += 1
+    
+    return ''.join(result)
+
+
+def _get_tables(path: Path) -> list[tuple[str, str]]:
+    """(name, CREATE TABLE sql) of every user table in the db at path.
+    Own read-only connection; sqlite-internal objects excluded."""
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        return [(r[0], r[1]) for r in con.execute(
+            "SELECT name, sql FROM sqlite_master "
+            "WHERE type='table' AND sql IS NOT NULL "
+            "AND name NOT LIKE 'sqlite_%'")]
+    finally:
+        con.close()
+
+
+def _get_indexes(path: Path) -> list[tuple[str, str]]:
+    """(name, CREATE INDEX sql) of every explicit user index.
+    Auto-indexes (UNIQUE/PK) have sql NULL and are skipped: they
+    travel with their table, carrying them separately is wrong."""
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        return [(r[0], r[1]) for r in con.execute(
+            "SELECT name, sql FROM sqlite_master "
+            "WHERE type='index' AND sql IS NOT NULL "
+            "AND name NOT LIKE 'sqlite_%'")]
+    finally:
+        con.close()
+
+
+def _normalize_check(expr: str) -> str:
+    """Canonical CHECK body for set-comparison: lowercase, whitespace
+    collapsed. Formatting-only drift then compares equal."""
+    return re.sub(r"\s+", " ", expr).strip().lower()
+
+
 # ---------------------------------------------------------------- DDL --
 
 def _split_create_columns(create_sql: str) -> list[tuple[str, str]]:
-    """(colname, verbatim column definition) from a CREATE TABLE stmt.
-    Table-level constraints are skipped. SQL comments (-- ...) are removed
-    before parsing to avoid them being mistaken for column names."""
-    m = re.search(r"\(", create_sql)
-    if not m:
+    """Parse CREATE TABLE statement into (column_name, column_definition) pairs.
+    Handles multi-line definitions and strips SQL comments.
+    """
+    # Strip comments first
+    create_sql = _strip_sql_comments(create_sql)
+    
+    # Find opening paren
+    match = re.search(r'\(', create_sql)
+    if not match:
         return []
-    body, depth, i = create_sql[m.end():], 1, 0
-    while i < len(body) and depth > 0:
-        if body[i] == "(":
+    
+    start = match.end()
+    
+    # Find matching closing paren (handle nested parens)
+    depth = 1
+    i = start
+    while i < len(create_sql) and depth > 0:
+        if create_sql[i] == '(':
             depth += 1
-        elif body[i] == ")":
+        elif create_sql[i] == ')':
             depth -= 1
         i += 1
-    body = body[:i - 1]
     
-    # Remove single-line SQL comments BEFORE splitting
-    body = re.sub(r'--[^\n]*', '', body)
+    if depth != 0:
+        return []
     
-    parts, cur, depth = [], "", 0
-    for ch in body:
-        if ch == "(":
+    body = create_sql[start:i-1].strip()
+    
+    # Split by commas at depth 0
+    columns = []
+    current = []
+    depth = 0
+    
+    for char in body:
+        if char == '(':
             depth += 1
-        elif ch == ")":
+            current.append(char)
+        elif char == ')':
             depth -= 1
-        if ch == "," and depth == 0:
-            parts.append(cur.strip()); cur = ""
+            current.append(char)
+        elif char == ',' and depth == 0:
+            col_def = ''.join(current).strip()
+            if col_def:
+                columns.append(col_def)
+            current = []
         else:
-            cur += ch
-    if cur.strip():
-        parts.append(cur.strip())
-    table_kw = {"PRIMARY", "FOREIGN", "UNIQUE", "CHECK", "CONSTRAINT"}
-    cols = []
-    for p in parts:
-        toks = p.split()
-        if not toks:
+            current.append(char)
+    
+    # Last column
+    col_def = ''.join(current).strip()
+    if col_def:
+        columns.append(col_def)
+    
+    # Extract column names (first token before space/paren/comma)
+    result = []
+    for col_def in columns:
+        # Skip table-level constraints
+        if re.match(r'^(PRIMARY|FOREIGN|UNIQUE|CHECK|CONSTRAINT)\s', col_def, re.IGNORECASE):
             continue
-        first = toks[0].strip().strip('"[]`')
-        # Skip table-level constraints and any leftover comment markers
-        if first.upper() in table_kw or first.startswith('--'):
-            continue
-        cols.append((first, p))
-    return cols
+        
+        # Extract name: first token, possibly quoted
+        match = re.match(r'^("?[^"\s(]+"?|`?[^`\s(]+`?)', col_def)
+        if match:
+            name = match.group(1).strip('"`')
+            result.append((name, col_def))
+    
+    return result
 
 
-def _extract_checks(create_sql: str) -> set[str]:
-    """Normalized CHECK-constraint expressions in a CREATE TABLE."""
-    checks, pos = set(), 0
-    while True:
-        m = re.search(r"\bCHECK\s*\(", create_sql[pos:], re.IGNORECASE)
-        if not m:
-            break
-        start, depth, j = pos + m.end(), 1, pos + m.end()
-        while j < len(create_sql) and depth > 0:
-            if create_sql[j] == "(":
+def _extract_checks(create_sql: str) -> list[str]:
+    """Extract CHECK constraint expressions from CREATE TABLE statement."""
+    # Strip comments first
+    create_sql = _strip_sql_comments(create_sql)
+    
+    checks = []
+    
+    # Find all CHECK(...) patterns
+    pattern = re.compile(r'CHECK\s*\(', re.IGNORECASE)
+    
+    for match in pattern.finditer(create_sql):
+        start = match.end()
+        depth = 1
+        i = start
+        
+        while i < len(create_sql) and depth > 0:
+            if create_sql[i] == '(':
                 depth += 1
-            elif create_sql[j] == ")":
+            elif create_sql[i] == ')':
                 depth -= 1
-            j += 1
-        checks.add(re.sub(r"\s+", " ", create_sql[start:j - 1]).strip())
-        pos = j
+            i += 1
+        
+        if depth == 0:
+            check_expr = create_sql[start:i-1].strip()
+            checks.append(check_expr)
+    
     return checks
 
 
 def carry_ddl_tables(src: Path, stats: dict) -> None:
-    """Create tables present in src but missing in target. Prints each."""
-    s = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
-    try:
-        src_tables = {r[0]: r[1] for r in s.execute(
-            "SELECT name, sql FROM sqlite_master "
-            "WHERE type='table' AND sql IS NOT NULL "
-            "AND name NOT LIKE 'sqlite_%'")}
-        with db.connect() as con:
-            have = {r[0] for r in con.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'")}
-            for name in sorted(src_tables):
-                if name in have or not src_tables[name]:
-                    continue
-                con.execute(src_tables[name])
-                stats["tables_added"] += 1
-                print(f"[carry] ddl: table {name} created")
-            for name in sorted(have):
-                if name.startswith("sqlite_") or name in src_tables:
-                    continue
-                stats["tables_extra"] += 1
-                print(f"[carry] ddl: keep extra table {name} "
-                      f"(absent in source; removal disabled)")
-    finally:
-        s.close()
+    """Create tables present in src but missing in the CURRENT db.
+    Prints every created table; extras in target are reported, kept."""
+    src_tables = dict(_get_tables(src))
+    with db.connect() as con:
+        have = {r[0] for r in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        for name in sorted(src_tables):
+            if name in have:
+                continue
+            con.execute(_strip_sql_comments(src_tables[name]))
+            stats["tables_added"] += 1
+            print(f"[carry] ddl: table {name} created")
+        for name in sorted(have):
+            if name.startswith("sqlite_") or name in src_tables:
+                continue
+            stats["tables_extra"] += 1
+            print(f"[carry] ddl: keep extra table {name} "
+                  f"(absent in source; removal disabled)")
 
 
 def carry_ddl_columns(src: Path, stats: dict) -> None:
@@ -180,69 +293,56 @@ def carry_ddl_columns(src: Path, stats: dict) -> None:
 
 
 def carry_ddl_indexes(src: Path, stats: dict) -> None:
-    """Create indexes present in src but missing in target (their table
-    must already exist). Prints each."""
-    s = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
-    try:
-        src_idx = {r[0]: r[1] for r in s.execute(
-            "SELECT name, sql FROM sqlite_master "
-            "WHERE type='index' AND sql IS NOT NULL "
-            "AND name NOT LIKE 'sqlite_%'")}
-        with db.connect() as con:
-            have = {r[0] for r in con.execute(
-                "SELECT name FROM sqlite_master WHERE type='index'")}
-            tgt_tables = {r[0] for r in con.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'")}
-            for name in sorted(src_idx):
-                if name in have:
-                    continue
-                ddl = src_idx[name]
-                m = re.search(r"\bON\s+(\"[^\"]+\"|`[^`]+`|\[[^\]]+\]|\w+)",
-                              ddl, re.IGNORECASE)
-                tbl = m.group(1).strip("\"`[]") if m else None
-                if tbl and tbl not in tgt_tables:
-                    stats["indexes_skipped"] += 1
-                    print(f"[carry] ddl: index {name} skipped "
-                          f"(table {tbl} missing in target)")
-                    continue
-                con.execute(ddl)
-                stats["indexes_added"] += 1
-                print(f"[carry] ddl: index {name} created")
-            src_idx_names = set(src_idx)
-            for r in con.execute(
-                    "SELECT name FROM sqlite_master WHERE type='index' "
-                    "AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'"):
-                if r["name"] not in src_idx_names:
-                    stats["indexes_extra"] += 1
-                    print(f"[carry] ddl: keep extra index {r['name']} "
-                          f"(absent in source; removal disabled)")
-    finally:
-        s.close()
+    """Create indexes present in src but missing in the CURRENT db.
+    An index whose table is absent in target is skipped (tables are
+    carry_ddl_tables' job). Prints every action."""
+    src_idx = dict(_get_indexes(src))
+    with db.connect() as con:
+        have = {r[0] for r in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='index'")}
+        tgt_tables = {r[0] for r in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        for name in sorted(src_idx):
+            if name in have:
+                continue
+            ddl = _strip_sql_comments(src_idx[name])
+            m = re.search(r"\bON\s+(\"[^\"]+\"|`[^`]+`|\[[^\]]+\]|\w+)",
+                          ddl, re.IGNORECASE)
+            tbl = m.group(1).strip("\"`[]") if m else None
+            if tbl and tbl not in tgt_tables:
+                stats["indexes_skipped"] += 1
+                print(f"[carry] ddl: index {name} skipped "
+                      f"(table {tbl} missing in target)")
+                continue
+            con.execute(ddl)
+            stats["indexes_added"] += 1
+            print(f"[carry] ddl: index {name} created")
+        src_names = set(src_idx)
+        for r in con.execute(
+                "SELECT name FROM sqlite_master WHERE type='index' "
+                "AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'"):
+            if r["name"] not in src_names:
+                stats["indexes_extra"] += 1
+                print(f"[carry] ddl: keep extra index {r['name']} "
+                      f"(absent in source; removal disabled)")
 
 
 def carry_ddl_checks(src: Path, stats: dict) -> None:
-    """Compare CHECK constraints on tables present in both. SQLite cannot
-    ADD CHECK to an existing table, so drift is reported, not fixed."""
-    s = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
-    try:
-        src_tables = {r[0]: r[1] for r in s.execute(
+    """Compare CHECK constraints of tables present in BOTH dbs.
+    SQLite cannot ADD CHECK to an existing table, so drift is only
+    reported (loud), never auto-fixed."""
+    src_tables = {n: _strip_sql_comments(sql) for n, sql in _get_tables(src)}
+    with db.connect() as con:
+        tgt_tables = {r[0]: _strip_sql_comments(r[1]) for r in con.execute(
             "SELECT name, sql FROM sqlite_master "
-            "WHERE type='table' AND sql IS NOT NULL "
-            "AND name NOT LIKE 'sqlite_%'")}
-        with db.connect() as con:
-            tgt_tables = {r[0]: r[1] for r in con.execute(
-                "SELECT name, sql FROM sqlite_master "
-                "WHERE type='table' AND sql IS NOT NULL")}
-            for name in sorted(set(src_tables) & set(tgt_tables)):
-                sc = _extract_checks(src_tables[name])
-                tc = _extract_checks(tgt_tables[name])
-                for chk in sorted(sc - tc):
-                    stats["checks_warned"] += 1
-                    print(f"[carry] ddl: WARN {name} missing CHECK ({chk}) "
-                          f"— recreate the table to add it")
-    finally:
-        s.close()
-
+            "WHERE type='table' AND sql IS NOT NULL")}
+    for name in sorted(set(src_tables) & set(tgt_tables)):
+        sc = {_normalize_check(c) for c in _extract_checks(src_tables[name])}
+        tc = {_normalize_check(c) for c in _extract_checks(tgt_tables[name])}
+        for chk in sorted(sc - tc):
+            stats["checks_warned"] += 1
+            print(f"[carry] ddl: WARN {name} missing CHECK ({chk}) "
+                  f"— recreate the table to add it")
 
 def carry_ddls(src: Path) -> dict:
     """One-way DDL sync of CURRENT db from src. Loud: every action prints.
