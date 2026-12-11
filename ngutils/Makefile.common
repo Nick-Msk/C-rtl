@@ -87,7 +87,8 @@ TEST_BIN      = $(DEBUG)/test_$(PROJNAME)
 
 DEPFILES      = $(OBJ_LIST:.o=.d) $(TEST_OBJ_LIST:.o=.d) $(REL_OBJ_LIST:.o=.d)
 
-.PHONY: all lib librelease test check analyze analyze-lib analyze-test \
+.PHONY: all lib librelease test check \
+		analyze analyze-lib analyze-test analyze-ext \
         asan_check asan_leak clean list arch-logs \
         clean-logs-$(PROJNAME) FORCE
 
@@ -195,6 +196,12 @@ arch-logs:
 	fi
 
 # ── Analysis ────────────────────────────────────────────────────────────────
+SCAN_BUILD_EXT_FLAGS ?= \
+	-enable-checker security.ArrayBound \
+	-enable-checker alpha.security.ReturnPtrRange \
+	-enable-checker alpha.unix.cstring.OutOfBounds \
+	-enable-checker alpha.unix.cstring.BufferOverlap
+
 check:
 	$(CLANG_TIDY) $(SRC_LIST) $(TEST_SRC_LIST) -- $(CFLAGS) $(CRIT_CFLAGS)
 
@@ -210,6 +217,12 @@ analyze-test:
 	@rm -rf $(DEBUG)
 	@$(SCAN_BUILD) --status-bugs -o $(BUILD_DIR)/analyze-test \
 	    $(MAKE) $(TEST_BIN)
+
+analyze-ext:
+	@mkdir -p $(BUILD_DIR)/analyze-ext
+	@rm -rf $(DEBUG)
+	@$(SCAN_BUILD) --status-bugs $(SCAN_BUILD_EXT_FLAGS) -o $(BUILD_DIR)/analyze-ext \
+	    $(MAKE) lib
 
 # ── Sanitizers ──────────────────────────────────────────────────────────────
 asan_check:

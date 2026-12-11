@@ -27,7 +27,7 @@ MAKEFLAGS += --no-print-directory
 PROJECTS        := $(patsubst %/Makefile,%,$(wildcard */Makefile))
 PROJECTS 		:= $(filter-out skeleton ai-checker,$(PROJECTS))
 
-FORWARD_TARGETS := all test check analyze analyze-test
+FORWARD_TARGETS := all test check analyze analyze-test analyze-ext
 
 BUILD_DEBUG    	:= build/debug
 BUILD_RELEASE  	:= build/release
@@ -57,6 +57,8 @@ help:
 	@echo "  make check            			run clang-tidy in all projects"
 	@echo "  make analyze          			run clang static analyzer in all projects"
 	@echo "  make analyze-test     			run clang static analyzer for test suite in all projects"
+	@echo ""
+	@echo "  make analyze-ext      			run extended clang static analyzer (alpha security checks)"
 	@echo ""
 	@echo "  make clean            			clean all projects"
 	@echo "  make install          			install libngutils.a + headers to PREFIX"
@@ -159,6 +161,10 @@ $(addprefix analyze-test-,$(PROJECTS)): analyze-test-%:
 $(addprefix clean-,$(PROJECTS)): clean-%:
 	@echo "==> clean $*"
 	@$(MAKE) -C $* clean
+
+$(addprefix analyze-ext-,$(PROJECTS)): analyze-ext-%:
+	@echo "==> analyze-ext $*"
+	@$(MAKE) -C $* analyze-ext
 
 # --- docs ---
 
