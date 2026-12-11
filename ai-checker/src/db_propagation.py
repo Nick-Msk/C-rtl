@@ -128,22 +128,44 @@ def carry_ddl_columns(src: Path, stats: dict) -> None:
             for name in sorted(src_tables):
                 if name not in tgt_tables:
                     continue      # whole table is carry_ddl_tables' job
+                
+                # Parse source columns from CREATE TABLE
                 src_cols = dict(_split_create_columns(src_tables[name]))
-                tgt_cols = {r[1] for r in con.execute(
-                    f'PRAGMA table_info("{name}")')}
-                for colname, coldef in src_cols.items():
-                    if colname in tgt_cols:
-                        continue
+                
+                # Get target columns from PRAGMA
+                tgt_cols_raw = con.execute(f'PRAGMA table_info("{name}")').fetchall()
+                tgt_cols = {r[1] for r in tgt_cols_raw}  # r[1] = column name
+                
+                # Normalize column names for comparison (lowercase, strip quotes)
+                def normalize(name: str) -> str:
+                    return name.lower().strip('"`[]')
+                
+                src_cols_norm = {normalize(k): k for k in src_cols}
+                tgt_cols_norm = {normalize(c): c for c in tgt_cols}
+                
+                # Find missing columns
+                missing = set(src_cols_norm.keys()) - set(tgt_cols_norm.keys())
+                
+                for colname_norm in sorted(missing):
+                    colname = src_cols_norm[colname_norm]  # original case from source
+                    coldef = src_cols[colname]
+                    
+                    # Check if column has constraints that prevent ALTER TABLE ADD
                     up = coldef.upper()
                     if "PRIMARY KEY" in up or "UNIQUE" in up or "CHECK" in up:
                         stats["columns_skipped"] += 1
                         print(f"[carry] ddl: column {name}.{colname} NOT added "
                               f"(PRIMARY KEY/UNIQUE/CHECK — recreate table manually)")
                         continue
+                    
                     con.execute(f'ALTER TABLE "{name}" ADD COLUMN {coldef}')
                     stats["columns_added"] += 1
                     print(f"[carry] ddl: column {name}.{colname} added")
-                for colname in sorted(tgt_cols - set(src_cols)):
+                
+                # Find extra columns in target (for reporting only)
+                extra = set(tgt_cols_norm.keys()) - set(src_cols_norm.keys())
+                for colname_norm in sorted(extra):
+                    colname = tgt_cols_norm[colname_norm]
                     stats["columns_extra"] += 1
                     print(f"[carry] ddl: keep extra column {name}.{colname} "
                           f"(absent in source; removal disabled)")
@@ -216,7 +238,7 @@ def carry_ddl_checks(src: Path, stats: dict) -> None:
         s.close()
 
 
-def carry_ddl(src: Path) -> dict:
+def carry_ddls(src: Path) -> dict:
     """One-way DDL sync of CURRENT db from src. Loud: every action prints.
     Order matters: tables -> columns -> indexes -> checks. DDL removal is
     intentionally NOT performed (deferred); extras are reported & kept."""
