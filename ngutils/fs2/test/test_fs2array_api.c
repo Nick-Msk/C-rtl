@@ -3890,8 +3890,14 @@ Test(fs2_array_api, find_str_matches_fs2_version) {
              fs2arr_find(&a, &kx, fs2_cmp_wrap),
              fs2arr_find_str(&a, "x", fs2_cmp_wrap));
 
+    fs2 k_miss = fs2_fromstr("z");
+    CHECK_EQ("miss agrees",
+             fs2arr_find(&a, &k_miss, fs2_cmp_wrap),
+             fs2arr_find_str(&a, "z", fs2_cmp_wrap));
+
     fs2arr_free(&a);
     fs2_free(&kx);
+    fs2_free(&k_miss);
     assert_balanced();
 }
 
