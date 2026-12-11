@@ -183,6 +183,7 @@ DATA_TRANSFER: list[tuple[str, str, str, str, str]] = [
     ("transition_status", "allowed", "status,actor,new_status",
      "workflow transitions enabled/disabled",
      "oneway"),
+    ("data_transfer", "value,descr,direction,dt", "tname,colname"),
 ]
 
 STATUS_PROPOSALS = {
