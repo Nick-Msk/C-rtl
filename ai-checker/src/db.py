@@ -1345,8 +1345,6 @@ def resolved_statuses() -> frozenset[str]:
 def is_terminal(status: str | None) -> bool:
     return status is not None and status in terminal_statuses()
 
-def _db_set_if_not_fixed(status: str | None) -> bool:
-    return status is not None and status not in resolved_statuses()
 
 def fixed_issues(project: str | None = None,
                  latest_only: bool = False) -> list[dict]:
@@ -1366,6 +1364,21 @@ def fixed_issues(project: str | None = None,
     q += "ORDER BY r.project, i.runid, i.chunk_id, i.local_id"
     with connect() as con:
         return [dict(r) for r in con.execute(q, params)]
+
+
+def unmerged_rows(project: str | None = None) -> list[dict]:
+    """Display rows for fixes AWAITING MERGE: status='fixed' with a
+    fix_branch. added/failed/proposed-to-fix are NOT unmerged — they
+    have no commit yet and belong to the regular status view."""
+    out: list[dict] = []
+    for i in fixed_issues(project):
+        d = dict(i)
+        d["status"] = STATUS_FIXED
+        d["key"] = f"{i['runid']}/{i['chunk_id']}/{i['local_id']}"
+        link = remote_link(i["id"])
+        d["remote_id"] = (link or {}).get("remote_id", "")
+        out.append(d)
+    return out
 
 
 def mark_merged(issue_id: int, merge_commit: str) -> bool:

@@ -182,25 +182,21 @@ def _key(r: dict) -> str:
 
 
 def _unmerged_rows(project: str | None) -> list[dict]:
-    """All non-terminal findings whose commit (if any) is not in HEAD.
-    Includes: added, analyze-by-dev, proposed-to-fix, failed, fixed.
-    Excludes: merged, rejected, no-action, suppressed, stale."""
+    """The merge queue, exactly as --unmerged promises: status='fixed'
+    and the fix commit not in HEAD yet. added/failed/proposed-to-fix
+    are 'not committed yet', not 'unmerged' — the regular status view
+    owns them. A fixed row whose commit already landed (hand merge)
+    is skipped. Oldest first: merge in commit order."""
 
-    import gitutil
-    out = []
-    rows = db.list_issues(project=project, latest_only=True)
-    for r in rows:
-        if r["status"] in (db.STATUS_MERGED, db.STATUS_REJECTED,
-                           db.STATUS_NO_ACTION, db.STATUS_SUPPRESSED,
-                           db.STATUS_STALE):
-            continue
-        sha = r.get("fix_commit")
-        if sha and gitutil.commit_exists(sha) and gitutil.is_ancestor(sha):
-            continue  # already in HEAD
-        r = dict(r)
-        r["key"] = _key(r)
-        out.append(r)
-    return out
+    rows = [r for r in db.list_issues(project=project,
+                                      status=db.STATUS_FIXED,
+                                      latest_only=False)
+            if not (r.get("fix_commit")
+                    and gitutil.commit_exists(r["fix_commit"])
+                    and gitutil.is_ancestor(r["fix_commit"]))]
+    rows.sort(key=lambda r: (r["project"], r["check_runid"],
+                             r["chunk_id"], r["local_id"]))
+    return rows
 
 
 def _tokens_line(tag: str, d: dict | None) -> str:
@@ -238,37 +234,69 @@ def _print_tokens(project: str) -> None:
     print(_bucket_line("proposal", t.get("proposal")))
 
 
+def _unmerged_split(project: str | None) -> tuple[list[dict], list[dict]]:
+    """(queue, lost) among status='fixed' across ALL reports.
+    queue — fix branch still alive and commit not in HEAD: mergeable
+            right now; this is exactly what ai-merge can process.
+    lost  — branch deleted AND commit not in HEAD: the fix is gone
+            (abandoned, or landed via squash/rebase so the sha is not
+            an ancestor). Not mergeable, not merged: needs a human
+            decision, must NOT pollute the merge queue or its FIXLIST
+            hint.
+    Fixed rows whose commit IS in HEAD are skipped: ai-merge's
+    'recorded' path owns them.
+    """
+    
+    rows = db.list_issues(project=project, status=db.STATUS_FIXED,
+                          latest_only=False)
+    names = [r["fix_branch"] for r in rows if r.get("fix_branch")]
+    alive = gitutil.branches_exist(names) if names else set()
+    queue, lost = [], []
+    for r in rows:
+        sha = r.get("fix_commit")
+        if sha and gitutil.commit_exists(sha) and gitutil.is_ancestor(sha):
+            continue                      # already in HEAD
+        if r.get("fix_branch") in alive:
+            queue.append(r)
+        else:
+            lost.append(r)
+    key = lambda r: (r["project"], r["check_runid"],
+                     r["chunk_id"], r["local_id"])
+    queue.sort(key=key)
+    lost.sort(key=key)
+    return queue, lost
+
+
 def cmd_unmerged(project: str | None, as_json: bool) -> int:
-    rows = _unmerged_rows(project)
-    if not rows:
+    queue, lost = _unmerged_split(project)
+    if as_json:
+        print(json.dumps({"queue": queue, "lost": lost},
+                         indent=2, ensure_ascii=False))
+        return 0
+    if lost:
+        print("lost fixes (branch deleted, commit not in HEAD):")
+        byp: dict[str, list[str]] = {}
+        for r in lost:
+            byp.setdefault(r["project"], []).append(r["key"])
+        for proj, ks in sorted(byp.items()):
+            print(f"  {proj}: {', '.join(ks)}")
+            print(f"    decide: make ai-reopen-{proj} FIXLIST=\"{','.join(ks)}\" "
+                  f"(re-fix)  or  make ai-reject-{proj} FIXLIST=\"{','.join(ks)}\"")
+    if not queue:
         print("nothing unmerged")
         return 0
-    if as_json:
-        print(json.dumps(rows, indent=2, ensure_ascii=False))
-        return 0
-    _print_rows(rows)
+    _print_rows(queue)
+    by_proj: dict[str, list[str]] = {}
+    for r in queue:
+        by_proj.setdefault(r["project"], []).append(r["key"])
+    print()
+    for proj, ks in sorted(by_proj.items()):
+        print(f"merge:   make ai-merge-{proj}  FIXLIST=\"{','.join(ks)}\"")
     latest = db.latest_runid_by_project()
-    stale = [r["key"] for r in rows
+    stale = [r["key"] for r in queue
              if latest.get(r["project"]) != r["check_runid"]]
     if stale:
-        print(f"\nstale (conflict likely): {', '.join(stale)}")
-    # ready = [r for r in rows
-    #          if r["status"] in (db.STATUS_FIXED, db.STATUS_PROPOSED)]
-    # pending = [r for r in rows
-    #            if r["status"] not in (db.STATUS_FIXED, db.STATUS_PROPOSED)]
-    # if ready:
-    #     by_proj: dict[str, list[str]] = {}
-    #     for r in ready:
-    #         by_proj.setdefault(r["project"], []).append(r["key"])
-    #     for proj, ks in by_proj.items():
-    #         print(f"merge:   make ai-merge-{proj} "
-    #               f"FIXLIST=\"{','.join(ks)}\"")
-    # if pending:
-    #     print(f"\npending (need propose/commit): {len(pending)} issue(s)")
-    #     for r in pending[:5]:
-    #         print(f"  {r['key']}  {r['status']}")
-    #     if len(pending) > 5:
-    #         print(f"  ... and {len(pending) - 5} more")
+        print(f"stale (conflict likely): {', '.join(stale)}")
     return 0
 
 
