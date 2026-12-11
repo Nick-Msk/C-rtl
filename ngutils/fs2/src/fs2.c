@@ -45,7 +45,9 @@ static atomic_int               g_free_body_cnt         = 0;
 
 // ------------------------------ Utilities --------------------------------
 
+#ifdef FS2TEST
 #define FS2_TRACE
+#endif
 
 static inline void fs2_freestr(fs2 *s);
 static inline void fs2_freebody(fs2 *s);
