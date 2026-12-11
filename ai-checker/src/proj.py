@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import db
+import db_propagation
 from common import AI_ROOT
 
 
@@ -90,10 +91,10 @@ def attach(root: str | Path, name: str = "") -> None:
     with db.use_db(path):
         with db.connect():
             pass                      # first touch: schema + all seeds
-        created = db.carry_ddls(db.main_db_path())
+        created = db_propagation.carry_ddls(db.main_db_path())
         if created:
             print(f"[ai-proj] carried ddl: {', '.join(created)}")
-        carried = db.carry_config_from(db.main_db_path())
+        carried = db_propagation.carry_config_from(db.main_db_path())
         db.set_project_paths([str(root)])
     for lf in AI_ROOT.glob("lock.*"):  # exactly ONE current project
         lf.unlink()
