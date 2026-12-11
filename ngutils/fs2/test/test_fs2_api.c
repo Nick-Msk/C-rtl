@@ -6443,7 +6443,7 @@ Test(fs2_api, genrnd_new_unknown_type) {
     __fs2_checkreset();
     fs2 s = fs2_genrnd_new(5, 'x');
 
-    CHECK_EQ("len", 5, s.len);
+    CHECK_EQ("len", s.len, 5);
     for (size_t i = 0; i < s.len; i++)
         CHECK_EQ("'?'", s.v[i], '?');
     CHECK_FS2VALID(1, &s);
