@@ -22,6 +22,7 @@ DEFAULT_RULES: list[tuple[str, str, str]] = [
     ("tracker_params", "value", "tracker,param"),
     ("tracker_labels", "color", "tracker,label_name"),
     ("transition_status", "allowed", "status,actor,new_status"),
+    ("data_transfer", "value,descr,direction,dt", "tname,colname"),
 ]
 
 
@@ -445,18 +446,20 @@ def carry_config_from(src: Path) -> dict[str, int]:
     try:
         have = {r[0] for r in s.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
-        rules: list[dict] = []
-        if "data_transfer" in have:
-            rules = [dict(r) for r in s.execute(
-                "SELECT tname, colname, value FROM data_transfer")]
-            rules.append({"tname": "data_transfer",
-                          "colname": "value,descr,direction,dt",
-                          "value": "tname,colname"})   # rules mirror themselves
+        rules = ([dict(r) for r in s.execute(
+                     "SELECT tname, colname, value FROM data_transfer")]
+                 if "data_transfer" in have else [])
         if not rules:
-            print("[carry] config: source has no data_transfer — "
-                  "falling back to built-in rules")
+            print("[carry] config: source data_transfer empty/absent — "
+                  "falling back to DEFAULT_RULES")
             rules = [{"tname": t, "colname": c, "value": v}
                      for t, c, v in DEFAULT_RULES]
+        elif not any(r["tname"] == "data_transfer" for r in rules):
+            # structural self-rule (like the '.' module): if the source
+            # rows predate the self-row seed, take it from the SAME
+            # reference list, never from an inline literal
+            rules += [{"tname": t, "colname": c, "value": v}
+                      for t, c, v in DEFAULT_RULES if t == "data_transfer"]
         with db.connect() as con:
             if "params" in have:
                 src_rows = s.execute(
