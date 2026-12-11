@@ -362,3 +362,13 @@ CREATE TABLE IF NOT EXISTS projdefexclude (
     dt          TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS data_transfer (
+    tname     TEXT NOT NULL,
+    colname   TEXT NOT NULL,
+    value     TEXT,
+    descr     TEXT,
+    direction TEXT NOT NULL DEFAULT 'oneway' CHECK (direction IN ('oneway', 'twoway')),
+    dt        TEXT NOT NULL,
+    PRIMARY KEY (tname, colname)
+);
+

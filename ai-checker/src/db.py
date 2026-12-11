@@ -174,6 +174,28 @@ STATUSES_META: dict[str, tuple[str, bool, bool]] = {
 }
 STATUSES = set(STATUSES_META)      # argparse choices, update_issue_status
 
+# (tname, colname, value, descr, direction).
+# colname = comma-sep columns to copy; value = comma-sep key columns.
+# Inserted as rules, not values: editing a row in the DB changes what
+# carry_config_from transfers. INSERT OR IGNORE in seed preserves edits.
+DATA_TRANSFER: list[tuple[str, str, str, str, str]] = [
+    ("statuses", "terminal,resolved", "name",
+     "status policy: terminal/resolved flags are local decisions",
+     "oneway"),
+    ("trackers", "enabled", "tracker",
+     "which tracker backend is active",
+     "oneway"),
+    ("tracker_params", "value", "tracker,param",
+     "tracker credentials and endpoint settings",
+     "oneway"),
+    ("tracker_labels", "color", "tracker,label_name",
+     "label colors may be customized per install",
+     "oneway"),
+    ("transition_status", "allowed", "status,actor,new_status",
+     "workflow transitions enabled/disabled",
+     "oneway"),
+]
+
 STATUS_PROPOSALS = {
     "analyze-by-dev":
         "Draft a fix anyway: make ai-fix-propose-<project> FIXLIST=<keys> "
@@ -330,15 +352,11 @@ PROJ_DEF_EXCLUDE: list[tuple[str, int, str]] = [
 
 _RESOLVED_SQL = "status IN (SELECT name FROM statuses WHERE resolved = 1)"
 
-
 def carry_config_from(src: Path) -> dict[str, int]:
-    """Copy DB-owned configuration from another ai-checker db into the
-    CURRENT one. Source is read on its OWN connection; target writes
-    run in the caller's single transaction. ATTACH/DETACH must not be
-    used here: DETACH fails with 'database src is locked' while the
-    write transaction opened by connect() is still live.
-    Missing source or missing table = skip, not crash."""
-
+    """Copy DB-owned config from src into CURRENT db, driven by the
+    data_transfer rules read from SOURCE. Additive/update only — rows
+    present in target but absent from source are left untouched (no
+    deletions). Missing src or table = skip, not crash."""
     if not src.is_file() or src.resolve() == DB_PATH.resolve():
         return {}
     out: dict[str, int] = {}
@@ -347,12 +365,16 @@ def carry_config_from(src: Path) -> dict[str, int]:
     try:
         have = {r[0] for r in s.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
+        rules = ([dict(r) for r in s.execute(
+                     "SELECT tname, colname, value FROM data_transfer")]
+                 if "data_transfer" in have else [])
         with connect() as con:
+            # params: upsert (new params may appear)
             if "params" in have:
                 rows = [(r["module"], r["name"], r["value"],
                          r["default_value"], r["dt"])
-                        for r in s.execute("SELECT module, name, value, "
-                                           "default_value, dt FROM params")]
+                        for r in s.execute("SELECT module,name,value,"
+                                           "default_value,dt FROM params")]
                 con.executemany(
                     "INSERT INTO params (module,name,value,default_value,dt) "
                     "VALUES (?,?,?,?,?) "
@@ -360,46 +382,68 @@ def carry_config_from(src: Path) -> dict[str, int]:
                     "  value=excluded.value, "
                     "  default_value=excluded.default_value", rows)
                 out["params"] = len(rows)
-            # (table, DB-owned columns, key columns)
-            for table, cols, key in (
-                    ("statuses", ("terminal", "resolved"), ("name",)),
-                    ("trackers", ("enabled",), ("tracker",)),
-                    ("tracker_params", ("value",), ("tracker", "param")),
-                    ("tracker_labels", ("color",), ("tracker", "label_name")),
-                    ("transition_status", ("allowed",),
-                     ("status", "actor", "new_status"))):
-                if table not in have:
+            # the rules themselves: copy so the target has them
+            if "data_transfer" in have:
+                dt_rows = [(r["tname"], r["colname"], r["value"],
+                            r["descr"], r["direction"], r["dt"])
+                           for r in s.execute("SELECT tname,colname,value,"
+                                              "descr,direction,dt "
+                                              "FROM data_transfer")]
+                con.executemany(
+                    "INSERT INTO data_transfer "
+                    "(tname,colname,value,descr,direction,dt) "
+                    "VALUES (?,?,?,?,?,?) "
+                    "ON CONFLICT(tname,colname) DO UPDATE SET "
+                    "  value=excluded.value, descr=excluded.descr, "
+                    "  direction=excluded.direction", dt_rows)
+                out["data_transfer"] = len(dt_rows)
+            # each rule: UPDATE only (rows already seeded by _seed_all)
+            for rule in rules:
+                table = rule["tname"]
+                cols = [c.strip() for c in rule["colname"].split(",") if c.strip()]
+                key  = [k.strip() for k in rule["value"].split(",") if k.strip()]
+                if not cols or table not in have:
                     continue
                 sel = ", ".join(key + cols)
                 src_rows = [tuple(r) for r in s.execute(
                     f"SELECT {sel} FROM {table}")]
                 if not src_rows:
                     continue
-                sets = ", ".join(f"{c} = ?" for c in cols)
-                where = " AND ".join(f"{k} = ?" for k in key)
+                sets = ", ".join(f"{c}=?" for c in cols)
+                where = " AND ".join(f"{k}=?" for k in key)
                 cur = con.executemany(
                     f"UPDATE {table} SET {sets} WHERE {where}",
                     [row[len(key):] + row[:len(key)] for row in src_rows])
                 out[table] = cur.rowcount
-                
-                # NEW: delete rows that don't exist in source
-                src_keys = [row[:len(key)] for row in src_rows]
-                if src_keys:
-                    # Build WHERE NOT (key1=? AND key2=? ...) OR (key1=? AND key2=? ...)
-                    not_in_clauses = []
-                    for k in src_keys:
-                        clause = "(" + " AND ".join(f"{col}=?" for col in key) + ")"
-                        not_in_clauses.append(clause)
-                    not_in_where = "NOT (" + " OR ".join(not_in_clauses) + ")"
-                    flat_keys = [v for row in src_keys for v in row]
-                    del_cur = con.execute(
-                        f"DELETE FROM {table} WHERE {not_in_where}",
-                        flat_keys)
-                    if del_cur.rowcount:
-                        out[f"{table}_deleted"] = del_cur.rowcount
     finally:
         s.close()
     return out
+
+
+def carry_ddls(src: Path) -> list[str]:
+    """Copy CREATE TABLE ddl for tables that exist in src but are missing
+    in the CURRENT db. Tables only for now (indexes/triggers later if
+    needed). Returns names of tables created. Missing src = no-op."""
+    if not src.is_file() or src.resolve() == DB_PATH.resolve():
+        return []
+    created: list[str] = []
+    s = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+    try:
+        src_tables = {r[0]: r[1] for r in s.execute(
+            "SELECT name, sql FROM sqlite_master "
+            "WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+        with connect() as con:
+            have = {r[0] for r in con.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            for name, ddl in src_tables.items():
+                if name in have or not ddl:
+                    continue
+                con.execute(ddl)
+                created.append(name)
+    finally:
+        s.close()
+    return created
+
 
 _HERE           = Path(__file__).resolve().parent        # .../ai-checker/src
 _CONFIG         = _HERE.parent / "config"                # .../ai-checker/config
@@ -767,7 +811,6 @@ def connect():
                 f"check.db schema v{v}, expected v{SCHEMA_VERSION}; "
                 f"delete {DB_PATH} to recreate (data will be lost)"
             )
-        _seed_projmodules_default(con)
         yield con
         con.commit()
     except Exception:
@@ -1146,6 +1189,16 @@ def clear_proposal(report_path: Path | str, finding,
                 (seq, rel, chunk_id, local_id))
         return cur.rowcount
 
+def _seed_data_transfer(con: sqlite3.Connection) -> None:
+    """Insert rules only if the row is missing: DB edits must survive reseeding."""
+    now = _now_iso()
+    for tname, colname, value, descr, direction in DATA_TRANSFER:
+        con.execute(
+            "INSERT OR IGNORE INTO data_transfer "
+            "(tname, colname, value, descr, direction, dt) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (tname, colname, value, descr, direction, now))
+
 def _seed_statuses(con: sqlite3.Connection) -> None:
     """Ensure all known statuses exist; refresh descr, preserve terminal.
 
@@ -1328,6 +1381,7 @@ def _seed_all(con: sqlite3.Connection) -> None:
     _seed_params(con)
     _seed_prompt_levels(con)
     _seed_prompt_files(con)
+    _seed_data_transfer(con)
     _seed_projmodules_default(con)
     _seed_projfiletypes(con)
     _seed_projdefexclude(con)
@@ -2604,3 +2658,9 @@ def point_at_lock() -> Path:
     DB_PATH = _test_db_path() if _TESTING else _current_project_db()
     return DB_PATH
 
+def get_data_transfer() -> list[dict]:
+    """All transfer rules; editable in the DB to change carry behavior."""
+    with connect() as con:
+        return [dict(r) for r in con.execute(
+            "SELECT tname, colname, value, descr, direction "
+            "FROM data_transfer ORDER BY tname")]

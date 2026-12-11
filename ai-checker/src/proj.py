@@ -90,6 +90,9 @@ def attach(root: str | Path, name: str = "") -> None:
     with db.use_db(path):
         with db.connect():
             pass                      # first touch: schema + all seeds
+        created = db.carry_ddls(db.main_db_path())
+        if created:
+            print(f"[ai-proj] carried ddl: {', '.join(created)}")
         carried = db.carry_config_from(db.main_db_path())
         db.set_project_paths([str(root)])
     for lf in AI_ROOT.glob("lock.*"):  # exactly ONE current project
