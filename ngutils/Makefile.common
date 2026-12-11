@@ -198,9 +198,10 @@ arch-logs:
 # ── Analysis ────────────────────────────────────────────────────────────────
 SCAN_BUILD_EXT_FLAGS ?= \
 	-enable-checker security.ArrayBound \
-	-enable-checker alpha.security.ReturnPtrRange \
-	-enable-checker alpha.unix.cstring.OutOfBounds \
-	-enable-checker alpha.unix.cstring.BufferOverlap
+	-enable-checker security.PointerSub \
+	-enable-checker security.VAList \
+	-enable-checker security.cert.env.InvalidPtr \
+	-enable-checker security.insecureAPI.strcpy
 
 check:
 	$(CLANG_TIDY) $(SRC_LIST) $(TEST_SRC_LIST) -- $(CFLAGS) $(CRIT_CFLAGS)
