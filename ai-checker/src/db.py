@@ -22,17 +22,6 @@ from db_validate import validate_params
 
 SCHEMA_VERSION = 19
 
-def _current_project_db() -> Path:
-    """Read lock.<project> from AI_ROOT, return config/check-<project>.db.
-    Falls back to config/check.db if no lock file (legacy mode)."""
-    locks = sorted(_HERE.parent.glob("lock.*"))
-    if not locks:
-        return _CONFIG / "check.db"
-    if len(locks) > 1:
-        print(f"[ai-checker] warn: multiple lock files: "
-              f"{[f.name for f in locks]}; using first", file=sys.stderr)
-    return project_db_path(locks[0].suffix[1:])
-
 CONFIG_TABLES = ("statuses", "params", "transition_status")
 
 DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
@@ -80,7 +69,7 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("track", "gitea_dry_run"):         True,
     ("track", "autoupload"):            False,   # ai-check auto-pushes at end; ai-push ignores this
     ("stats", "count"):                 "5", #"how many recent baselines ai-stat-<proj> shows (newest first)",
-    ("test", "db"):                     "config/test_check.db",
+    ("test", "db"):                     "runsdata/test_check.db",
     ("test", "repo"):                   "tests/repo",
     ("test", "out"):                    "tests/reports",
     ("test", "mergearea"):              "tests/mergearea",
@@ -353,16 +342,32 @@ PROJ_DEF_EXCLUDE: list[tuple[str, int, str]] = [
 _RESOLVED_SQL = "status IN (SELECT name FROM statuses WHERE resolved = 1)"
 
 
-_HERE           = Path(__file__).resolve().parent        # .../ai-checker/src
-_CONFIG         = _HERE.parent / "config"                # .../ai-checker/config
-_TESTING = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
+_TESTING        = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
+_HERE           = Path(__file__).resolve().parent   # .../ai-checker/src
+_CONFIG         = _HERE.parent / "config"           # schema (check.sql), config dumps
+_RUNS           = _HERE.parent / "runsdata"         # physical databases live here
+
+def project_db_path(name: str) -> Path:
+    return _RUNS / f"check-{name}.db"
+
 
 def main_db_path() -> Path:
     """The original single-project db: source of infra config."""
-    return _CONFIG / "check.db"
+    return _RUNS / "check.db"
 
-def project_db_path(name: str) -> Path:
-    return _CONFIG / f"check-{name}.db"
+
+def _current_project_db() -> Path:
+    """Read lock.<project> from AI_ROOT, return config/check-<project>.db.
+    Falls back to config/check.db if no lock file (legacy mode)."""
+    locks = sorted(_HERE.parent.glob("lock.*"))
+    if not locks:
+        main_db_path()
+    if len(locks) > 1:
+        print(f"[ai-checker] warn: multiple lock files: "
+              f"{[f.name for f in locks]}; using first", file=sys.stderr)
+    return project_db_path(locks[0].suffix[1:])
+
+
 
 
 SCHEMA_PATH     = _CONFIG / "check.sql"
@@ -428,13 +433,13 @@ TEST_EXPECTED = [
 def _test_db_path() -> Path:
     """test.db lives in MAIN params; raw read, connect() not usable yet."""
     try:
-        con = sqlite3.connect(_CONFIG / "check.db")
+        con = sqlite3.connect(_RUNS / "check.db")
         row = con.execute("SELECT value FROM params "
                           "WHERE module='test' AND name='db'").fetchone()
         con.close()
     except sqlite3.Error:
         row = None
-    raw = (row[0] if row else "") or "config/test_check.db"
+    raw = (row[0] if row else "") or "runsdata/test_check.db"
     p = Path(raw)
     return p if p.is_absolute() else _HERE.parent / p
 
