@@ -29,8 +29,8 @@ DEFAULT_RULES: list[tuple[str, str, str]] = [
 
 def _split_create_columns(create_sql: str) -> list[tuple[str, str]]:
     """(colname, verbatim column definition) from a CREATE TABLE stmt.
-    Table-level constraints are skipped. Definitions are usable as-is
-    in 'ALTER TABLE ... ADD COLUMN <def>'."""
+    Table-level constraints are skipped. SQL comments (-- ...) are removed
+    before parsing to avoid them being mistaken for column names."""
     m = re.search(r"\(", create_sql)
     if not m:
         return []
@@ -42,6 +42,10 @@ def _split_create_columns(create_sql: str) -> list[tuple[str, str]]:
             depth -= 1
         i += 1
     body = body[:i - 1]
+    
+    # Remove single-line SQL comments BEFORE splitting
+    body = re.sub(r'--[^\n]*', '', body)
+    
     parts, cur, depth = [], "", 0
     for ch in body:
         if ch == "(":
@@ -60,9 +64,11 @@ def _split_create_columns(create_sql: str) -> list[tuple[str, str]]:
         toks = p.split()
         if not toks:
             continue
-        if toks[0].strip().strip('"[]`').upper() in table_kw:
+        first = toks[0].strip().strip('"[]`')
+        # Skip table-level constraints and any leftover comment markers
+        if first.upper() in table_kw or first.startswith('--'):
             continue
-        cols.append((toks[0].strip().strip('"[]`'), p))
+        cols.append((first, p))
     return cols
 
 
