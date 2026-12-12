@@ -27,6 +27,7 @@ from datetime import datetime
 from pathlib import Path
 
 import db
+import db_conf
 import db_status
 import llm
 from common import (
@@ -745,25 +746,25 @@ def _classify_with_llm(finding,
             print(f"  PROPOSE: model refused (class=needs_review): {reason}")
             if verdict.get("direction"):
                 print(f"    direction: {verdict['direction']}")
-            _db_set(report_path, finding, db.STATUS_ANALYZE,
+            _db_set(report_path, finding, db_conf.STATUS_ANALYZE,
                     actor=actor, reason=reason,
                     direction=verdict.get("direction"))
         else:
             print(f"  PROPOSE: model refused (class={cls}): {reason}")
-            _db_set(report_path, finding, db.STATUS_FAILED,
+            _db_set(report_path, finding, db_conf.STATUS_FAILED,
                     actor=actor, reason=f"propose refused (class={cls})")
         skipped.append(f"{full_key}: propose refused (class={cls})")
         return None
     if cls == "no_action":
         print(f"  NO ACTION: {reason}")
-        _db_set(report_path, finding, db.STATUS_NO_ACTION, actor=actor, reason=reason)
+        _db_set(report_path, finding, db_conf.STATUS_NO_ACTION, actor=actor, reason=reason)
         return None
     if cls != "local":
         print(f"  NEEDS REVIEW: {reason}")
         if verdict.get("direction"):
             print(f"    direction: {verdict['direction']}")
         needs_review.append(finding | {"verdict": verdict})
-        _db_set(report_path, finding, db.STATUS_ANALYZE, actor=actor,
+        _db_set(report_path, finding, db_conf.STATUS_ANALYZE, actor=actor,
                 reason=reason, direction=verdict.get("direction"))
         return None
     raw_edits = verdict.get("edits")
