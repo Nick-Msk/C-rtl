@@ -6,6 +6,7 @@ import json
 import sys
 
 import db
+import db_conf
 import gitutil
 import tracker_common
 from common import OUT_ROOT, rel_display
@@ -189,7 +190,7 @@ def _unmerged_rows(project: str | None) -> list[dict]:
     is skipped. Oldest first: merge in commit order."""
 
     rows = [r for r in db.list_issues(project=project,
-                                      status=db.STATUS_FIXED,
+                                      status=db_conf.STATUS_FIXED,
                                       latest_only=False)
             if not (r.get("fix_commit")
                     and gitutil.commit_exists(r["fix_commit"])
@@ -246,8 +247,8 @@ def _unmerged_split(project: str | None) -> tuple[list[dict], list[dict]]:
     Fixed rows whose commit IS in HEAD are skipped: ai-merge's
     'recorded' path owns them.
     """
-    
-    rows = db.list_issues(project=project, status=db.STATUS_FIXED,
+
+    rows = db.list_issues(project=project, status=db_conf.STATUS_FIXED,
                           latest_only=False)
     names = [r["fix_branch"] for r in rows if r.get("fix_branch")]
     alive = gitutil.branches_exist(names) if names else set()
