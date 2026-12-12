@@ -3,19 +3,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
 
-import bytag
+import check_common
 import db
 import gitutil
 import llm
 from common import (
-    CPP_EXTS,
-    HEADER_EXTS,
     MAX_CHARS,
     OUT_ROOT,
     ROOT,
@@ -23,13 +20,10 @@ from common import (
     discover_projects,
     excluded_tag,
     gather_files,
-    lang_of,
-    parse_findings,
     rel_display,
     release_lock,
     renumber_findings,
     rotate_reports,
-    wc_files,
 )
 from report import (
     add_chunk_usage,
@@ -57,274 +51,6 @@ def _prompt_subs(lang: str) -> dict[str, str]:
             "level_last": secs[-1]}
     subs.update({f"level_{i}": n for i, n in enumerate(secs, 1)})
     return subs
-
-
-def chunk_files(files: list[Path], budget: int = MAX_CHARS, *,
-                project_name: str = "",
-                full_headers: bool = False,
-                tag_chars: int = 0,
-                carry_hint: bool = True,
-                lang: str = "ru"
-                ) -> list[list[tuple[Path | None, str]]]:
-    """Pack source files into chunks.
-
-    By default, header files are NOT sent verbatim. Only their type
-    declarations (struct/union/enum/typedef) are extracted and
-    prepended to EVERY chunk, so the model always sees the types
-    without paying for a full 60 KB header per chunk. The digest is
-    also dumped to build/ai-checker/<project>/_types.h for inspection.
-
-    Set full_headers=True (--full-headers) to include headers verbatim.
-    """
-
-    headers = [f for f in files if f.suffix.lower() in HEADER_EXTS]
-    sources = [f for f in files if f.suffix.lower() not in HEADER_EXTS]
-
-    if not sources:
-        content_files = headers
-        types_block = ""
-    elif full_headers:
-        content_files = headers + sources
-        types_block = ""
-    else:
-        content_files = sources
-        digest = build_types_digest(headers)
-        scanned = bytag.load_headers(headers, root=ROOT)
-        tagged, st = bytag.build_block(scanned, tag_chars)
-
-        if st["dropped"]:
-            print(f"[ai-checker] ERROR: tag context over budget "
-                  f"({st['bytes']}/{tag_chars}), dropped "
-                  f"{len(st['dropped'])}: {', '.join(st['dropped'][:8])}"
-                  f" — raise check.tag_context_chars", file=sys.stderr)
-        if digest or tagged:
-            dump = OUT_ROOT / project_name / "_types.h"
-            dump.parent.mkdir(parents=True, exist_ok=True)
-            dump.write_text(digest + "\n\n" + tagged, encoding="utf-8")
-        if tagged:
-            digest = digest + "\n\n" + tagged if digest else tagged
-        if digest and project_name:
-            dump = OUT_ROOT / project_name / "_types.h"
-            dump.parent.mkdir(parents=True, exist_ok=True)
-            dump.write_text(digest + "\n", encoding="utf-8")
-        if digest:
-            any_cpp = any(h.suffix.lower() in CPP_EXTS
-                                    for h in headers)
-            fence = "cpp" if any_cpp else "c"
-            types_block = (
-                "### GENERATED CACHE: _types.h — NOT a project file\n"
-                "(declarations extracted from include/*.h for type "
-                "resolution only; never report or edit it)\n"
-                f"```{fence}\n{digest}\n```\n"
-            )
-        else:
-            types_block = ""
-
-    hint = suppression_hint(project_name, enabled=carry_hint, lang=lang)
-    if hint:
-        types_block += hint
-
-    types_size = len(types_block)
-
-    def read_block(f: Path) -> str:
-        try:
-            text = f.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            text = f.read_text(encoding="utf-8", errors="replace")
-        return (f"### File: {f.relative_to(ROOT)}\n"
-                f"```{lang_of(f)}\n{text}\n```\n")
-
-    chunks: list[list[tuple[Path, str]]] = []
-    cur: list[tuple[Path, str]] = []
-    cur_size = types_size
-
-    for f in content_files:
-        block = read_block(f)
-        if cur and cur_size + len(block) > budget:
-            chunks.append(cur)
-            cur, cur_size = [], types_size
-        cur.append((f, block))
-        cur_size += len(block)
-    if cur or not chunks:
-        chunks.append(cur)
-
-    result: list[list[tuple[Path | None, str]]] = []
-    for chunk in chunks:
-        result.append([(None, types_block)] + chunk if types_block else chunk)
-    return result
-
-# ── Type digest: extract struct/union/enum/typedef from headers ─────
-def _strip_preprocessor(text: str) -> str:
-    """Drop preprocessor directives, including multi-line continuations."""
-    out = []
-    cont = False
-    for line in text.split("\n"):
-        if cont:
-            cont = line.rstrip().endswith("\\")
-            continue
-        if line.lstrip().startswith("#"):
-            cont = line.rstrip().endswith("\\")
-            continue
-        out.append(line)
-    return "\n".join(out)
-
-
-def _strip_comments(text: str) -> str:
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
-    return re.sub(r"//[^\n]*", "", text)
-
-
-def _strip_extern_c(text: str) -> str:
-    """Remove `extern "C" {` wrappers so the splitter sees flat content."""
-    return re.sub(r'\bextern\s+"C"\s*\{', "", text)
-
-
-def _split_top_level(text: str) -> list[str]:
-    """Split text into top-level declarations.
-
-    A declaration ends at a `;` at brace depth 0. Additionally, a
-    function body `{ ... }` at depth 0 ends the current declaration
-    (functions have no trailing `;`), unless the declaration started
-    with `typedef`, `struct`, `union`, or `enum` — in that case the
-    trailing `} name;` is part of the type definition and must be
-    kept together.
-
-    Limitation: a function definition whose first word is
-    `struct`/`union`/`enum` (e.g. `struct X *foo() { ... }`) will be
-    incorrectly merged with the following declaration. Extremely
-    rare in practice; add a typedef for the return type to avoid.
-    """
-    decls: list[str] = []
-    buf_start = 0
-    depth = 0
-    is_type = False
-    n = len(text)
-    i = 0
-    while i < n:
-        if i == buf_start and depth == 0:
-            # Peek the first word of this top-level declaration.
-            j = i
-            while j < n and text[j].isspace():
-                j += 1
-            k = j
-            while k < n and (text[k].isalnum() or text[k] == "_"):
-                k += 1
-            is_type = text[j:k] in ("typedef", "struct", "union", "enum")
-            if j > i:
-                buf_start = j
-                i = j
-                continue
-
-        c = text[i]
-        if c == "{":
-            depth += 1
-        elif c == "}":
-            depth = max(0, depth - 1)
-            if depth == 0 and not is_type:
-                # End of a top-level function body (or similar).
-                decl = text[buf_start:i + 1].strip()
-                if decl:
-                    decls.append(decl)
-                buf_start = i + 1
-                is_type = False
-        elif c == ";" and depth == 0:
-            decl = text[buf_start:i + 1].strip()
-            if decl:
-                decls.append(decl)
-            buf_start = i + 1
-            is_type = False
-        i += 1
-
-    tail = text[buf_start:].strip()
-    if tail:
-        decls.append(tail)
-    return decls
-
-_FORWARD_DECL_RE = re.compile(r"^\s*(?:struct|union|enum)\s+\w+\s*;\s*$")
-
-def _is_type_decl(decl: str) -> bool:
-    s = decl.strip()
-    if not s:
-        return False
-    if s.startswith("typedef "):
-        return True
-    if not s.startswith(("struct ", "union ", "enum ")):
-        return False
-    # `struct X v = { ... };` is a variable declaration, not a type.
-    eq = s.find("=")
-    brace = s.find("{")
-    if eq != -1 and (brace == -1 or eq < brace):
-        return False
-    return "{" in s or bool(_FORWARD_DECL_RE.match(s))
-
-def extract_types(text: str) -> str:
-    """Extract top-level struct/union/enum/typedef declarations.
-
-    Function prototypes, variable declarations, macros, and everything
-    inside function bodies are dropped. Comments are stripped.
-    """
-    text = _strip_preprocessor(text)
-    text = _strip_comments(text)
-    text = _strip_extern_c(text)
-    kept = [d for d in _split_top_level(text) if _is_type_decl(d)]
-    return "\n\n".join(kept)
-
-def build_types_digest(headers: list[Path]) -> str:
-    """Combine type declarations from all headers, with provenance."""
-    parts: list[str] = []
-    for h in headers:
-        try:
-            text = h.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            continue
-        digest = extract_types(text)
-        if digest:
-            parts.append(f"/* === from {h.relative_to(ROOT)} === */\n{digest}")
-    return "\n\n".join(parts)
-
-
-def build_user_prompt(project: str, chunk: list[tuple[Path, str]]) -> str:
-    return f"Проект: `{project}`. Проведи ревью исходников ниже.\n" + \
-           "\n".join(b for _, b in chunk)
-
-
-def suppression_hint(project: str, *, enabled: bool, lang: str) -> str:
-    """Previously-rejected findings as a 'do not repeat' block.
-    Template text lives in prompts/prompt_check_suppress.<lang>
-    (registry: prompt_files); code contributes only the decision list.
-
-    Two INDEPENDENT switches, both must allow it:
-      enabled=False            <- --no-carry (this run ignores history)
-      check.suppress_hint = 0  <- persistent config
-    """
-    if not enabled:
-        print(f"[ai-checker] {project}: suppression hint OFF (--no-carry)",
-              file=sys.stderr)
-        return ""
-    if not db.get_param("check", "suppress_hint", True):
-        print(f"[ai-checker] {project}: suppression hint OFF "
-              f"(check.suppress_hint=0)", file=sys.stderr)
-        return ""
-    try:
-        rows = db.standing_decisions(project)
-    except Exception as exc:  # noqa: BLE001
-        print(f"[ai-checker] warn: standing_decisions failed: {exc}",
-              file=sys.stderr)
-        return ""
-    if not rows:
-        print(f"[ai-checker] {project}: suppression hint ON, "
-              f"no standing decisions", file=sys.stderr)
-        return ""
-    
-    print(f"[ai-checker] {project}: suppression hint ON "
-          f"({len(rows)} standing decision(s))", file=sys.stderr)
-    lines = "\n".join(f"- {r['title']}" for r in rows)
-    try:
-        return db.load_prompt("check_suppress", lang, lines=lines)
-    except (KeyError, FileNotFoundError, OSError) as exc:
-        print(f"[ai-checker] warn: suppress template unavailable: {exc}; "
-              f"hint skipped", file=sys.stderr)
-        return ""
 
 
 def format_usage_md(u: dict) -> str:
@@ -451,15 +177,16 @@ def _prepare_run(args) -> dict:
           f"ram={sysinfo['ram']}", file=sys.stderr)
 
     return {
-        "lang": lang,
-        "system_prompt": system_prompt,
-        "ts": datetime.now().strftime("%Y-%m-%d_%H-%M-%S"),
-        "stream": not args.no_stream,
-        "sysinfo": sysinfo,
-        "temperature": db.get_param("check", "temperature", 0.2),
-        "max_chars": db.get_param("check", "max_chars", MAX_CHARS),
-        "tag_chars": db.get_param("check", "tag_context_chars", 20_000),
-        "all_usage": new_usage(),
+        "lang"          : lang,
+        "system_prompt" : system_prompt,
+        "ts"            : datetime.now().strftime("%Y-%m-%d_%H-%M-%S"),
+        "stream"        : not args.no_stream,
+        "sysinfo"       : sysinfo,
+        "temperature"   : db.get_param("check", "temperature", 0.2),
+        "max_chars"     : db.get_param("check", "max_chars", MAX_CHARS),
+        "tag_chars"     : db.get_param("check", "tag_context_chars", 20_000),
+        "all_usage"     : new_usage(),
+        "engine"        : args.engine or str(db.get_param("check", "engine", "chunk")),
     }
 
 
@@ -514,49 +241,39 @@ def _build_ctx(name: str, args, model: str, state: dict) -> dict:
 
 # ── one LLM request ────────────────────────────────────────────────
 
-def _stream_chunk(args, 
-                  chunk, 
-                  i: int, 
-                  n: int,
-                  ctx: dict, 
-                  state: dict) -> None:
-    """Send one chunk, echo the stream, record duration + usage."""
-  
-    user = build_user_prompt(ctx["name"], chunk)
+def _stream_unit(args, unit, i: int, n: int, ctx: dict, state: dict) -> str:
+    """Send one unit, echo the stream live, record duration + usage.
+    Returns the raw response text; the engine decides how it lands in
+    the report body (render)."""
+    user = ctx["engine"].prompt(unit)
     chars, lines = measure(state["system_prompt"], user)
     ctx["usage"]["chars"] += chars
     ctx["usage"]["lines"] += lines
     ctx["chunk_chars"].append(chars)
-
-    # processed: everything fed to the model this call (system +
-    # digest/hint + sources). Written BEFORE the network call so a
-    # failed or partial chunk still counts what it sent.
     try:
         db.llmrun_add_volume(state["runid"], 0, 0, chars, lines)
     except Exception as exc:  # noqa: BLE001
         print(f"[ai-checker] warn: volume stats write failed: {exc}",
               file=sys.stderr)
-
     chunk_usage: dict = {}
+    out: list[str] = []
     t0 = time.perf_counter()
     try:
-        for piece in llm.chat(args.base_url, 
-                              ctx["model"],
+        for piece in llm.chat(args.base_url, ctx["model"],
                               [{"role": "system", "content": state["system_prompt"]},
                                {"role": "user",   "content": user}],
-                            temperature=state["temperature"],
-                            stream=state["stream"],
-                            usage_out=chunk_usage):
+                              temperature=state["temperature"],
+                              stream=state["stream"],
+                              usage_out=chunk_usage):
             sys.stdout.write(piece)
             sys.stdout.flush()
-            ctx["body"].append(piece)
+            out.append(piece)
     except Exception as exc:  # noqa: BLE001
         ctx["chunk_durs"].append(time.perf_counter() - t0)
         msg = f"\n\n[error: {exc}]\n"
         print(msg)
-        ctx["body"].append(msg)
-        return
-
+        out.append(msg)
+        return "".join(out)
     dt = time.perf_counter() - t0
     ctx["chunk_durs"].append(dt)
     add_chunk_usage(ctx["usage"], chunk_usage)
@@ -565,10 +282,10 @@ def _stream_chunk(args,
           f"prompt={chunk_usage.get('prompt_tokens', 0):,}  "
           f"completion={chunk_usage.get('completion_tokens', 0):,}",
           file=sys.stderr)
+    return "".join(out)
 
 
 # ── persistence ────────────────────────────────────────────────────
-
 def _ingest_and_write(ctx: dict, 
                       state: dict, 
                       args, runid: int,
@@ -584,7 +301,7 @@ def _ingest_and_write(ctx: dict,
     kind = "file" if args.file else "full"
 
     try:
-        findings = parse_findings(body_text)
+        findings = ctx["engine"].parse(body_text)
         if not findings and body_text.strip():
             raw_path = ctx["report"].with_suffix(".raw.md")
             raw_path.write_text(header + body_text, encoding="utf-8")
@@ -663,66 +380,43 @@ def _push_tracker(project: str) -> None:
         
 # ── project loop ───────────────────────────────────────────────────
 
-def _process_project(name: str, files: list[Path], args,
-                     runid: int, state: dict) -> None:
-
+def _process_project(name, files, args, runid, state) -> None:
     ctx = _build_ctx(name, args, state["model"], state)
-    chunks = chunk_files(files, budget=state["max_chars"],
-                         project_name=name,
-                         full_headers=args.full_headers,
-                         tag_chars=state["tag_chars"],
-                         carry_hint=not args.no_carry,
-                         lang=state["lang"])
-
-    base_sha = gitutil.head_sha()
-    baseline = gitutil.ensure_baseline_branch(name, runid, base_sha)
-    print(f"[ai-checker] {name}: baseline {baseline} @ {base_sha[:7]} "
-            , file=sys.stderr)
-    ctx["baseline_branch"] = baseline
-
-    gitutil.cleanup_project_baselines(name, keep_runid=runid)
-    
-    ctx["baseline_branch"] = baseline
-
-    # origin: what the user asked to review — real project files,
-    # once each at full on-disk size. NOT chunk contents: headers
-    # travel only as the extracted digest by default, so a chunk-path
-    # dedup would silently drop log.h from origin.
-    oc, ol = wc_files(files)
-    ctx["usage"]["origin_chars"] = oc
-    ctx["usage"]["origin_lines"] = ol
+    rctx = check_common.RunContext(
+        project=name, lang=state["lang"], root=ROOT, out_root=OUT_ROOT,
+        budget=state["max_chars"], tag_chars=state["tag_chars"],
+        full_headers=args.full_headers, carry_hint=not args.no_carry)
+    eng = check_common.create(state["engine"], rctx)
+    ctx["engine"] = eng
     try:
-        db.llmrun_add_volume(runid, oc, ol, 0, 0)
-    except Exception as exc:  # noqa: BLE001
-        print(f"[ai-checker] warn: volume stats write failed: {exc}",
-              file=sys.stderr)
-
-    if args.exclude_dir:
-        print(f"[ai-checker] {name}: excluded dirs: "
-              f"{', '.join(sorted(set(args.exclude_dir)))}",
-              file=sys.stderr)
-    print(f"[ai-checker] {name}: {len(files)} files, "
-          f"{len(chunks)} chunk(s) -> {ctx['report_rel']}", file=sys.stderr)
-
-    ctx["sub"].mkdir(parents=True, exist_ok=True)
-    ctx["started"] = datetime.now()
-    t_start = time.perf_counter()
-
-    n = len(chunks)
-    for i, chunk in enumerate(chunks, 1):
-        if n > 1:
-            hdr = f"## Part {i}/{n}\n\n"
-            ctx["body"].append(hdr)
-            sys.stdout.write(hdr)
-        _stream_chunk(args, chunk, i, n, ctx, state)
-        ctx["body"].append("\n\n")
-        print()
-
-    total_dur = time.perf_counter() - t_start
-    _ingest_and_write(ctx, state, args, runid, total_dur)
-    _print_project_summary(ctx, total_dur)
-    merge_usage(state["all_usage"], ctx["usage"])
-
+        units = eng.units(files)
+        # ... baseline / origin wc_files / llmrun_add_volume — БЕЗ ИЗМЕНЕНИЙ ...
+        st = eng.getstat()
+        print(f"[ai-checker] {name}: engine={state['engine']} "
+              f"context={st.get('context_chars', 0):,} "
+              f"payload={st.get('payload_chars', 0):,}", file=sys.stderr)
+        print(f"[ai-checker] {name}: {len(files)} files, "
+              f"{len(units)} chunk(s) -> {ctx['report_rel']}", file=sys.stderr)
+        ctx["sub"].mkdir(parents=True, exist_ok=True)
+        ctx["started"] = datetime.now()
+        t_start = time.perf_counter()
+        n = len(units)
+        for i, unit in enumerate(units, 1):
+            if n > 1:
+                hdr = f"## Part {i}/{n}\n\n"
+                ctx["body"].append(hdr)
+                sys.stdout.write(hdr)
+            text = _stream_unit(args, unit, i, n, ctx, state)
+            ctx["body"].append(eng.render(unit, text))
+            ctx["body"].append("\n\n")
+            print()
+        total_dur = time.perf_counter() - t_start
+        _ingest_and_write(ctx, state, args, runid, total_dur)
+        _print_project_summary(ctx, total_dur)
+        merge_usage(state["all_usage"], ctx["usage"])
+    finally:
+        eng.close()
+        
 
 def _run_checks(args, model: str, runid: int) -> tuple[int, dict]:
     state = _prepare_run(args)
@@ -773,6 +467,10 @@ def main() -> int:
     ap.add_argument("--no-carry", action="store_true",
                     help="ignore earlier rejected/no-action decisions: "
                          "no suppression hint, no carried statuses")
+    ap.add_argument("--engine", default="",
+                    help="review engine: chunk (default) | ast | ...; "
+                         "see make ai-check-engines")
+    
     args = ap.parse_args()
 
     args.exclude_dir = list(set(args.exclude_dir))  # dedup

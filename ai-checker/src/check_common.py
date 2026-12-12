@@ -1,0 +1,117 @@
+"""Review-engine contract + dispatcher (mirrors split_common/tracker_common).
+
+An engine is src/check_<name>.py exposing:
+
+    META: dict        name/descr — listing and validation
+    class Engine:
+        __init__(ctx: RunContext)
+        units(files) -> list[Unit]     plan: HOW the project is cut
+        prompt(unit) -> str            full user message for one LLM call
+        render(unit, response) -> str  fragment appended to the report body
+        parse(body) -> list[dict]      canonical findings; body is ALREADY
+                                       renumbered by the orchestrator
+        getstat() -> dict              counters for the run footer
+        close()                        release indexes/temp state
+
+The orchestrator (check.py) owns transport (llm.chat), live echo, volume
+accounting, DB ingest, carry, tracker, git baselines. Engines never touch
+the network or DB writes: pure planning + rendering + parsing.
+"""
+from __future__ import annotations
+
+import importlib
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import db
+from common import AI_ROOT, parse_findings
+
+
+@dataclass(frozen=True)
+class Unit:
+    """One LLM request's worth of work. uid is engine-defined:
+    'chunk-3' for the chunk engine, 'fs2.c:fs2_replace' for an AST one."""
+    uid: str
+    files: tuple[Path, ...]
+    context: str      # shared prepended block: types digest / AST slice
+    payload: str      # what is reviewed in this call
+
+
+@dataclass
+class RunContext:
+    project: str
+    lang: str
+    root: Path
+    out_root: Path
+    budget: int
+    tag_chars: int
+    full_headers: bool = False
+    carry_hint: bool = True
+
+
+def load(name: str):
+    mod = importlib.import_module(f"check_{name}")
+    if not callable(getattr(mod, "Engine", None)):
+        raise TypeError(f"check_{name}.Engine missing or not callable")
+    return mod
+
+
+def available() -> list[str]:
+    return sorted(p.stem[len("check_"):]
+                  for p in (AI_ROOT / "src").glob("check_*.py")
+                  if p.stem != "check_common")
+
+
+def create(name: str, ctx: RunContext):
+    try:
+        mod = load(name)
+    except (ImportError, TypeError) as exc:
+        sys.exit(f"ERROR: unknown review engine {name!r}: {exc}; "
+                 f"available: {', '.join(available()) or '(none)'}")
+    return mod.Engine(ctx)
+
+
+def parse_markdown(body: str) -> list[dict]:
+    """Default parser: canonical findings from an ALREADY renumbered
+    markdown body. Engines with another response format override
+    Engine.parse instead of reusing this."""
+    return parse_findings(body)
+
+
+def suppression_hint(project: str, *, enabled: bool, lang: str) -> str:
+    """Previously-rejected findings as a 'do not repeat' block.
+    Template text lives in prompts/prompt_check_suppress.<lang>
+    (registry: prompt_files); code contributes only the decision list.
+    Two INDEPENDENT switches, both must allow it:
+        enabled=False            <- --no-carry (this run ignores history)
+        check.suppress_hint = 0  <- persistent config
+    """
+    if not enabled:
+        print(f"[ai-checker] {project}: suppression hint OFF (--no-carry)",
+              file=sys.stderr)
+        return ""
+    if not db.get_param("check", "suppress_hint", True):
+        print(f"[ai-checker] {project}: suppression hint OFF "
+              f"(check.suppress_hint=0)", file=sys.stderr)
+        return ""
+    try:
+        rows = db.standing_decisions(project)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[ai-checker] warn: standing_decisions failed: {exc}",
+              file=sys.stderr)
+        return ""
+    if not rows:
+        print(f"[ai-checker] {project}: suppression hint ON, "
+              f"no standing decisions", file=sys.stderr)
+        return ""
+    print(f"[ai-checker] {project}: suppression hint ON "
+          f"({len(rows)} standing decision(s))", file=sys.stderr)
+    lines = "\n".join(f"- {r['title']}" for r in rows)
+    try:
+        return db.load_prompt("check_suppress", lang, lines=lines)
+    except (KeyError, FileNotFoundError, OSError) as exc:
+        print(f"[ai-checker] warn: suppress template unavailable: {exc}; "
+              f"hint skipped", file=sys.stderr)
+        return ""
+    

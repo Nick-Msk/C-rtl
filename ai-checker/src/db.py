@@ -33,6 +33,7 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("check", "suppress_hint"):         True,
     ("check", "extensions"):            ".c,.h",  # "source extensions reviewed by ai-check (comma-separated)"),
     ("check", "prompt_lang"):           "ru",
+    ("check", "engine"):                "chunk",   # review strategy: src/check_<name>.py
     ("fix",   "max_source_chars"):      100_000,
     ("fix",   "default_limit"):         50,
     ("fix",   "max_diff_lines"):        20,

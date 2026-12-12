@@ -265,6 +265,10 @@ ai-proj-split-%:     ## custom strategy: src/split_$*.py (propose contract)
 ai-proj-splits:      ## list available split strategies
 	@$(AI_RUN) src/proj.py splits
 
+ai-check-engines:      ## list available review engines
+	@$(AI_RUN) -c "import sys; sys.path.insert(0,'$(CURDIR)/src'); \
+	 import check_common; print(', '.join(check_common.available()) or '(none)')"
+
 install-completion:  ## install shell completion (auto-detects zsh/bash)
 	$(if $(SHELL_KIND),--shell=$(SHELL_KIND),)
 	@bash scripts/install-completion.sh
