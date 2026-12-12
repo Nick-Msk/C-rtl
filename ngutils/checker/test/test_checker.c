@@ -4,6 +4,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <signal.h>
+#include <math.h>
 
 #include "checker.h"
 #include "log.h"
@@ -99,6 +100,30 @@ Test(checker, inv2_double_match) {
 
 Test(checker, inv2_double_mismatch) {
     cr_assert_not(inv2(3.14, 3.15, "double mismatch"));
+}
+
+Test(checker, inv2_double_nan_mismatch) {
+    double nan_val = NAN;
+    cr_assert_not(inv2(nan_val, nan_val, "NaN != NaN"));
+}
+
+Test(checker, inv2_double_pos_neg_zero_match) {
+    double pz = +0.0, nz = -0.0;
+    cr_assert(inv2(pz, nz, "+0.0 == -0.0"));
+}
+
+Test(checker, inv2_double_infinity_match) {
+    double inf = INFINITY;
+    cr_assert(inv2(inf, inf, "INF == INF"));
+}
+
+Test(checker, inv2_double_neg_infinity_match) {
+    double ninf = -INFINITY;
+    cr_assert(inv2(ninf, ninf, "-INF == -INF"));
+}
+
+Test(checker, inv2_double_infinity_mismatch) {
+    cr_assert_not(inv2(INFINITY, -INFINITY, "INF != -INF"));
 }
 
 Test(checker, inv2_str_match) {
