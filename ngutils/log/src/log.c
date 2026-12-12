@@ -963,7 +963,7 @@ log_numbers(LogAction            act,
 	}
 
 	// print only valuable data for now
-	if (!bytes && sz > 0)
+	if (sz < 0 || (!bytes && sz > 0))
 		return -1;
 	for (int i = 0; i < sz; i++)
 	{
