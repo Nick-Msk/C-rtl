@@ -108,11 +108,47 @@ TABLE_SEP_CELL_RE = re.compile(r"^:?-+:?$")
 _NO_OP_RE = re.compile(
     r"(?:^|[.!?;:]\s+|\n)\s*"
     r"(?:вс[ёе]\s+(?:ок|ok|в\s+порядке|корректно|хорошо)"
-    r"|замечаний\s+нет|нет\s+замечаний"
-    r"|проблем\s+не\s+(?:найдено|обнаружено)"
-    r"|no\s+issues?(?:\s+found)?|looks\s+good|lgtm)"
+    r"|замечаний\s+нет|нет\s+замечаний|замечани[ея]\s+нет"
+    r"|замечани[ея]\s+(?:снят[оы]|не\s+актуальн[оы])"
+    r"|(?:тест|код|функци[яя])\s+(?:написан[аы]?\s+)?корректно"
+    r"|проблем\s+не\s+(?:найдено|обнаружено)|проблем[ыа]\s+нет"
+    r"|отклоня[юу]\s+как\s+несуществующ"
+    r"|no\s+issues?(?:\s+found)?|looks\s+good|lgtm"
+    r"|withdrawn|retracted)"
     r"\s*[.!]?\s*$",
-    re.IGNORECASE)
+    re.IGNORECASE,
+)
+
+
+def is_no_op(text: str) -> bool:
+    """The verdict is 'the code is fine': such a 'finding' carries no
+    defect. Single predicate for the parser and for any cleanup tooling."""
+    return bool(_NO_OP_RE.search(text))
+
+_LOOP_COUNTER_RE = re.compile(r"\(закрытие\s+\d+\)\.?$", re.IGNORECASE)
+
+
+def collapse_loop_duplicates(findings: list[dict]) -> list[dict]:
+    """Drop model degeneration artifacts: a repetition loop re-emits the
+    same finding with a self-incrementing counter ('… (закрытие 90)',
+    '… (закрытие 91)', …). Compare (section, normalized first line) with
+    the counter stripped; keep the first occurrence only. Ids of dropped
+    rows stay reserved — gaps are fine, ids are DB keys, not a sequence."""
+    seen: set[tuple[str, str]] = set()
+    out: list[dict] = []
+    dropped = 0
+    for f in findings:
+        first = re.sub(r"\s+", " ", f["text"].splitlines()[0].lower()).strip()
+        key = (f["section"], _LOOP_COUNTER_RE.sub("", first).strip())
+        if key in seen:
+            dropped += 1
+            continue
+        seen.add(key)
+        out.append(f)
+    if dropped:
+        print(f"[ai-checker] parse: collapsed {dropped} duplicate-title "
+              f"finding(s) (model repetition loop?)", file=sys.stderr)
+    return out
 
 FILE_REF_RE = re.compile(
     r"\b([\w./-]+\.(?:c|h|hpp|cc|cpp|cxx))(?::\d+)?")
@@ -371,7 +407,7 @@ def parse_findings(report_text: str) -> list[dict]:
             fid = next_id(kind)
             if _artifact_only(text):
                 return
-            if _NO_OP_RE.search(text):
+            if is_no_op(text):
                 return
             # Model sometimes skips the ### heading and starts with
             # "Файл: `path`". Pull the real title from the next line.
@@ -385,15 +421,14 @@ def parse_findings(report_text: str) -> list[dict]:
         if fheads:
             for s, e in fheads:
                 nxt = next((hs for hs, _he, _hf in heads if hs > s), len(body))
-                nl = body.find("\n", e)
-                nl = nxt if nl == -1 or nl > nxt else nl
-                headline = body[e:nl].strip()
+                nl = body.find("\n", s)
+                if nl == -1 or nl > nxt:
+                    nl = nxt
+                # headline = heading line minus the '### N. ' prefix
+                headline = FIND_HEAD_RE.sub("", body[s:nl], count=1).strip()
                 rest = body[nl:nxt].strip()
                 text = f"{headline}\n\n{rest}".strip() if rest else headline
-                # If headline is empty or model started with "Файл: ...",
-                # pull the real title from the next line
-                text = _strip_file_prefix(text)
-                add("header", text)
+                add("header", _strip_file_prefix(text))
             continue
         table = _parse_table_rows(body)
         if table:
@@ -402,7 +437,8 @@ def parse_findings(report_text: str) -> list[dict]:
             continue
         for item in ITEM_SEP.split(body)[1:]:
             add("list", item.strip())
-    return findings
+        
+    return collapse_loop_duplicates(findings)
 
 
 def iter_findings(report_path: Path,

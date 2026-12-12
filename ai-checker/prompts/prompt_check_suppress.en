@@ -9,3 +9,10 @@ the corresponding code has not changed since.
   the problem is relevant again — report it as usual, pointing at the
   new place in the code.
 {lines}
+
+Do NOT mention the findings listed above at all — neither as new
+findings nor as "closed", "withdrawn" or "no longer actual" notes.
+Their absence from the report IS the correct result. Explicit
+closure notes ("remark withdrawn", "test is correct, closing")
+are forbidden and will be treated as noise.
+
