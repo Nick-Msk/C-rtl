@@ -500,8 +500,6 @@ log_modsave(const char *name)
 		fclose(f);
 		return false;
 	}
-	if (fclose(f) != 0)
-		return false;
 	return true;
 }
 
