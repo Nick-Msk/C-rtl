@@ -966,10 +966,13 @@ log_numbers(LogAction            act,
 	for (int i = 0; i < sz; i++)
 	{
 		unsigned char 	c = bytes[i];
-		if (c <= 9)
-			putc(c + '0', g_logfile);
-		else
-			putc(c, g_logfile);
+		if (c <= 9) {
+			if (putc(c + '0', g_logfile) == EOF)
+				return -1;
+		} else {
+			if (putc(c, g_logfile) == EOF)
+				return -1;
+		}
 	}
 	if (fputc('\n', g_logfile) == EOF)
 		return -1;
