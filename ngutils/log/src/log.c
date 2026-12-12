@@ -593,8 +593,10 @@ log_init(const char *restrict logname
 	   )
 {
 	if (log_isinit()) {
-		if (logname && g_logname && strcmp(g_logname, logname) == 0)
+		if (logname && g_logname && strcmp(g_logname, logname) == 0) {
+			log_format(logformat);
 			return true;
+		}
 		log_close();
 	}
 
