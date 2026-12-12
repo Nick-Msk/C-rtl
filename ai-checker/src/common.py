@@ -385,13 +385,14 @@ def parse_findings(report_text: str) -> list[dict]:
         if fheads:
             for s, e in fheads:
                 nxt = next((hs for hs, _he, _hf in heads if hs > s), len(body))
-                # Extract the headline (the text AFTER "### N. " on the same line)
-                # and prepend it to the body so title isn't just "Файл: ..."
                 nl = body.find("\n", e)
                 nl = nxt if nl == -1 or nl > nxt else nl
                 headline = body[e:nl].strip()
                 rest = body[nl:nxt].strip()
                 text = f"{headline}\n\n{rest}".strip() if rest else headline
+                # If headline is empty or model started with "Файл: ...",
+                # pull the real title from the next line
+                text = _strip_file_prefix(text)
                 add("header", text)
             continue
         table = _parse_table_rows(body)
