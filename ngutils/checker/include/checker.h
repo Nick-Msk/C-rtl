@@ -193,7 +193,7 @@ bool inv_ptr_bool(FILE *out, const void *res, const void *val);
 /**
  * @brief Check that `argc >= min_argc`.
  *
- * Expects `argc` to be in scope (typically inside main()).
+ * @precondition argc must be in scope (typically inside main()).
  * Returns 1 if enough arguments were provided, 0 otherwise (and prints
  * the message to stderr).
  */
