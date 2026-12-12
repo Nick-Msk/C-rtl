@@ -466,9 +466,9 @@ def _db_set(report_path: Path, finding: dict, status: str, *,
     transition_status. нелегальный переход — warning, без записи."""
 
     try:
-        cur = db.get_status(report_path, finding) or db.STATUS_ADDED
+        cur = db.get_status(report_path, finding) or db_conf.STATUS_ADDED
     except Exception:  # noqa: BLE001
-        cur = db.STATUS_ADDED
+        cur = db_conf.STATUS_ADDED
 
     if cur == status:
         # state of machine remains the same
@@ -497,10 +497,10 @@ def _db_set(report_path: Path, finding: dict, status: str, *,
         import tracker_common
         iid = db.issue_id_by_key(report_path, finding)
         if iid is not None:
-            if status in (db.STATUS_REJECTED, db.STATUS_NO_ACTION):
+            if status in (db_conf.STATUS_REJECTED, db_conf.STATUS_NO_ACTION):
                 tracker_common.close_decision_ticket(
                     iid, status, reason_txt, comment=kw.get("comment", ""))
-            elif status in (db.STATUS_FAILED, db.STATUS_ANALYZE):
+            elif status in (db_conf.STATUS_FAILED, db_conf.STATUS_ANALYZE):
                 tracker_common.comment_status(iid, status,
                     f"{reason_txt}\n\nNext: {props}" if props else reason_txt)
     except Exception as exc:  # noqa: BLE001
@@ -646,7 +646,7 @@ def _fail_stale(report_path, finding, full_key, actor, skipped,
     for h in hints:
         print(f"  {h}")
     skipped.append(f"{full_key}: stale: {reason}")
-    _db_set_if_not_fixed(report_path, finding, db.STATUS_FAILED,
+    _db_set_if_not_fixed(report_path, finding, db_conf.STATUS_FAILED,
                          actor=actor, reason=f"stale: {reason}")
 
 
@@ -727,9 +727,9 @@ def _classify_with_llm(finding,
         # LLM/network errors -> llm-error (retryable); bad JSON -> failed (model responded but crooked)
         # this is very simple check, probaly it need to be more complicated
         if err.startswith("LLM: "):
-            _db_set(report_path, finding, db.STATUS_LLM_ERROR, actor=actor, reason=err)
+            _db_set(report_path, finding, db_conf.STATUS_LLM_ERROR, actor=actor, reason=err)
         else:
-            _db_set(report_path, finding, db.STATUS_FAILED, actor=actor, reason=err)
+            _db_set(report_path, finding, db_conf.STATUS_FAILED, actor=actor, reason=err)
         return None
     cls = verdict.get("class", "needs_review")
     reason = verdict.get("reason", "")
@@ -740,7 +740,7 @@ def _classify_with_llm(finding,
         # not failures.
         if cls == "no_action":
             print(f"  PROPOSE: model refused (class=no_action): {reason}")
-            _db_set(report_path, finding, db.STATUS_NO_ACTION,
+            _db_set(report_path, finding, db_conf.STATUS_NO_ACTION,
                     actor=actor, reason=reason)
         elif cls == "needs_review":
             print(f"  PROPOSE: model refused (class=needs_review): {reason}")
@@ -774,7 +774,7 @@ def _classify_with_llm(finding,
 
     if ctx.get("propose") and not raw_edits:
         print("  PROPOSE: no edits produced — confirming no_action")
-        _db_set(report_path, finding, db.STATUS_NO_ACTION, actor=actor,
+        _db_set(report_path, finding, db_conf.STATUS_NO_ACTION, actor=actor,
                 reason=reason or "propose produced no edits: nothing to fix")
         skipped.append(f"{full_key}: propose produced no edits")
         return None
@@ -788,7 +788,7 @@ def _classify_with_llm(finding,
     if verr:
         print(f"  SKIP (invalid edit): {verr}")
         skipped.append(f"{full_key}: {verr}")
-        _db_set(report_path, finding, db.STATUS_FAILED, actor=actor,
+        _db_set(report_path, finding, db_conf.STATUS_FAILED, actor=actor,
                 reason=f"invalid edit: {verr}")
         return None
 
@@ -806,7 +806,7 @@ def _classify_with_llm(finding,
     _save_proposal(report_path, finding, parsed, commit_msg, reason,
                    runid=ctx["check_runid"], fix_runid=ctx["fix_runid"],
                    commit_subject=commit_subject)
-    _db_set(report_path, finding, db.STATUS_PROPOSED, actor=actor, reason=reason)
+    _db_set(report_path, finding, db_conf.STATUS_PROPOSED, actor=actor, reason=reason)
     return {"edits": parsed, "reason": reason, "explanation": explanation,
             "commit_msg": commit_msg, "commit_subject": commit_subject,
             "source": "llm", "dt": None}
@@ -969,7 +969,7 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
         detail = _verify_error_excerpt(msg)
         if detail:
             reason += "\n" + detail
-        _db_set(report_path, finding, db.STATUS_FAILED,
+        _db_set(report_path, finding, db_conf.STATUS_FAILED,
                 actor=db_status.ACT_COMMIT, reason=reason)
         return
 
@@ -997,7 +997,7 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
     })
     _db_set(report_path, 
             finding, 
-            db.STATUS_FIXED,
+            db_conf.STATUS_FIXED,
             actor=db_status.ACT_COMMIT, 
             reason=reason,
             fix_branch=branch, 
@@ -1052,10 +1052,15 @@ def _handle_finding(idx: int, total: int, finding: dict,
                      args, ctx, applied, skipped)
     
 
-def _write_fix_report(label: str, source_report: Path, started: datetime,
-                      duration: float, ctx: dict, args,
-                      applied: list[dict], skipped: list[str],
-                      needs_review: list[dict], sysinfo: dict) -> Path:
+def _write_fix_report(label: str, 
+                      source_report: Path, 
+                      started: datetime,
+                      duration: float, 
+                      ctx: dict, args,
+                      applied: list[dict], 
+                      skipped: list[str],
+                      needs_review: list[dict], 
+                      sysinfo: dict) -> Path:
     """Write a fix-run report under build/ai-checker/<label>/fix/."""
     out_dir = OUT_ROOT / label / "fix"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1251,7 +1256,7 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
     rid = db.report_runid(report_path) or 0
     for f in findings:
         k = _issue_key_or_none(f)
-        st = statuses.get(k, db.STATUS_ADDED) if k else db.STATUS_ADDED
+        st = statuses.get(k, db_conf.STATUS_ADDED) if k else db_conf.STATUS_ADDED
         if st in eligible:
             kept.append(f)
         else:
@@ -1277,7 +1282,7 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
         for f in kept:
             k = _issue_key_or_none(f)
             key = f"{rid}/{k[0]}/{k[1]}" if k else "?"
-            st = statuses.get(k, db.STATUS_ADDED) if k else db.STATUS_ADDED
+            st = statuses.get(k, db_conf.STATUS_ADDED) if k else db_conf.STATUS_ADDED
             title = f["text"].splitlines()[0][:72] if f.get("text") else ""
             print(f"    {key:<12} {st:<14} [{f['section']}] {title}")
     return kept
@@ -1315,9 +1320,13 @@ def _build_ctx(_label: str, args, model: str, state: dict) -> dict:
         "verify_on_commit": verify_on_commit,
     }
 
-def _process_project(label: str, report_path: Path, project: Path,
-                     findings: list[dict], args, model: str,
-                     ctx: dict, state: dict) -> None:
+def _process_project(label: str, 
+                     report_path: Path, 
+                     project: Path,
+                     findings: list[dict], 
+                     args, model: str,
+                     ctx: dict, 
+                     state: dict) -> None:
     """Iterate findings, then print summary and persist outputs."""
 
     state["projects_done"] += 1
@@ -1589,7 +1598,7 @@ def _notify_tracker_commit(report_path, finding, full_key, sha, branch,
             f"**Reason:** {reason}\n"
             f"**Change:** {explanation}\n\n"
             f"```diff\n{patch}\n```\n")
-        tracker_common.comment_ticket(iid, body, new_status=db.STATUS_FIXED)
+        tracker_common.comment_ticket(iid, body, new_status=db_conf.STATUS_FIXED)
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: tracker comment failed: {exc}", file=sys.stderr)
 
