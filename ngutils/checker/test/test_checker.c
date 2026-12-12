@@ -264,6 +264,27 @@ Test(checker, inv_fprintf_int_null_expr_no_crash) {
     cr_assert_eq(rc, 0);
 }
 
+Test(checker, inv_fprintf_int_null_expr_writes_null_placeholder) {
+    char path[256];
+    test_tmpname(path, sizeof path, "test_checker_fprintf_nullexpr", NULL, "txt");
+
+    FILE *f = fopen(path, "w");
+    cr_assert_not_null(f);
+
+    int rc = inv_fprintf_int(f, NULL, false, "diagnostic");
+    fclose(f);
+
+    cr_assert_gt(rc, 0, "expected positive write count");
+
+    char buf[1024];
+    size_t n = test_read_file(path, buf, sizeof buf);
+    remove(path);
+
+    cr_assert_gt(n, 0);
+    cr_assert_not_null(strstr(buf, "(null)"), "NULL expr must be replaced with (null)");
+    cr_assert_not_null(strstr(buf, "diagnostic"), "msg must appear in output");
+}
+
 Test(checker, inv_fprintf_int_null_expr_and_msg) {
     /* both expr and msg NULL, out NULL: fully defensive path */
     int rc = inv_fprintf_int(NULL, NULL, false, NULL);
