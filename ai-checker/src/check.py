@@ -10,6 +10,7 @@ from pathlib import Path
 
 import check_common
 import db
+import fileutils
 import gitutil
 import llm
 from common import (
@@ -173,6 +174,7 @@ def _prepare_run(args) -> dict:
         "tag_chars"     : db.get_param("check", "tag_context_chars", 20_000),
         "all_usage"     : new_usage(),
         "engine"        : args.engine or str(db.get_param("check", "engine", "chunk")),
+        "rawlog"        : bool(db.get_param("check", "rawlog", 0)),
     }
 
 
@@ -227,11 +229,27 @@ def _build_ctx(name: str, args, model: str, state: dict) -> dict:
 
 # ── one LLM request ────────────────────────────────────────────────
 
-def _stream_unit(args, unit, i: int, n: int, ctx: dict, state: dict) -> str:
+def _stream_unit(args, unit, i: int, 
+                 n: int, 
+                 ctx: dict, 
+                 state: dict,
+                 raw_dir: Path | None = None) -> str:
     """Send one unit, echo the stream live, record duration + usage.
     Returns the raw response text; the engine decides how it lands in
     the report body (render)."""
+
     user = ctx["engine"].prompt(unit)
+    if ctx.get("raw_dir") is not None:
+        fileutils.rawlog_write(ctx["raw_dir"], i, user)
+
+    # Dump raw prompt BEFORE the network call so a crash still leaves it on disk
+    if raw_dir is not None:
+        try:
+            (raw_dir / f"chunk_{i}.raw").write_text(user, encoding="utf-8")
+        except OSError as exc:
+            print(f"[ai-checker] warn: cannot write raw chunk {i}: {exc}",
+                  file=sys.stderr)
+
     chars, lines = measure(state["system_prompt"], user)
     ctx["usage"]["chars"] += chars
     ctx["usage"]["lines"] += lines
@@ -245,7 +263,8 @@ def _stream_unit(args, unit, i: int, n: int, ctx: dict, state: dict) -> str:
     out: list[str] = []
     t0 = time.perf_counter()
     try:
-        for piece in llm.chat(args.base_url, ctx["model"],
+        for piece in llm.chat(args.base_url, 
+                              ctx["model"],
                               [{"role": "system", "content": state["system_prompt"]},
                                {"role": "user",   "content": user}],
                               temperature=state["temperature"],
@@ -366,7 +385,11 @@ def _push_tracker(project: str) -> None:
         
 # ── project loop ───────────────────────────────────────────────────
 
-def _process_project(name, files, args, runid, state) -> None:
+def _process_project(name, 
+                     files, 
+                     args, 
+                     runid, 
+                     state) -> None:
     ctx = _build_ctx(name, args, state["model"], state)
     rctx = check_common.RunContext(
         project=name, lang=state["lang"], root=ROOT, out_root=OUT_ROOT,
@@ -374,6 +397,11 @@ def _process_project(name, files, args, runid, state) -> None:
         full_headers=args.full_headers, carry_hint=not args.no_carry)
     eng = check_common.create(state["engine"], rctx)
     ctx["engine"] = eng
+
+    # Rawlog setup: dump raw user prompts to reports/<proj>/rawdata/
+    ctx["raw_dir"] = (fileutils.rawlog_prepare(ctx["sub"])
+                      if state["rawlog"] else None)
+
     try:
         units = eng.units(files)
         base_sha = gitutil.head_sha()
@@ -408,7 +436,12 @@ def _process_project(name, files, args, runid, state) -> None:
                 hdr = f"## Part {i}/{n}\n\n"
                 ctx["body"].append(hdr)
                 sys.stdout.write(hdr)
-            text = _stream_unit(args, unit, i, n, ctx, state)
+            text = _stream_unit(args, 
+                                unit, 
+                                i, 
+                                n, 
+                                ctx, 
+                                state)
             ctx["body"].append(eng.render(unit, text))
             ctx["body"].append("\n\n")
             print()
