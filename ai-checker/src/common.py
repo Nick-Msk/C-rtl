@@ -11,22 +11,44 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-import db
-
 # ── Paths ────────────────────────────────────────────────────────────
 AI_ROOT = Path(__file__).resolve().parent.parent
 _TESTING = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
 
+# Lock registry lives HERE (pure filesystem). db imports common, so
+# common must never call db at module-execution time.
+RUNS_ROOT = AI_ROOT / "runsdata"
+_LOCK_CUR = "lock.current."
+
+
+def attachments() -> list[Path]:
+    """Every attached project: runsdata/lock.* (current included)."""
+    return sorted(p for p in RUNS_ROOT.glob("lock.*") if p.is_file())
+
+
+def lock_project(p: Path) -> str:
+    n = p.name
+    return n[len(_LOCK_CUR):] if n.startswith(_LOCK_CUR) else n[len("lock."):]
+
+
+def current_lock() -> Path | None:
+    cur = [p for p in attachments() if p.name.startswith(_LOCK_CUR)]
+    if len(cur) > 1:
+        sys.exit("ERROR: several current locks: "
+                 + ", ".join(p.name for p in cur)
+                 + "; keep one (make ai-proj-use NAME=...)")
+    return cur[0] if cur else None
+
 
 def _lock_root() -> Path | None:
-    for lf in sorted(AI_ROOT.glob("lock.*")):
-        try:
-            p = Path(lf.read_text(encoding="utf-8").strip())
-        except OSError:
-            continue
-        if p.is_absolute() and p.is_dir():
-            return p
-    return None
+    lf = current_lock()          # local, NOT db.*
+    if lf is None:
+        return None
+    try:
+        p = Path(lf.read_text(encoding="utf-8").strip())
+    except OSError:
+        return None
+    return p if p.is_absolute() and p.is_dir() else None
 
 
 if _TESTING:
@@ -128,8 +150,8 @@ def discover_projects() -> list[Path]:
             base = Path(roots[0])
             return [base if m["relativepath"] == db.PROJ_MODULE_DEFAULT
                     else base / m["relativepath"] for m in mods]
-    sys.exit("ERROR: no lock.<project>; attach one: "
-             "make ai-proj-attach PROJPATH=<dir>")
+    sys.exit("ERROR: no current project; switch: make ai-proj-use NAME=<proj> "
+             "(or attach: make ai-proj-attach PROJPATH=<dir>)")
 
 def rel_display(p: Path) -> str:
     """Human-readable path relative to the workspace (AI_ROOT.parent),
@@ -410,7 +432,9 @@ def gather_files(project: Path, *,
     `project` may be that root OR one module subdir of it. Resolve at
     the root, then narrow to `project`."""
 
+    import db
     project = project.resolve()
+    
     rows = db.get_project_files(file_type=file_type)
     if rows:
         roots = [Path(p).resolve() for p in db.get_project_paths()]

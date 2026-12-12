@@ -17,7 +17,19 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from common import FILE_REF_RE, OUT_ROOT, ROOT, parse_excluded_tag, parse_findings
+from common import (
+    FILE_REF_RE,
+    OUT_ROOT,
+    ROOT,
+    RUNS_ROOT,
+    current_lock,
+    lock_project,
+    parse_excluded_tag,
+    parse_findings,
+)
+
+_RUNS = RUNS_ROOT
+
 from db_validate import validate_params
 
 SCHEMA_VERSION = 19
@@ -374,29 +386,6 @@ _HERE           = Path(__file__).resolve().parent   # .../ai-checker/src
 _CONFIG         = _HERE.parent / "config"           # schema (check.sql), config dumps
 _RUNS           = _HERE.parent / "runsdata"         # physical databases live here
 
-def project_db_path(name: str) -> Path:
-    return _RUNS / f"check-{name}.db"
-
-
-def main_db_path() -> Path:
-    """The original single-project db: source of infra config."""
-    return _RUNS / "check.db"
-
-
-def _current_project_db() -> Path:
-    """Read lock.<project> from AI_ROOT, return config/check-<project>.db.
-    Falls back to config/check.db if no lock file (legacy mode)."""
-    locks = sorted(_HERE.parent.glob("lock.*"))
-    if not locks:
-        main_db_path()
-    if len(locks) > 1:
-        print(f"[ai-checker] warn: multiple lock files: "
-              f"{[f.name for f in locks]}; using first", file=sys.stderr)
-    return project_db_path(locks[0].suffix[1:])
-
-
-
-
 SCHEMA_PATH     = _CONFIG / "check.sql"
 _CODE_SPAN_RE   = re.compile(r"`([^`]+)`")
 _IDENT_RE       = re.compile(r"[A-Za-z_]\w*")
@@ -456,6 +445,26 @@ TEST_EXPECTED = [
     (2, 6, 4, "remote status 1/2 = open", "needs-review keeps ticket open"),
     (2, 6, 5, "calls classify = 2", "one stub call per finding"),
 ]
+
+def _current_project_db() -> Path:
+    lf = current_lock()
+    return _RUNS / (f"check-{lock_project(lf)}.db" if lf else "check.db")
+
+def project_db_path(name: str) -> Path:
+    return _RUNS / f"check-{name}.db"
+
+
+def main_db_path() -> Path:
+    """The original single-project db: source of infra config."""
+    return _RUNS / "check.db"
+
+def _lock_files() -> list[Path]:
+    ov = os.environ.get("AI_CHECKER_LOCK", "").strip()
+    if ov:
+        p = Path(ov)
+        return [p] if p.is_file() else []
+    return sorted(_RUNS.glob("lock.*"))
+
         
 def _test_db_path() -> Path:
     """test.db lives in MAIN params; raw read, connect() not usable yet."""
@@ -1448,14 +1457,11 @@ def mark_merged(issue_id: int, merge_commit: str) -> bool:
 
 
 def get_current_project() -> str | None:
-    """Project name from lock file, or None if no lock."""
-
+    """Current attachment name (runsdata/lock.current.<proj>), or None."""
     if _TESTING:
         return None
-    lock_files = list(_HERE.parent.glob("lock.*"))
-    if not lock_files:
-        return None
-    return lock_files[0].suffix[1:]
+    lf = current_lock()
+    return lock_project(lf) if lf else None
 
 
 def get_project_files(file_type: str | None = None,

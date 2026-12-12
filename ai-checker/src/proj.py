@@ -11,7 +11,7 @@ from pathlib import Path
 
 import db
 import db_propagation
-from common import AI_ROOT
+from common import _LOCK_CUR, AI_ROOT, attachments
 
 
 def _classify(rel: Path, ext_map: dict[str, str], name_map: dict[str, str],
@@ -23,6 +23,25 @@ def _classify(rel: Path, ext_map: dict[str, str], name_map: dict[str, str],
     # Type only: exact name first (Makefile), then extension. Whether a
     # file is a test is the user's call, never inferred from directories.
     return name_map.get(rel.name) or ext_map.get(rel.suffix.lower())
+
+
+def resolve(name: str) -> int:
+    """Print the attachment flag for a repo name OR a module name."""
+    locks = sorted(db._RUNS.glob("lock.*"))
+    for lf in locks:
+        if lf.name == f"lock.{name}":
+            print(lf); return 0
+    hits = []
+    for lf in locks:
+        proj = lf.name[len("lock."):]
+        with db.use_db(db.project_db_path(proj)):
+            if name in {m["name"] for m in db.proj_modules()}:
+                hits.append(lf)
+    if len(hits) == 1:
+        print(hits[0]); return 0
+    if not hits:
+        sys.exit(f"ERROR: unknown project/module {name!r}")
+    sys.exit(f"ERROR: ambiguous {name!r}: " + ", ".join(h.name for h in hits))
 
 
 def scan_project(root: Path) -> dict[str, str]:
@@ -99,19 +118,49 @@ def attach(root: str | Path, name: str = "") -> None:
         db.set_project_paths([str(root)])
     for lf in AI_ROOT.glob("lock.*"):  # exactly ONE current project
         lf.unlink()
-    (AI_ROOT / f"lock.{name}").write_text(str(root) + "\n", encoding="utf-8")
-    print(f"[ai-proj] attached {name}: root={root} db={path} lock=lock.{name}")
+
+    _set_current(name)                      # demote whoever was current
+    plain = db._RUNS / f"lock.{name}"
+    cur = db._RUNS / f"{_LOCK_CUR}{name}"
+    if plain.exists():
+        plain.rename(cur)
+    cur.write_text(str(root) + "\n")
+    print(f"[ai-proj] attached {name}: root={root} "
+          f"db={db.project_db_path(name)} lock={cur.name}")
+
     if carried:
         print("[ai-proj] carried from check.db: "
               + ", ".join(f"{k}={v}" for k, v in sorted(carried.items())))
     refresh(name)
 
-def detach() -> None:
-    locks = sorted(AI_ROOT.glob("lock.*"))
-    if not locks:
-        print("[ai-proj] no lock file", file=sys.stderr)
+
+def _set_current(name: str) -> None:
+    """Rename markers so exactly `name` is current; others demoted."""
+    for lf in attachments():
+        proj = db.lock_project(lf)
+        want = (_LOCK_CUR + proj) if proj == name else ("lock." + proj)
+        if lf.name != want:
+            lf.rename(db._RUNS / want)
+            print(f"[ai-proj] {lf.name} -> {want}")
+
+
+def use(name: str) -> None:
+    if not any(db.lock_project(p) == name for p in db.attachments()):
+        sys.exit(f"ERROR: {name!r} not attached; run ai-proj-attach first")
+    _set_current(name)
+    db.point_at_lock()
+    print(f"[ai-proj] current: {name}")
+
+
+def detach(name: str = "") -> None:
+    """Drop ONE attachment (current by default). DB/reports preserved."""
+    locks = db.attachments()
+    targets = ([p for p in locks if db.lock_project(p) == name] if name
+               else [p for p in locks if p.name.startswith(db._LOCK_CUR)])
+    if not targets:
+        print("[ai-proj] nothing to detach", file=sys.stderr)
         return
-    for lf in locks:
+    for lf in targets:
         lf.unlink()
         print(f"[ai-proj] removed {lf.name}")
     db.point_at_lock()
@@ -140,6 +189,7 @@ def _run(args) -> int:
         print(", ".join(split_common.available()) or "(none)")
     elif args.cmd == "list-modules":
         list_modules()
+    elif args.cmd == "resolve": return resolve(args.name)
     else:
         proj = db.get_current_project()
         if not proj:

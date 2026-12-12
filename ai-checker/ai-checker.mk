@@ -73,6 +73,10 @@ ai-check-notest:  ## AI review, skip test/ dirs
 ai-check-notest-%:  ## AI review of one project, skip test/
 	@$(AI_RUN) src/check.py --project $* --exclude-dir=test $(AI_CHECK_EXTRA)
 
+ai-check-engines:      ## list available review engines
+	@$(AI_RUN) -c "import sys; sys.path.insert(0,'$(CURDIR)/src'); \
+	 import check_common; print(', '.join(check_common.available()) or '(none)')"
+
 ai-fix:  ## dry-run: propose local fixes, all projects
 	@$(AI_RUN) src/fix.py --all $(AI_FIX_ARGS)
 
@@ -265,9 +269,10 @@ ai-proj-split-%:     ## custom strategy: src/split_$*.py (propose contract)
 ai-proj-splits:      ## list available split strategies
 	@$(AI_RUN) src/proj.py splits
 
-ai-check-engines:      ## list available review engines
-	@$(AI_RUN) -c "import sys; sys.path.insert(0,'$(CURDIR)/src'); \
-	 import check_common; print(', '.join(check_common.available()) or '(none)')"
+ai-proj-use:     ## switch current attachment: NAME=<proj> (no re-scan)
+	@$(AI_RUN) src/proj.py use "$(NAME)"
+ai-proj-detach:  ## drop current attachment (or NAME=<proj>); DB preserved
+	@$(AI_RUN) src/proj.py detach $(NAME)
 
 install-completion:  ## install shell completion (auto-detects zsh/bash)
 	$(if $(SHELL_KIND),--shell=$(SHELL_KIND),)
@@ -300,9 +305,11 @@ _ai_targets:
 	@grep -hE '^ai-[a-zA-Z0-9_-]+:' $(MAKEFILE_LIST) | \
 	    sed 's/:.*//' | sort -u | grep -v '^_'
 	@projs=""; \
-	 for lf in $(AI_CHECKER_DIR)/lock.*; do \
-	   [ -f "$$lf" ] && projs="$$projs $$(basename $$lf | sed 's/^lock\.//')"; \
-	 done; \
+	for lf in $(AI_CHECKER_DIR)/runsdata/lock.*; \
+	do \
+	  [ -f "$$lf" ] && projs="$$projs $$(basename $$lf | sed 's/^lock\.current\.//; s/^lock\.//')"; \
+	done; \
+	projs=$$(echo $$projs | tr ' ' '\n' | sort -u); \
 	 if [ -z "$$projs" ]; then \
 	   projs=$$(cd "$(AI_CHECKER_DIR)" && PYTHONPATH=src \
 	     uv run python -c \
