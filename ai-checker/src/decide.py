@@ -65,7 +65,7 @@ def run(args) -> int:
                   f"run ai-merge to record it", file=sys.stderr)
             try:
                 import tracker_common
-                if args.status == db.STATUS_ADDED:
+                if args.status == db_conf.STATUS_ADDED:
                     tracker_common.reopen_ticket(r["id"], args.reason)
                 else:
                     tracker_common.close_decision_ticket(
@@ -85,7 +85,7 @@ def run(args) -> int:
 
         try:
             import tracker_common
-            if args.status == db.STATUS_REJECTED:
+            if args.status == db_conf.STATUS_REJECTED:
                 body = f"**ai-checker: {args.status}**\n\n"
                 if args.reason:
                     body += f"**Reason:** {args.reason}\n\n"
