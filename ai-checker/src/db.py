@@ -168,22 +168,42 @@ STATUSES = set(STATUSES_META)      # argparse choices, update_issue_status
 # Inserted as rules, not values: editing a row in the DB changes what
 # carry_config_from transfers. INSERT OR IGNORE in seed preserves edits.
 DATA_TRANSFER: list[tuple[str, str, str, str, str]] = [
-    ("statuses", "terminal,resolved", "name",
-     "status policy: terminal/resolved flags are local decisions",
-     "oneway"),
-    ("trackers", "enabled", "tracker",
-     "which tracker backend is active",
-     "oneway"),
-    ("tracker_params", "value", "tracker,param",
-     "tracker credentials and endpoint settings",
-     "oneway"),
-    ("tracker_labels", "color", "tracker,label_name",
-     "label colors may be customized per install",
-     "oneway"),
-    ("transition_status", "allowed", "status,actor,new_status",
-     "workflow transitions enabled/disabled",
-     "oneway"),
-    ("data_transfer", "value,descr,direction,dt", "tname,colname"),
+    ("statuses", 
+        "terminal,resolved", 
+        "name",
+        "status policy: terminal/resolved flags are local decisions",
+        "oneway"
+    ),
+    ("trackers", 
+        "enabled", 
+        "tracker",
+        "which tracker backend is active",
+        "oneway"
+    ),
+    ("tracker_params", 
+        "value", 
+        "tracker,param",
+        "tracker credentials and endpoint settings",
+        "oneway"
+    ),
+    ("tracker_labels", 
+        "color", 
+        "tracker,label_name",
+        "label colors may be customized per install",
+        "oneway"
+    ),
+    ("transition_status", 
+        "allowed", 
+        "status,actor,new_status",
+        "workflow transitions enabled/disabled",
+        "oneway"
+    ),
+    ("data_transfer", 
+        "value,descr,direction,dt", 
+        "tname,colname",
+        "data transfer policy rules",
+        "oneway"
+    ),
 ]
 
 STATUS_PROPOSALS = {
