@@ -62,18 +62,16 @@ DEFAULT_LIMIT = 50          # findings per project in fix.py - fix.default_limit
 
 # ── Finding-format regexes (shared by renumber and parse) ───────────
 PART_RE = re.compile(r"^##[ \t]+Part[ \t]+(\d+)/\d+", re.MULTILINE)
-HEADER_NUM_RE = re.compile(r"^###[ \t]+(\d+)\.[ \t]*", re.MULTILINE)
+HEAD_ANY_RE = re.compile(r"^(#{1,6})[ \t]+(.*)$", re.MULTILINE)
+FIND_HEAD_RE = re.compile(r"^#{1,6}[ \t]+\d+(?:[./]\d+)*[.)][ \t]+")
+HEADER_NUM_RE = re.compile(r"^(#{2,6})[ \t]+(\d+)(?:[./]\d+)*[.)][ \t]",
+                           re.MULTILINE)
 ITEM_SEP = re.compile(
     r"^(?:#{2,4}[ \t]+)?"
     r"(?:\*\*|__)?"
     r"(?:\d+(?:[./]\d+)*[.)]|[-*])"   # 1.  1.1.  1/10.  1/10.1.  -  *
     r"(?:\*\*|__)?"
     r"[ \t]+",
-    re.MULTILINE,
-)
-
-FINDING_HEADER_SPLIT = re.compile(
-    r"^###[ \t]+\d+(?:[./]\d+)*\.[ \t]+",
     re.MULTILINE,
 )
 
@@ -264,12 +262,12 @@ def _parse_table_rows(body: str) -> list[tuple[str, str]]:
 
 def parse_findings(report_text: str) -> list[dict]:
     """Split report into findings with guaranteed-unique ids.
-
-    ids are assigned here, not taken from the text: '<chunk>/<n>'
-    for headers and lists, '<chunk>/<1000+n>' for tables.
-    An id is reserved BEFORE the no-op filter, so dropping a row
-    never renumbers the rows after it (ids are DB keys).
-    """
+    Heading DEPTH is irrelevant: a heading whose text is a known
+    section name opens a section, 'Part i/n' switches chunk, a
+    numbered heading opens a finding; anything else terminates the
+    current finding. Tolerates an extra wrapper ('## Ревью') and
+    sections demoted to H3/H4."""
+    
     try:
         import db
         targets = db.all_prompt_levels()
@@ -277,25 +275,36 @@ def parse_findings(report_text: str) -> list[dict]:
         targets = {"Критично", "Важно", "Мелочи",
                    "Critical", "Important", "Minor"}
     findings: list[dict] = []
-    current_chunk = 1
     counters: dict[tuple[int, str], int] = {}
 
-    sections = re.split(r"^## ", report_text, flags=re.MULTILINE)
-    for sec in sections:
-        m = re.match(r"^(\S+)", sec)
-        if not m:
-            continue
-        name = m.group(1)
-        if name == "Part":
-            pm = PART_HDR_RE.match(sec)
-            if pm:
-                current_chunk = int(pm.group(1))
-            continue
-        if name not in targets:
-            continue
-        body = sec[m.end():]
+    blocks: list[tuple[str, int, str]] = []
+    cur_name: str | None = None
+    cur_chunk = 1
+    buf: list[str] = []
 
-        def next_id(kind: str, _chunk: int = current_chunk) -> str:
+    def flush() -> None:
+        nonlocal buf
+        if cur_name is not None:
+            blocks.append((cur_name, cur_chunk, "\n".join(buf)))
+        buf = []
+
+    for line in report_text.split("\n"):
+        hm = HEAD_ANY_RE.match(line)
+        if hm:
+            text = hm.group(2).strip().rstrip(":").strip()
+            pm = PART_HDR_RE.match(text)
+            if pm:
+                flush(); cur_name = None; cur_chunk = int(pm.group(1))
+                continue
+            if text in targets:
+                flush(); cur_name = text
+                continue
+        if cur_name is not None:
+            buf.append(line)
+    flush()
+
+    for name, chunk, body in blocks:
+        def next_id(kind: str, _chunk: int = chunk) -> str:
             k = (_chunk, kind)
             counters[k] = counters.get(k, 0) + 1
             n = counters[k]
@@ -304,38 +313,34 @@ def parse_findings(report_text: str) -> list[dict]:
             return f"{_chunk}/{n}"
 
         def add(kind: str, text: str,
-                _name: str = name, _chunk: int = current_chunk) -> None:
+                _name: str = name, _chunk: int = chunk) -> None:
             if len(text) < 20:
                 return
-            fid = next_id(kind)          # reserve the id even if we drop it
+            fid = next_id(kind)          # reserve id even if dropped
             if _artifact_only(text):
                 return
             if _NO_OP_RE.search(text):
                 return
-            findings.append({"section": _name,
-                             "id": fid,
-                             "text": text,
-                             "chunk": _chunk,
-                             "kind": kind})
+            findings.append({"section": _name, "id": fid, "text": text,
+                             "chunk": _chunk, "kind": kind})
 
-        matches = list(FINDING_HEADER_SPLIT.finditer(body))
-        if matches:
-            for i, match in enumerate(matches):
-                end = (matches[i + 1].start()
-                       if i + 1 < len(matches) else len(body))
-                add("header", body[match.end():end].strip())
+        heads = [(m.start(), m.end(), bool(FIND_HEAD_RE.match(m.group(0))))
+                 for m in HEAD_ANY_RE.finditer(body)]
+        fheads = [(s, e) for s, e, isf in heads if isf]
+        if fheads:
+            for s, e in fheads:
+                nxt = next((hs for hs, _he, _hf in heads if hs > s), len(body))
+                add("header", body[e:nxt].strip())
             continue
-
         table = _parse_table_rows(body)
         if table:
             for _fid, text in table:
                 add("table", text)
             continue
-
         for item in ITEM_SEP.split(body)[1:]:
             add("list", item.strip())
-
     return findings
+
 
 def iter_findings(report_path: Path,
                   limit: int) -> list[dict]:
@@ -356,7 +361,8 @@ def renumber_findings(body: str) -> str:
     Id is per-chunk (restarts at 1 in each chunk), so a single-chunk
     report gets '1/1.', '1/2.', ..., '1/14.' and a two-chunk one
     gets '1/1.'..'1/9.', then '2/1.'..'2/7.'.
-    """
+    Prefix each finding number with '<chunk>/'; preserve the heading
+    depth the model used (H3 or H4), so the .md and the parser agree."""
     if not body:
         return body
     lines = body.split("\n")
@@ -365,16 +371,16 @@ def renumber_findings(body: str) -> str:
     for i, line in enumerate(lines):
         m = PART_RE.match(line)
         if m:
-            chunk = int(m.group(1))
-            gid = 0
+            chunk = int(m.group(1)); gid = 0
             continue
         m = HEADER_NUM_RE.match(line)
         if not m:
             continue
         gid += 1
-        lines[i] = HEADER_NUM_RE.sub(f"### {chunk}/{gid}. ", line, count=1)
+        # lines[i] = HEADER_NUM_RE.sub(
+        #     lambda mm: f"{mm.group(1)} {chunk}/{gid}. ", line, count=1)
+        lines[i] = f"{m.group(1)} {chunk}/{gid}. {line[m.end():]}"
     return "\n".join(lines)
-
 
 # ── Path resolution for findings ─────────────────────────────────────
 def resolve_path(token: str, project: Path) -> Path | None:
@@ -400,31 +406,33 @@ def resolve_path(token: str, project: Path) -> Path | None:
 
 def gather_files(project: Path, *,
                  file_type: str | None = None) -> list[Path]:
-    """Source files of a project, driven by projfiles/projfiletypes.
-    Exclusions (dirs, root files) live in projdefexclude; extensions
-    come from projfiletypes. No legacy hard-coded lists here.
+    """Inventory names are relative to the inventory ROOT (projpaths);
+    `project` may be that root OR one module subdir of it. Resolve at
+    the root, then narrow to `project`."""
 
-    Fallback: if the current DB has no projfiles rows (e.g. a freshly
-    attached project before the first refresh, or TESTING sandbox
-    without inventory), fall back to a raw recursive scan limited
-    only by the project's own file-type dictionary.
-    """
+    project = project.resolve()
     rows = db.get_project_files(file_type=file_type)
     if rows:
-        return sorted(p for r in rows
-                      if (p := project / r["name"]).is_file())
-    # Legacy fallback: no inventory yet — scan with the same
-    # extension set the dictionary defines, no other filters.
+        roots = [Path(p).resolve() for p in db.get_project_paths()]
+        base = next((r for r in roots
+                     if project == r or r in project.parents),
+                    roots[0] if roots else project)
+        out = []
+        for r in rows:
+            full = (base / r["name"]).resolve()
+            if not full.is_file():
+                continue
+            if project in full.parents:      # full lives under `project`
+                out.append(full)
+        if out:
+            return sorted(out)
+    # fallback: no inventory yet (fresh attach / TESTING) — raw scan
     exts = {e for e, t in db.file_type_by_ext().items()
             if file_type is None or t == file_type}
     if not exts:
-        exts = {".c", ".h"}              # last-resort sane default
-    out: list[Path] = []
-    for f in sorted(project.rglob("*")):
-        if f.is_file() and f.suffix.lower() in exts:
-            out.append(f)
-    return out
-    
+        exts = {".c", ".h"}
+    return sorted(f for f in project.rglob("*")
+                  if f.is_file() and f.suffix.lower() in exts)
 
 def excluded_tag(dirs: list[str]) -> str:
     """Report-name suffix for a scoped review: '_excluded_test+build'."""

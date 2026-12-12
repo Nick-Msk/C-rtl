@@ -24,6 +24,7 @@ from common import (
     release_lock,
     renumber_findings,
     rotate_reports,
+    wc_files,
 )
 from report import (
     add_chunk_usage,
@@ -36,21 +37,6 @@ from report import (
     volume_str,
 )
 from sysinfo import system_info
-
-
-def _prompt_subs(lang: str) -> dict[str, str]:
-    """The template knows WHERE sections go ({sections}) but not WHICH
-    they are or in WHAT order: names and placement come from
-    prompt_levels. level_first/level_last are semantic aliases for
-    prose references ('when in doubt, demote to the lowest section')."""
-    secs = db.get_prompt_levels(lang)
-    if not secs:
-        sys.exit(f"ERROR: prompt_levels has no rows for lang {lang!r}")
-    subs = {"sections": "\n".join(secs),
-            "level_first": secs[0],
-            "level_last": secs[-1]}
-    subs.update({f"level_{i}": n for i, n in enumerate(secs, 1)})
-    return subs
 
 
 def format_usage_md(u: dict) -> str:
@@ -390,7 +376,23 @@ def _process_project(name, files, args, runid, state) -> None:
     ctx["engine"] = eng
     try:
         units = eng.units(files)
-        # ... baseline / origin wc_files / llmrun_add_volume — БЕЗ ИЗМЕНЕНИЙ ...
+        base_sha = gitutil.head_sha()
+        baseline = gitutil.ensure_baseline_branch(name, runid, base_sha)
+        print(f"[ai-checker] {name}: baseline {baseline} @ {base_sha[:7]}",
+              file=sys.stderr)
+        ctx["baseline_branch"] = baseline
+        gitutil.cleanup_project_baselines(name, keep_runid=runid)
+        oc, ol = wc_files(files)
+        ctx["usage"]["origin_chars"] = oc
+        ctx["usage"]["origin_lines"] = ol
+        try:
+            db.llmrun_add_volume(runid, oc, ol, 0, 0)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[ai-checker] warn: volume stats write failed: {exc}",
+                  file=sys.stderr)
+        if args.exclude_dir:
+            print(f"[ai-checker] {name}: excluded dirs: "
+                  f"{', '.join(sorted(set(args.exclude_dir)))}", file=sys.stderr)
         st = eng.getstat()
         print(f"[ai-checker] {name}: engine={state['engine']} "
               f"context={st.get('context_chars', 0):,} "
