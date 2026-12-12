@@ -9,6 +9,7 @@ import argparse
 import sys
 
 import db
+import db_conf
 import db_status
 import gitutil
 
@@ -56,7 +57,7 @@ def run(args) -> int:
     for r in rows:
         # A hand-merged fix must be RECORDED, not rejected: marking it
         # rejected would lie about history, and -D would drop the label.
-        if (args.status == db.STATUS_REJECTED 
+        if (args.status == db_conf.STATUS_REJECTED 
                 and r["fix_commit"]
                 and gitutil.commit_exists(r["fix_commit"])
                 and gitutil.is_ancestor(r["fix_commit"])):
@@ -100,7 +101,7 @@ def run(args) -> int:
         except Exception as exc:  # noqa: BLE001
             print(f"  warn: tracker notify failed: {exc}", file=sys.stderr)
 
-        if args.status == db.STATUS_REJECTED and r["fix_branch"]:
+        if args.status == db_conf.STATUS_REJECTED and r["fix_branch"]:
             _discard_git(r)
     return rc
 
