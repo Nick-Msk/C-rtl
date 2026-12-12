@@ -258,6 +258,12 @@ def push_project(project: str, *, force: bool = False,
         pushed += 1
         print(f"[tracker] {'DRY' if res.dry else 'PUSHED':<6} {t.key}  "
               f"{name}:{res.remote_id or '(payload only)'}")
+        # A decision may predate the link (healed report, autoupload off,
+        # manual push after classify). Replay the journal comment the
+        # normal flow would have posted, so the ticket is not a bare
+        # creation snapshot. Live only: dry has no remote to comment on.
+        if not res.dry and r["status"] != db.STATUS_ADDED:
+            comment_status(r["id"], r["status"], r.get("reason") or "")
 
     out = artifact_path(project, name)
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -21,6 +21,7 @@ from common import FILE_REF_RE, OUT_ROOT, ROOT, parse_excluded_tag, parse_findin
 from db_validate import validate_params
 
 SCHEMA_VERSION = 19
+TABLE_LOCAL_BASE = 1000
 
 CONFIG_TABLES = ("statuses", "params", "transition_status")
 
@@ -565,30 +566,23 @@ def report_kind(report_path) -> str:
     return (row["kind"] if row else "") or ""
 
 
-def ensure_report(report_path: Path | str, *, 
+def ensure_report(report_path: Path | str, *,
                   project: str,
-                  kind: str = "full", 
+                  kind: str = "full",
                   model: str | None = None,
                   excluded_dirs: str = "") -> int | None:
     """Make sure an on-disk report has a row in the DB; adopt it if not.
-
-    Reports outlive the DB: 'make clean' keeps them, a schema bump may
-    recreate check.db. fix.py reads findings from the .md, so without
-    a report row every status write silently matches zero rows.
-
-    Adoption costs no LLM calls: findings are re-parsed from the very
-    same markdown check.py wrote, with the same parser, so ids (and
-    therefore FIXLIST keys) are identical. Never touches an existing
-    report row — ingest_report's DELETE+reinsert is NOT used here.
-
-    Returns report.run_id, or None if the report could not be adopted.
-    """
-
+    An existing row with zero issues is healed (re-parsed, insert-only);
+    an existing row WITH issues is never touched."""
     rel = _rel(report_path)
-    if report_id_by_path(report_path) is not None:
-        return report_runid(report_path)
-
     p = Path(report_path)
+
+    existing = report_id_by_path(report_path)
+    if existing is not None:
+        runid = report_runid(report_path)
+        _heal_empty_report(existing, runid, p, rel)
+        return runid
+
     try:
         findings = parse_findings(p.read_text(encoding="utf-8"))
     except OSError as exc:
@@ -602,33 +596,28 @@ def ensure_report(report_path: Path | str, *,
             "SELECT id, run_id FROM report WHERE project = ? AND path LIKE ?",
             (project, "%/" + p.name)).fetchone()
         if row:
-            con.execute("UPDATE report SET path = ? WHERE id = ?", (rel, row["id"]))
+            con.execute("UPDATE report SET path = ? WHERE id = ?",
+                        (rel, row["id"]))
+            _heal_empty_report(row["id"], row["run_id"], p, rel)
             return row["run_id"]
 
     started = datetime.fromtimestamp(p.stat().st_mtime)
     ts = started.strftime("%Y-%m-%dT%H:%M:%S")
     with connect() as con:
-        # issue.runid is NOT NULL REFERENCES llmruns — a real row is
-        # required. url='(adopted)' + zero tokens keep ai-runs honest.
         runid = con.execute(
             "INSERT INTO llmruns (kind, url, name, start_time, end_time, "
             "  status, in_tokens, out_tokens, requests) "
             "VALUES ('check', '(adopted)', ?, ?, ?, 'ok', 0, 0, 0)",
             (model, ts, ts)).lastrowid
 
-    ingest_report(project=project, 
-                  report_path=p, 
-                  model=model,
-                  kind=kind, 
-                  started=started, 
-                  duration_s=None,
-                  findings=findings, 
-                  runid=runid,
+    ingest_report(project=project, report_path=p, model=model,
+                  kind=kind, started=started, duration_s=None,
+                  findings=findings, runid=runid,
                   excluded_dirs=excluded_dirs)
     print(f"[ai-checker] db: adopted {rel} "
-          f"({len(findings)} issue(s), runid={runid})",
-          file=sys.stderr)
+          f"({len(findings)} issue(s), runid={runid})", file=sys.stderr)
     return runid
+
 
 def has_any_report() -> bool:
     """True if check.db exists and contains at least one report row.
@@ -644,8 +633,7 @@ def has_any_report() -> bool:
             return n > 0
     except Exception:  # noqa: BLE001
         return False
-
-TABLE_LOCAL_BASE = 1000
+    
 
 def finding_key_str(finding) -> str:
     """Canonical 'chunk/local_id' for display and FIXLIST.
@@ -781,6 +769,62 @@ def report_id_by_path(report_path: Path | str) -> int | None:
             "SELECT id FROM report WHERE path = ?", (rel,)).fetchone()
     return row["id"] if row else None
 
+
+def _heal_empty_report(report_id: int, runid: int | None,
+                       p: Path, rel: str) -> None:
+    """A report row with ZERO issues whose .md parses to >0 is the
+    signature of a broken-parser ingest: the row was created empty and
+    every later status write matched nothing. Re-insert issues INTO the
+    existing row. Never DELETE/re-ingest: that would reset base_sha to
+    the current HEAD and drop baseline_branch/links."""
+    with connect() as con:
+        n = con.execute("SELECT COUNT(*) FROM issue WHERE report_id = ?",
+                        (report_id,)).fetchone()[0]
+    if n:
+        return
+    try:
+        findings = parse_findings(p.read_text(encoding="utf-8"))
+    except OSError:
+        return
+    if not findings:
+        return                      # legitimately empty report: leave alone
+    with connect() as con:
+        added = _insert_issues(con, report_id, runid or 0,
+                               findings, _now_iso())
+    if added:
+        print(f"[ai-checker] db: healed empty report {rel}: "
+              f"+{added} issue(s) (runid={runid})", file=sys.stderr)
+
+
+def _insert_issues(con, report_id: int, runid: int,
+                   findings: list[dict], now: str) -> int:
+    inserted = skipped = 0
+    for f in findings:
+        fid = f.get("id", "")
+        if not fid:
+            continue
+        try:
+            chunk_id, local_id = issue_key(f)
+        except (ValueError, TypeError):
+            continue
+        title = f["text"].splitlines()[0][:120]
+        try:
+            con.execute(
+                "INSERT INTO issue "
+                "(report_id, runid, finding_id, chunk_id, local_id, "
+                " section, title, text, status, dt) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (report_id, runid or 0, fid, chunk_id, local_id,
+                 f["section"], title, f["text"], STATUS_ADDED, now))
+            inserted += 1
+        except sqlite3.IntegrityError:
+            skipped += 1
+    if skipped:
+        print(f"  ERROR: {skipped} duplicate finding(s) skipped",
+              file=sys.stderr)
+    return inserted
+
+
 def ingest_report(*, project: str, report_path: Path, model: str,
                   kind: str, started: datetime, duration_s: float,
                   findings: list[dict],
@@ -817,29 +861,7 @@ def ingest_report(*, project: str, report_path: Path, model: str,
              runid, baseline_branch, now, excluded_dirs))
         report_id = cur.lastrowid
 
-        skipped_dup = 0
-        for f in findings:
-            fid = f.get("id", "")
-            if not fid:
-                continue
-            try:
-                chunk_id, local_id = issue_key(f)
-            except (ValueError, TypeError):
-                continue
-            title = f["text"].splitlines()[0][:120]
-            try:
-                con.execute(
-                    "INSERT INTO issue "
-                    "(report_id, runid, finding_id, chunk_id, local_id, "
-                    " section, title, text, status, dt) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (report_id, runid or 0, fid, chunk_id, local_id,
-                     f["section"], title, f["text"], STATUS_ADDED, now))
-            except sqlite3.IntegrityError:
-                skipped_dup += 1
-        if skipped_dup:
-            print(f"  ERROR: {skipped_dup} duplicate finding(s) "
-                  f"skipped during ingest", file=sys.stderr)
+        _inserted = _insert_issues(con, report_id, runid, findings, now)
 
 def _key_for(finding) -> tuple[str, int, int]:
     """Return (fid_text, chunk_id, local_id) from a finding dict or str."""
