@@ -1,6 +1,5 @@
 """SQLite persistence for ai-checker findings.
-
-DB lives at ai-checker/config/check.db (gitignored). All writes are
+DB lives at ai-checker/runsdata/check.db (gitignored). All writes are
 wrapped in try/except at call sites — ai-check and ai-fix never fail
 just because the DB is broken.
 """
@@ -21,286 +20,56 @@ from common import (
     FILE_REF_RE,
     OUT_ROOT,
     ROOT,
-    RUNS_ROOT,
     current_lock,
     lock_project,
     parse_excluded_tag,
     parse_findings,
 )
 
-_RUNS = RUNS_ROOT
-
+# Import all configuration data from db_conf
+from db_conf import (
+    _CODE_SPAN_RE,
+    _HERE,
+    _IDENT_RE,
+    _RESOLVED_SQL,
+    _RUNS,
+    _TOKENS_AGG,
+    DATA_TRANSFER,
+    DEFAULTS,
+    FILE_TYPE_MAP,
+    FILE_TYPE_NAMES,
+    MODULES,
+    PROJ_DEF_EXCLUDE,
+    PROJ_FILE_TYPES,
+    PROJ_MODULE_DEFAULT,
+    PROMPT_FILES_META,
+    PROMPT_LEVELS,
+    SCHEMA_PATH,
+    SCHEMA_VERSION,
+    STATUS_ADDED,
+    STATUS_ANALYZE,
+    STATUS_FAILED,
+    STATUS_FIXED,
+    STATUS_MERGED,
+    STATUS_PROPOSALS,
+    STATUS_PROPOSED,
+    STATUS_STALE,
+    STATUS_SUPPRESSED,
+    STATUSES,
+    STATUSES_META,
+    TABLE_LOCAL_BASE,
+    TEST_EXPECTED,
+    TESTCASES_META,
+    TESTREPLIES_META,
+    TRACKER_LABELS,
+    TRACKER_MAP,
+    TRACKER_MILESTONES,
+    TRACKER_PARAMS,
+    TRACKERS_META,
+)
 from db_validate import validate_params
 
-SCHEMA_VERSION = 19
-TABLE_LOCAL_BASE = 1000
-
-CONFIG_TABLES = ("statuses", "params", "transition_status")
-
-DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
-    ("check", "max_chars"):             80_000,
-    ("check", "temperature"):           0.2,
-    ("check", "tag_context_chars"):     20_000,
-    ("check", "carry_statuses"):        "rejected,no-action",
-    ("check", "carry_similarity"):      0.80,
-    ("check", "suppress_hint"):         True,
-    ("check", "extensions"):            ".c,.h",  # "source extensions reviewed by ai-check (comma-separated)"),
-    ("check", "prompt_lang"):           "ru",
-    ("check", "engine"):                "chunk",   # review strategy: src/check_<name>.py
-    ("fix",   "max_source_chars"):      100_000,
-    ("fix",   "default_limit"):         50,
-    ("fix",   "max_diff_lines"):        20,
-    ("fix",   "temperature"):           0.0,
-    ("fix",   "verify_targets"):        "test-{project},analyze-{project}",
-    ("fix",   "verify_on_merge"):       False,
-    ("fix",   "verify_on_commit"):      True,
-    ("fix",   "keep_failed_worktree"):  "1", # "on verify failure keep the fix worktree aside (<name>-failed, detached HEAD) for inspection")
-    ("llm",   "url"):                   "http://127.0.0.1:1234",
-    ("llm",   "model_name"):            "",
-    ("llm",   "api-key"):               "test1",
-    ("llm",   "retry_rebuild_count"):   "2",
-    ("llm",   "api_prefix"):            "/v1",
-    ("llm",   "models_path"):           "/models",
-    ("llm",   "chat_path"):             "/chat/completions",
-    ("llm",   "timeout"):               2400,
-    ("llm",   "health_timeout"):        10,
-    ("llm",   "model_prefer"):          "qwen",
-    ("track", "mode"):                  "off",     # off | dry | live
-    ("track", "backend"):               "jira",    # jira | gitea
-    ("track", "jira_link"):             "",
-    ("track", "jira_project"):          "",
-    ("track", "jira_token"):            "",
-    ("track", "jira_auth"):             "bearer",  # bearer | basic
-    ("track", "jira_user"):             "",
-    ("track", "jira_issuetype"):        "Bug",
-    ("track", "jira_api"):              "rest",    # rest | plain (json-server)
-    ("track", "jira_dry_run"):          True,
-    ("track", "gitea_link"):            "",
-    ("track", "gitea_owner"):           "",
-    ("track", "gitea_repo"):            "",
-    ("track", "gitea_token"):           "",
-    ("track", "gitea_labels"):          "",
-    ("track", "gitea_dry_run"):         True,
-    ("track", "autoupload"):            False,   # ai-check auto-pushes at end; ai-push ignores this
-    ("stats", "count"):                 "5", #"how many recent baselines ai-stat-<proj> shows (newest first)",
-    ("test", "db"):                     "runsdata/test_check.db",
-    ("test", "repo"):                   "tests/repo",
-    ("test", "out"):                    "tests/reports",
-    ("test", "mergearea"):              "tests/mergearea",
-    ("test", "projects"):               "tests/projects",
-    ("test", "fixtures"):               "tests/fixtures",
-    ("test", "journal"):                "tests/artifacts/emulate.jsonl",
-    ("test", "track_repo"):             "test-sandbox",
-    ("test", "verify_targets"):         "all-{project},run-{project}",
-    ("test", "report_fixture"):         "check.md",
-    ("test", "classifier_fixture"):     "classifier.json",
-    ("test", "stub_host"):              "127.0.0.1",
-    ("test", "stub_port"):              0,
-    ("test", "stub_chunk"):             256,
-    ("test", "stub_model"):             "emulated",
-}
-
-
-MODULES: dict[str, str] = {
-    "check":    "AI review pipeline: chunk size, model, prompt budget",
-    "fix":      "AI fix pipeline: prompt budget, diff limit, default count",
-    "db":       "Database: schema, migrations, queries",
-    "llm":      "LM Studio endpoint and model selection",
-    "common":   "Shared constants, regexes, parser, lock",
-    "report":   "Report header formatting",
-    "track":    "Tracker related params",
-    "stats":    "Common statistics info",
-    "test":     "Self-test machine: isolation paths (templates, {run} substituted)",
-}
-
-STATUS_ADDED        = "added"
-STATUS_PROPOSED     = "proposed-to-fix"
-STATUS_ANALYZE      = "analyze-by-dev"
-STATUS_FIXED        = "fixed"
-STATUS_REJECTED     = "rejected"
-STATUS_FAILED       = "failed"
-STATUS_STALE        = "stale"
-STATUS_NO_ACTION    = "no-action"
-STATUS_SUPPRESSED   = "suppressed"
-STATUS_MERGED       = "merged"
-STATUS_LLM_ERROR    = "llm-error"
-
-# name -> (descr, terminal). Insertion order = column order in status.py.
-# descr is code-owned documentation (refreshed on every seed).
-# terminal is DB-owned policy: edit it in the DB, seeding never resets it.
-STATUSES_META: dict[str, tuple[str, bool, bool]] = {
-    STATUS_ADDED:      (
-        "found by ai-review, not triaged yet",          
-        False, 
-        False),
-    STATUS_PROPOSED:   (
-        "validated local patch cached, not committed",  
-        False, 
-        False),
-    STATUS_ANALYZE:    (
-        "non-local change, needs a human",              
-        False, 
-        True),
-    STATUS_FIXED:      (
-        "committed to a fix branch, awaiting merge",    
-        False, 
-        True),
-    STATUS_MERGED:     (
-        "patch merged into the base branch",            
-        True,  
-        True),
-    STATUS_REJECTED:   (
-        "rejected by a human",                          
-        True,  
-        True),
-    STATUS_FAILED:     (
-        "LLM/validation/commit failed",                 
-        True,  
-        True),
-    STATUS_STALE:      (
-        "superseded by a newer project report",         
-        True,  
-        True),
-    STATUS_NO_ACTION:  (
-        "classifier verified: not a defect",            
-        True,  
-        True),
-    STATUS_SUPPRESSED: (
-        "matches an earlier rejected/no-action finding",
-        True,  
-        True),
-    STATUS_LLM_ERROR:  (
-        "LLM/network error during classification; rerun ai-fix to retry",
-        False,   # не терминальный — можно переоткрыть / перепробовать
-        False,   # не resolved — стоит в eligible для classify
-),
-}
-STATUSES = set(STATUSES_META)      # argparse choices, update_issue_status
-
-# (tname, colname, value, descr, direction).
-# colname = comma-sep columns to copy; value = comma-sep key columns.
-# Inserted as rules, not values: editing a row in the DB changes what
-# carry_config_from transfers. INSERT OR IGNORE in seed preserves edits.
-DATA_TRANSFER: list[tuple[str, str, str, str, str]] = [
-    ("statuses", 
-        "terminal,resolved", 
-        "name",
-        "status policy: terminal/resolved flags are local decisions",
-        "oneway"
-    ),
-    ("trackers", 
-        "enabled", 
-        "tracker",
-        "which tracker backend is active",
-        "oneway"
-    ),
-    ("tracker_params", 
-        "value", 
-        "tracker,param",
-        "tracker credentials and endpoint settings",
-        "oneway"
-    ),
-    ("tracker_labels", 
-        "color", 
-        "tracker,label_name",
-        "label colors may be customized per install",
-        "oneway"
-    ),
-    ("transition_status", 
-        "allowed", 
-        "status,actor,new_status",
-        "workflow transitions enabled/disabled",
-        "oneway"
-    ),
-    ("data_transfer", 
-        "value,descr,direction,dt", 
-        "tname,colname",
-        "data transfer policy rules",
-        "oneway"
-    ),
-]
-
-STATUS_PROPOSALS = {
-    "analyze-by-dev":
-        "Draft a fix anyway: make ai-fix-propose-<project> FIXLIST=<keys> "
-        "(propose overrides the needs_review verdict); one-shot "
-        "propose+commit: make ai-fix-propose-commit-<project> FIXLIST=<keys>",
-    "no-action":
-        "Override the not-a-defect verdict: make ai-fix-propose-<project> "
-        "FIXLIST=<keys> (or ai-fix-propose-commit-<project> for "
-        "propose+commit)",
-    "proposed-to-fix":
-        "Proposal ready: make ai-fix-commit-<project> FIXLIST=<keys>",
-    "failed":
-        "Fresh LLM pass: make ai-fix-<project> FIXLIST=<keys> "
-        "AI_FIX_REFETCH=1; a cached proposal, if any, can be committed "
-        "directly: make ai-fix-commit-<project> FIXLIST=<keys>",
-    "fixed":
-        "Merge: make ai-merge-<project>; inspect: git show <commit>; "
-        "drop: git branch -D <branch>",
-    "rejected":
-        "Reopen: make ai-reopen-<project> FIXLIST=<keys>",
-    "added":
-        "Classify: make ai-fix-<project> FIXLIST=<keys>; "
-        "or force a patch draft straight away: "
-        "make ai-fix-propose-<project> FIXLIST=<keys> "
-        "(one-shot propose+commit: ai-fix-propose-commit-<project>)",
-    "llm-error":
-        "Retry: make ai-fix-<project>  (retries all eligible findings); "
-        "retry specific: make ai-fix-<project> FIXLIST=<keys>; "
-        "give up: make ai-reject-<project> FIXLIST=<keys>",
-}
-
-# Section names for check reports, by language and severity level.
-# level: 1=critical, 2=important, 3=minor
-# (lang, level, name, descr) — level = placement in the prompt
-PROMPT_LEVELS: list[tuple[str, int, str, str]] = [
-    ("ru", 1, "Критично",  "critical defects: correctness, security, crashes"),
-    ("ru", 2, "Важно",     "important issues: API design, thread-safety, portability"),
-    ("ru", 3, "Мелочи",    "minor nits: style, typos, documentation"),
-    ("en", 1, "Critical",  "critical defects: correctness, security, crashes"),
-    ("en", 2, "Important", "important issues: API design, thread-safety, portability"),
-    ("en", 3, "Minor",     "minor nits: style, typos, documentation"),
-]
-
-
-TRACKER_MAP: dict[tuple[str, str], str] = {
-    ("jira", STATUS_ADDED):      "To Do",
-    ("jira", STATUS_PROPOSED):   "In Progress",
-    ("jira", STATUS_ANALYZE):    "In Progress",
-    ("jira", STATUS_FIXED):      "In Review",
-    ("jira", STATUS_MERGED):     "Done",
-    ("jira", STATUS_REJECTED):   "Done",
-    ("jira", STATUS_NO_ACTION):  "Done",
-    ("jira", STATUS_LLM_ERROR):  "To Do",
-    ("jira", STATUS_STALE):      "Done",
-    ("jira", STATUS_SUPPRESSED): "Done",
-    ("gitea", STATUS_ADDED):     "open",
-    ("gitea", STATUS_PROPOSED):  "open",
-    ("gitea", STATUS_ANALYZE):   "open",
-    ("gitea", STATUS_FIXED):     "open",
-    ("gitea", STATUS_MERGED):    "closed",
-    ("gitea", STATUS_REJECTED):  "closed",
-    ("gitea", STATUS_NO_ACTION): "closed",
-    ("gitea", STATUS_LLM_ERROR): "open",
-    ("gitea", STATUS_STALE):     "closed",
-    ("gitea", STATUS_SUPPRESSED): "closed",
-}
-
-TRACKERS_META: dict[str, str] = {
-    "jira":  "Atlassian Jira Cloud / Server (REST or json-server mock)",
-    "gitea": "Gitea self-hosted: issues, labels, milestones, boards",
-}
-
-# (tracker, param) -> (default_value, descr)
-TRACKER_PARAMS: dict[tuple[str, str], tuple[str, str]] = {
-    ("jira", "issuetype"):       ("Bug",          "Jira issue type name"),
-    ("jira", "api"):             ("rest",         "rest | plain (json-server)"),
-    ("jira", "auth"):            ("bearer",       "bearer | basic"),
-    ("gitea", "labels"):         ("",             "extra label names, comma-sep"),
-    ("gitea", "milestone"):      ("auto-fix",     "milestone title; '' = none"),
-    ("gitea", "board_template"): ("basic_kanban", "basic_kanban|bug_triage|none"),
-}
+_schema_cache: str | None = None
 
 # Один источник меток; раскладывается по всем бэкендам автоматически.
 _LABEL_SPEC: dict[str, tuple[str, str]] = {
@@ -311,140 +80,9 @@ _LABEL_SPEC: dict[str, tuple[str, str]] = {
     "ai-accepted": ("0e8a16", "human confirmed: defect, fix wanted"),
     "ai-rejected": ("535353", "human declined: not a defect / won't fix"),
 }
-TRACKER_LABELS: dict[tuple[str, str], tuple[str, str]] = {
-    (t, name): spec for t in TRACKERS_META for name, spec in _LABEL_SPEC.items()
-}
-
-TRACKER_MILESTONES: dict[tuple[str, str], str] = {
-    ("gitea", "auto-fix"): "ai-checker auto-fix pipeline",
-}
-
-# (type, lang) -> (filename, descr). filename must exist in prompts/.
-PROMPT_FILES_META: dict[tuple[str, str], tuple[str, str]] = {
-    ("check",          "ru"): ("prompt_check.ru",          "ai-check system prompt"),
-    ("check",          "en"): ("prompt_check.en",          "ai-check system prompt"),
-    ("check_suppress", "ru"): ("prompt_check_suppress.ru", "suppression hint template"),
-    ("check_suppress", "en"): ("prompt_check_suppress.en", "suppression hint template"),
-}
-
-# Structural auto-bucket: name == relativepath == '.'. Code-owned:
-# seed, auto()-fallback and the schema DEFAULT must all use this one
-# value; a rename touches exactly here (+ check.sql literal).
-PROJ_MODULE_DEFAULT = "."
-
-# File type classification: extension -> type. Code-owned reference
-# dictionary, like STATUSES_META / PROMPT_LEVELS; seeded into
-# projfiletypes. Moves to dictionary.py later with the rest.
-FILE_TYPE_MAP: dict[str, str] = {
-    ".c": "source", ".cpp": "source", ".cc": "source", ".cxx": "source",
-    ".h": "include", ".hpp": "include", ".hxx": "include", ".inl": "include",
-    ".mk": "make",
-}
-# Exact names with no usable extension — same dictionary family.
-FILE_TYPE_NAMES: dict[str, str] = {
-    "Makefile": "make", "makefile": "make", "GNUmakefile": "make",
-    "Makefile.common": "make",
-}
-PROJ_FILE_TYPES: dict[str, str] = {
-    "source":  "C/C++ implementation files",
-    "include": "Header files (declarations, macros, inline)",
-    "make":    "Makefiles and make fragments (build description)",
-}
-# Default scan exclusions. POLICY, DB-owned: rows are inserted only at
-# DB creation / migration; deleting a row is a deliberate per-project
-# un-exclusion and seeding must never resurrect it. descr is code-owned.
-PROJ_DEF_EXCLUDE: list[tuple[str, int, str]] = [
-    ("build", 0, "build artifacts"),
-    ("bkp", 0, "backups"),
-    ("docs", 0, "documentation"),
-    ("scripts", 0, "helper scripts"),
-    ("ai-checker", 0, "the tool itself"),
-    ("skeleton", 0, "project templates"),
-    (".git", 0, "git internals"),
-    (".github", 0, "CI config"),
-    (".vscode", 0, "editor config"),
-    ("__pycache__", 0, "python bytecode"),
-    ("node_modules", 0, "npm deps"),
-    ("venv", 0, "python venv"),
-    (".venv", 0, "python venv"),
-    ("Makefile", 1, "root build file"),
-    ("Makefile.common", 1, "shared build file"),
-    ("Doxyfile", 1, "doxygen config"),
-    ("Dockerfile.dev", 1, "dev image"),
-    ("README.md", 1, "documentation"),
-    ("CHANGELOG.md", 1, "documentation"),
-    ("DISCLAIMER.md", 1, "documentation"),
-    ("LICENSE", 1, "legal"),
-    (".gitignore", 1, "git config"),
-]
-
-_RESOLVED_SQL = "status IN (SELECT name FROM statuses WHERE resolved = 1)"
-
-
 _TESTING        = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
-_HERE           = Path(__file__).resolve().parent   # .../ai-checker/src
-_CONFIG         = _HERE.parent / "config"           # schema (check.sql), config dumps
-_RUNS           = _HERE.parent / "runsdata"         # physical databases live here
 
-SCHEMA_PATH     = _CONFIG / "check.sql"
-_CODE_SPAN_RE   = re.compile(r"`([^`]+)`")
-_IDENT_RE       = re.compile(r"[A-Za-z_]\w*")
 _schema_cache: str | None = None
-
-_TOKENS_AGG = (
-    "COUNT(*) AS runs, "
-    "COUNT(CASE WHEN requests > 0 THEN 1 END) AS successful_runs, "
-    "COALESCE(SUM(in_tokens), 0) AS in_tokens, "
-    "COALESCE(SUM(out_tokens), 0) AS out_tokens, "
-    "COALESCE(SUM(origin_chars), 0) AS origin_chars, "
-    "COALESCE(SUM(origin_lines), 0) AS origin_lines, "
-    "COALESCE(SUM(processed_chars), 0) AS processed_chars, "
-    "COALESCE(SUM(processed_lines), 0) AS processed_lines, "
-    "CAST(COALESCE(SUM((julianday(end_time) - julianday(start_time)) "
-    "     * 86400), 0) AS INT) AS secs")
-
-# id -> (category, name, descr, positive). descr code-owned, rest DB-owned.
-TESTCASES_META: dict[int, tuple[str, str, str, int]] = {
-    1: ("simulation", "testprj1",
-        "happy path: adopt -> classify -> commit -> merge", 1),
-    2: ("refusal", "testprj2",
-        "classifier refuses: no-action closes ticket, needs-review stays open", 0),
-}
-
-# replyid -> (category, seq, target, descr)
-TESTREPLIES_META = {
-    1: ("simulation", 1, "ai-check-{name}",       "review + autoupload tickets"),
-    2: ("simulation", 2, "ai-fix-{name}",         "classify"),
-    3: ("simulation", 3, "ai-fix-commit-{name}",  "commit cached proposals"),
-    4: ("simulation", 4, "ai-merge-{name}",       "merge into sandbox master"),
-    5: ("refusal",    1, "ai-check-{name}",       "review + autoupload tickets"),
-    6: ("refusal",    2, "ai-fix-{name}",         "classify refuses both findings"),
-}
-# (case, replyid, seq, expected_result, descr)
-TEST_EXPECTED = [
-    (1, 1, 1, "remote count = 3", "check autoupload created live tickets"),
-    (1, 1, 2, "status 1/1 = added", "ingested, not triaged"),
-    (1, 2, 1, "status 1/1 = proposed-to-fix", "local proposal cached"),
-    (1, 2, 2, "status 1/2 = analyze-by-dev", "non-local verdict"),
-    (1, 2, 3, "status 1/1001 = no-action", "not-a-defect verdict"),
-    (1, 2, 4, "calls classify = 3", "one stub call per finding"),
-    (1, 3, 1, "status 1/1 = fixed", "commit landed"),
-    (1, 3, 2, "branch ai-checker-{name}-* count = 1", "one fix branch"),
-    (1, 4, 1, "status 1/1 = merged", "merge recorded"),
-    (1, 4, 2, "master contains Check fopen result in parse_int", "subject on master"),
-    (1, 4, 3, "branch ai-checker-{name}-* count = 0", "branch deleted"),
-    (1, 4, 4, "file {name}/src/main.c contains if (!f)", "patch in tree"),
-    (1, 4, 5, "remote status 1/1 = closed", "merged ticket closed"),
-    # refusal
-    (2, 5, 1, "remote count = 2", "check autoupload created live tickets"),
-    (2, 5, 2, "status 1/1 = added", "ingested, not triaged"),
-    (2, 5, 3, "status 1/2 = added", "ingested, not triaged"),
-    (2, 6, 1, "status 1/1 = no-action", "not-a-defect verdict"),
-    (2, 6, 2, "status 1/2 = analyze-by-dev", "non-local verdict"),
-    (2, 6, 3, "remote status 1/1 = closed", "no-action decision closes ticket"),
-    (2, 6, 4, "remote status 1/2 = open", "needs-review keeps ticket open"),
-    (2, 6, 5, "calls classify = 2", "one stub call per finding"),
-]
 
 def _current_project_db() -> Path:
     lf = current_lock()
@@ -2063,19 +1701,6 @@ def llmrun_set_baseline(runid: int, baseline_runid: int | None) -> None:
         con.execute("UPDATE llmruns SET baseline_runid = ? WHERE runid = ?",
                     (baseline_runid, runid))
 
-
-_TOKENS_SELECT = (
-    "SELECT COUNT(*) AS runs, "
-    "       COALESCE(SUM(in_tokens), 0) AS in_tokens, "
-    "       COALESCE(SUM(out_tokens), 0) AS out_tokens, "
-    "       COALESCE(SUM(origin_chars), 0) AS origin_chars, "
-    "       COALESCE(SUM(origin_lines), 0) AS origin_lines, "
-    "       COALESCE(SUM(processed_chars), 0) AS processed_chars, "
-    "       COALESCE(SUM(processed_lines), 0) AS processed_lines, "
-    "       CAST(COALESCE(SUM((julianday(end_time) - julianday(start_time)) "
-    "            * 86400), 0) AS INT) AS secs ,"
-    "       COUNT(CASE WHEN requests > 0 THEN 1 END) AS successful_runs "
-    "FROM llmruns ")
 
 def project_tokens_by_baseline(project: str, limit: int) -> list[dict]:
     """Newest-first per-baseline stats: the check run behind the
