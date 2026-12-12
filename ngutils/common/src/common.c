@@ -238,7 +238,8 @@ pdbl_revcmp(const void *restrict d1, const void *restrict d2)
 int
 pitem_cmp(const void *restrict p1, const void *restrict p2, size_t sz)
 {
-    return memcmp(p1, p2, sz);
+    int r = memcmp(p1, p2, sz);
+    return (r > 0) - (r < 0);
 }
 
 int
