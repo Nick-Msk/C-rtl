@@ -126,6 +126,34 @@ def _artifact_only(text: str) -> bool:
     refs = FILE_REF_RE.findall(text)
     return bool(refs) and all(Path(r).name in ARTIFACT_NAMES for r in refs)
 
+
+_FILE_PREFIX_RE = re.compile(
+    r"^(?:Файл|File|file):\s*`?([^`\n]+)`?\s*\n+",
+    re.IGNORECASE)
+
+def _strip_file_prefix(text: str) -> str:
+    """If the finding opens with 'Файл: `path`', promote the next
+    non-empty line into the text head so title isn't just the path.
+    Keeps the file line inside the body for fix.py to resolve paths."""
+    m = _FILE_PREFIX_RE.match(text)
+    if not m:
+        return text
+    rest = text[m.end():]
+    # Take the first non-blank, non-code-fence line as title
+    lines = rest.split("\n")
+    title_idx = next((i for i, ln in enumerate(lines)
+                      if ln.strip() and not ln.strip().startswith("```")),
+                     0)
+    if title_idx == 0:
+        return text
+    title = lines[title_idx].strip()
+    head = "\n".join(lines[:title_idx])
+    tail = "\n".join(lines[title_idx + 1:])
+    # Reassemble: path line + title + rest, but title comes first in
+    # text so splitlines()[0] returns it, not the path.
+    return f"{title}\n\n{head}\n{tail}".strip() if tail else f"{title}\n\n{head}".strip()
+
+
 @lru_cache(maxsize=1)
 def allowed_top_dirs() -> frozenset[str]:
     """Top-level dirs the fixer may touch = discovered projects.
@@ -334,17 +362,22 @@ def parse_findings(report_text: str) -> list[dict]:
                 return f"{_chunk}/{TABLE_LOCAL_BASE + n}"
             return f"{_chunk}/{n}"
 
-        def add(kind: str, text: str,
-                _name: str = name, _chunk: int = chunk) -> None:
+        def add(kind: str, 
+                text: str,
+                _name: str = name, 
+                _chunk: int = chunk) -> None:
             if len(text) < 20:
                 return
-            fid = next_id(kind)          # reserve id even if dropped
+            fid = next_id(kind)
             if _artifact_only(text):
                 return
             if _NO_OP_RE.search(text):
                 return
+            # Model sometimes skips the ### heading and starts with
+            # "Файл: `path`". Pull the real title from the next line.
+            text = _strip_file_prefix(text)
             findings.append({"section": _name, "id": fid, "text": text,
-                             "chunk": _chunk, "kind": kind})
+                            "chunk": _chunk, "kind": kind})
 
         heads = [(m.start(), m.end(), bool(FIND_HEAD_RE.match(m.group(0))))
                  for m in HEAD_ANY_RE.finditer(body)]
@@ -352,7 +385,11 @@ def parse_findings(report_text: str) -> list[dict]:
         if fheads:
             for s, e in fheads:
                 nxt = next((hs for hs, _he, _hf in heads if hs > s), len(body))
-                add("header", body[e:nxt].strip())
+                nl = body.find("\n", e)
+                nl = nxt if nl == -1 or nl > nxt else nl
+                headline = body[e:nl].strip()      # суть находки из заголовка
+                rest = body[nl:nxt].strip()
+                add("header", f"{headline}\n\n{rest}".strip())
             continue
         table = _parse_table_rows(body)
         if table:
