@@ -46,7 +46,7 @@ inv_fprintf_int(FILE *restrict out, const char *restrict expr,
         return 0;
 
     if (out) {
-        cnt += fprintf(out, "ERRNUM_INVARIANT_VIOLATION: [%s] is violated\n", expr);
+        cnt += fprintf(out, "ERRNUM_INVARIANT_VIOLATION: [%s] is violated\n", expr ? expr : "(null)");
     }
     logsimple("ERRNUM_INVARIANT_VIOLATION: [%s] is violated", expr ? expr: "");
 
