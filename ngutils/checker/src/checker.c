@@ -40,7 +40,7 @@ checker_version(void)
 int
 inv_fprintf_int(FILE *restrict out, const char *restrict expr,
                 bool res, const char *restrict msg, ...){
-	int 	cnt = 0;
+    int 	cnt = 0;
 
     if (res)
         return 0;
@@ -61,7 +61,7 @@ inv_fprintf_int(FILE *restrict out, const char *restrict expr,
         va_end(ap);
     }
 
-	return cnt < 0? 0: cnt;
+    return cnt < 0? 0: cnt;
 }
 
 /* -------------------------------------------------------------------------
