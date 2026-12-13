@@ -119,15 +119,16 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
 }
 
 MODULES: dict[str, str] = {
-    "check": "AI review pipeline: chunk size, model, prompt budget",
-    "fix": "AI fix pipeline: prompt budget, diff limit, default count",
-    "db": "Database: schema, migrations, queries",
-    "llm": "LM Studio endpoint and model selection",
-    "common": "Shared constants, regexes, parser, lock",
-    "report": "Report header formatting",
-    "track": "Tracker related params",
-    "stats": "Common statistics info",
-    "test": "Self-test machine: isolation paths (templates, {run} substituted)",
+    "check"     : "AI review pipeline: chunk size, model, prompt budget",
+    "fix"       : "AI fix pipeline: prompt budget, diff limit, default count",
+    "db"        : "Database: schema, migrations, queries",
+    "llm"       : "LM Studio endpoint and model selection",
+    "common"    : "Shared constants, regexes, parser, lock",
+    "report"    : "Report header formatting",
+    "track"     : "Tracker related params",
+    "stats"     : "Common statistics info",
+    "test"      : "Self-test machine: isolation paths (templates, {run} substituted)",
+    "ast"       : "AST-tree parser"
 }
 
 # ─── Statuses ────────────────────────────────────────────────────────
