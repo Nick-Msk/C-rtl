@@ -121,16 +121,20 @@ def attach(root_str: str, name: str = "") -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     
     # Carry DDL + config from main DB
-    with db.use_db(db.main_db_path()):
-        carried = db_propagation.carry_to(db_path)
+    db.point_at_lock()   # re-read DB_PATH -> check-<name>.db
+    db_path = db.DB_PATH
+    fresh = not db_path.is_file()
+    if fresh:
+        db.seed_defaults()
+        carried: dict[str, int] = {}
+    else:
+        db.seed_defaults()  # seed the project db itself first
+        carried = db_propagation.carry_config_from(db.main_db_path())
+        db_propagation.carry_ddls(db.main_db_path())
     
     # Insert projpaths row (name is NOT NULL, no default)
     with db.use_db(db_path):
         db.set_project_paths([str(root)], name)
-        refresh(name)
-    
-    # Refresh inventory
-    with db.use_db(db_path):
         refresh(name)
     
     print(f"[ai-proj] attached {name}: root={root} db={db_path} lock={lock.name}",
