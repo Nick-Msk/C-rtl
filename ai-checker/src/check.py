@@ -232,23 +232,15 @@ def _build_ctx(name: str, args, model: str, state: dict) -> dict:
 def _stream_unit(args, unit, i: int, 
                  n: int, 
                  ctx: dict, 
-                 state: dict,
-                 raw_dir: Path | None = None) -> str:
+                 state: dict) -> str:
     """Send one unit, echo the stream live, record duration + usage.
     Returns the raw response text; the engine decides how it lands in
     the report body (render)."""
 
+    # Dump raw prompt BEFORE the network call so a crash still leaves it on disk
     user = ctx["engine"].prompt(unit)
     if ctx.get("raw_dir") is not None:
-        fileutils.rawlog_write(ctx["raw_dir"], i, user)
-
-    # Dump raw prompt BEFORE the network call so a crash still leaves it on disk
-    if raw_dir is not None:
-        try:
-            (raw_dir / f"chunk_{i}.raw").write_text(user, encoding="utf-8")
-        except OSError as exc:
-            print(f"[ai-checker] warn: cannot write raw chunk {i}: {exc}",
-                  file=sys.stderr)
+        fileutils.rawlog_write(ctx["raw_dir"], ctx["rawlog_prefix"], i, user)
 
     chars, lines = measure(state["system_prompt"], user)
     ctx["usage"]["chars"] += chars
@@ -404,8 +396,10 @@ def _process_project(name,
     ctx["engine"] = eng
 
     # Rawlog setup: dump raw user prompts to reports/<proj>/rawdata/
-    ctx["raw_dir"] = (fileutils.rawlog_prepare(ctx["sub"])
-                      if state["rawlog"] else None)
+    prefix = getattr(eng, "rawlog_prefix", state["engine"])
+    ctx["rawlog_prefix"] = prefix
+    ctx["raw_dir"] = (fileutils.rawlog_prepare(ctx["sub"], prefix)
+                    if state["rawlog"] else None)
 
     try:
         units = eng.units(files)

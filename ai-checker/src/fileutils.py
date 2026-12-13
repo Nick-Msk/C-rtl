@@ -200,22 +200,23 @@ def clear_files(directory: Path, pattern: str) -> int:
 
 # ─── Raw chunk dumps (check.rawlog) ──────────────────────────────────
 
-def rawlog_prepare(sub: Path) -> Path:
-    """reports/<proj>/rawdata: create it and drop chunk_*.raw left by
-    previous runs, so the dir always mirrors exactly the current run."""
+def rawlog_prepare(sub: Path, prefix: str) -> Path:
+    """reports/<proj>/rawdata: create it and drop <prefix>_*.raw left by
+    previous runs of the SAME engine. Other engines' dumps stay, so a
+    chunk prompt and an AST prompt can be diffed side by side."""
     d = prepare_dir(sub / "rawdata")
-    removed = clear_files(d, "chunk_*.raw")
+    removed = clear_files(d, f"{prefix}_*.raw")
     if removed:
-        print(f"[ai-checker] rawlog: cleared {removed} old chunk(s) "
-              f"in {d}", file=sys.stderr)
+        print(f"[ai-checker] rawlog: cleared {removed} old {prefix} "
+              f"dump(s) in {d}", file=sys.stderr)
     return d
 
 
-def rawlog_write(raw_dir: Path, i: int, text: str) -> None:
-    """Dump one raw user prompt as chunk_<i>.raw. Loud on failure:
+def rawlog_write(raw_dir: Path, prefix: str, i: int, text: str) -> None:
+    """Dump one raw user prompt as <prefix>_<i>.raw. Loud on failure:
     a missing dump is a diagnostic loss, not a run failure."""
     try:
-        (raw_dir / f"chunk_{i}.raw").write_text(text, encoding="utf-8")
+        (raw_dir / f"{prefix}_{i}.raw").write_text(text, encoding="utf-8")
     except OSError as exc:
-        print(f"[ai-checker] warn: cannot write raw chunk {i}: {exc}",
+        print(f"[ai-checker] warn: cannot write raw {prefix} dump {i}: {exc}",
               file=sys.stderr)

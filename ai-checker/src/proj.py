@@ -11,7 +11,7 @@ from pathlib import Path
 
 import db
 import db_propagation
-from common import _LOCK_CUR, AI_ROOT, attachments
+from common import _LOCK_CUR, RUNS_ROOT, attachments
 
 
 def _classify(rel: Path, ext_map: dict[str, str], name_map: dict[str, str],
@@ -95,43 +95,50 @@ def list_modules() -> None:
         print(m["name"])
 
 
-def attach(root: str | Path, name: str = "") -> None:
-    raw = str(root).strip()
-    if not raw:
-        sys.exit("[ai-proj] usage: make ai-proj-attach PROJPATH=<dir> [NAME=<name>]")
-    root = Path(raw).expanduser().resolve()
+def attach(root_str: str, name: str = "") -> None:
+    """Attach a project: create lock + DB + seed. NAME is required;
+    if omitted, extracted from the last path component (basename)."""
+    root = Path(root_str).resolve()
     if not root.is_dir():
-        sys.exit(f"[ai-proj] not a directory: {root}")
-    name = (name or root.name).strip()
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
-        sys.exit(f"[ai-proj] bad project name {name!r} (from {root}); "
-                 f"pass NAME=<identifier>")
-    path = db.project_db_path(name)
-    with db.use_db(path):
-        with db.connect():
-            pass                      # first touch: schema + all seeds
-        ddl = db_propagation.carry_ddls(db.main_db_path())
-        if any(ddl.values()):
-            print("[ai-proj] carried ddl: "
-                  + ", ".join(f"{k}={v}" for k, v in sorted(ddl.items()) if v))
-        carried = db_propagation.carry_config_from(db.main_db_path())
-        db.set_project_paths([str(root)])
-    for lf in AI_ROOT.glob("lock.*"):  # exactly ONE current project
-        lf.unlink()
-
-    _set_current(name)                      # demote whoever was current
-    plain = db._RUNS / f"lock.{name}"
-    cur = db._RUNS / f"{_LOCK_CUR}{name}"
-    if plain.exists():
-        plain.rename(cur)
-    cur.write_text(str(root) + "\n")
-    print(f"[ai-proj] attached {name}: root={root} "
-          f"db={db.project_db_path(name)} lock={cur.name}")
-
+        sys.exit(f"ERROR: {root} is not a directory")
+    
+    # Auto-extract name if not provided
+    if not name:
+        name = root.name
+        if not name:
+            sys.exit("ERROR: NAME required (could not extract from path)")
+        print(f"[ai-proj] auto-derived name: {name}", file=sys.stderr)
+    
+    # Validate name: alphanumeric + dash/underscore, no dots/slashes
+    if not re.match(r"^[A-Za-z0-9_-]+$", name):
+        sys.exit(f"ERROR: invalid project name {name!r} "
+                 f"(alphanumeric, dash, underscore only)")
+    
+    lock = RUNS_ROOT / f"lock.current.{name}"
+    lock.write_text(str(root) + "\n")
+    
+    db_path = db.project_db_path(name)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    
+    # Carry DDL + config from main DB
+    with db.use_db(db.main_db_path()):
+        carried = db_propagation.carry_to(db_path)
+    
+    # Insert projpaths row (name is NOT NULL, no default)
+    with db.use_db(db_path), db.connect() as con:
+        con.execute("INSERT OR IGNORE INTO projpaths (path, name, dt) "
+                    "VALUES (?, ?, ?)",
+                    (str(root), name, db._now_iso()))
+    
+    # Refresh inventory
+    with db.use_db(db_path):
+        refresh(name)
+    
+    print(f"[ai-proj] attached {name}: root={root} db={db_path} lock={lock.name}",
+          file=sys.stderr)
     if carried:
-        print("[ai-proj] carried from check.db: "
-              + ", ".join(f"{k}={v}" for k, v in sorted(carried.items())))
-    refresh(name)
+        print(f"[ai-proj] carried from {db.main_db_path().name}: {carried}",
+              file=sys.stderr)
 
 
 def _set_current(name: str) -> None:

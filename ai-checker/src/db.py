@@ -2098,14 +2098,18 @@ def proj_excludes() -> tuple[set[str], set[str]]:
             {r["name"] for r in rows if r["isfile"]})
 
 
-def set_project_paths(paths: list[str]) -> None:
-    """Replace the scan roots of the CURRENT db."""
+def set_project_paths(paths: list[str], name: str = "") -> None:
+    """Replace the scan roots of the CURRENT db. projpaths.name is
+    NOT NULL with no DEFAULT: fall back to the root's basename."""
+    
     now = _now_iso()
     with connect() as con:
         con.execute("DELETE FROM projpaths")
         for p in paths:
-            con.execute("INSERT OR IGNORE INTO projpaths (path, dt) "
-                        "VALUES (?, ?)", (str(Path(p).resolve()), now))
+            root = Path(p).resolve()
+            con.execute("INSERT OR IGNORE INTO projpaths (path, name, dt) "
+                        "VALUES (?, ?, ?)",
+                        (str(root), name or root.name, now))
 
 
 def proj_modules(include_deleted: bool = False) -> list[dict]:

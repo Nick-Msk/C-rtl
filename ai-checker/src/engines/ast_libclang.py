@@ -17,6 +17,7 @@ META = {"descr": "libclang AST: per-function units with a precise "
 
 
 class Engine:
+    rawlog_prefix = "ast"        # ast_1.raw, ast_2.raw, …
     def __init__(self, ctx: base.RunContext):
         try:
             from clang import cindex

@@ -339,7 +339,7 @@ CREATE TABLE IF NOT EXISTS projfiletypes (
 
 CREATE TABLE IF NOT EXISTS projpaths (
     path        TEXT PRIMARY KEY,
-    name        TEXT NOT NULL DEFAULT '.',
+    name        TEXT NOT NULL,
     dt          TEXT NOT NULL
 );
 

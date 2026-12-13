@@ -64,10 +64,12 @@ define require_actor
 endef
 
 ai-check:  ## AI review of all projects (LM Studio)
-	@$(AI_RUN) src/check.py --all $(AI_CHECK_REFRESH) $(AI_CHECK_EXTRA)
+	@$(AI_RUN) src/check.py --all $(AI_CHECK_REFRESH) \
+		$(if $(ENGINE),--engine $(ENGINE),) $(AI_CHECK_EXTRA)
 
 ai-check-%:  ## AI review of one project
-	@$(AI_RUN) src/check.py --project $* $(AI_CHECK_REFRESH) $(AI_CHECK_EXTRA)
+	@$(AI_RUN) src/check.py --project $* $(AI_CHECK_REFRESH) \
+	  $(if $(ENGINE),--engine $(ENGINE),) $(AI_CHECK_EXTRA)
 
 ai-check-notest:  ## AI review, skip test/ dirs
 	@$(AI_RUN) src/check.py --all --exclude-dir=test $(AI_CHECK_EXTRA)
@@ -250,8 +252,8 @@ ai-show-failed-%:    ## failed findings: full reason + next step
 	@$(AI_RUN) src/show.py --project $* --status failed
 
 # Project management: separate DB per project, lock file for current
-ai-proj-attach:  ## attach a project from ANY path: PROJPATH=<dir> [NAME=<name>]
-	@$(AI_RUN) src/proj.py attach "$(PROJPATH)" $(NAME)
+ai-proj-attach:  ## attach a project: PROJPATH=<dir> [NAME=<name>] (auto if omitted)
+	@$(AI_RUN) src/proj.py attach "$(PROJPATH)" $(if $(NAME),"$(NAME)",)
 
 ai-proj-refresh:   ## re-scan project paths -> projfiles
 	@$(AI_RUN) src/proj.py refresh
