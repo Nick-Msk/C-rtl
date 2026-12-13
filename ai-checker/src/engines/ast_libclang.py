@@ -4,7 +4,10 @@ loud chunk fallback for files libclang cannot parse."""
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
+
+from clang.cindex import Diagnostic, TranslationUnit, TranslationUnitLoadError
 
 import db
 from common import HEADER_EXTS, lang_of
@@ -34,12 +37,48 @@ class Engine:
 
     # ── indexing ────────────────────────────────────────────────────
     def _flags(self, files):
+        """Build clang flags from ast_projparams for the current project root."""
         p = db.ast_params(db.projpath_name_for(self.ctx.root))
-        flags = ["-std=" + (p.get("std") or "c11")]
-        flags += ["-I" + d for d in (p.get("include_dirs") or "").split() if d]
-        flags += ["-D" + d for d in (p.get("defines") or "").split() if d]
-        flags += (p.get("extra_flags") or "").split()
+        flags = []
+        
+        # Standard
+        if p.get("std"):
+            flags.append(f"-std={p['std']}")
+        else:
+            flags.append("-std=c11")
+        
+        # Include directories
+        for d in (p.get("include_dirs") or "").split():
+            if d:
+                flags.append(f"-I{d}")
+        
+        # Defines
+        for d in (p.get("defines") or "").split():
+            if d:
+                flags.append(f"-D{d}")
+        
+        # Extra flags
+        for f in (p.get("extra_flags") or "").split():
+            if f:
+                flags.append(f)
+        
         return flags
+
+    def _supports_c23(self) -> bool:
+        """Check if the bundled libclang supports C23 features."""
+        try:
+            from clang import cindex
+            # Try parsing a minimal C23 feature (e.g., typeof)
+            test_code = b"typeof(42) x = 0;"
+            tu = cindex.Index.create().parse(
+                "test.c",
+                args=["-x", "c", "-std=c2x"],
+                unsaved_files=[(cindex.UnsavedFile("test.c", test_code))],
+                options=cindex.TranslationUnit.PARSE_INCOMPLETE
+            )
+            return not any(d.severity >= Diagnostic.Error for d in tu.diagnostics)
+        except Exception:  # noqa: BLE001
+            return False
 
     def _text(self, c) -> str:
         e = c.extent
@@ -57,17 +96,70 @@ class Engine:
                 f"```{lang_of(Path(e.start.file.name))}\n{self._text(c)}\n```\n")
 
 
-    def _parse(self, path: Path, flags: list[str]):
-        tu = self.idx.parse(str(path), args=flags,
-                            options=self.cx.TranslationUnit
-                            .PARSE_DETAILED_PROCESSING_RECORD
-                            | self.cx.TranslationUnit.PARSE_INCOMPLETE)
-        diags = list(tu.diagnostics)
-        self.stat["diag_errors"] += sum(
-            1 for d in diags if d.severity >= self.cx.Diagnostic.Error)
-        if any(d.severity >= self.cx.Diagnostic.Fatal for d in diags):
+    def _parse(self, path: Path, flags: list[str]) -> TranslationUnit | None:
+        """Parse one file; return TranslationUnit or None on fatal error.
+        Saves full diagnostic to reports/<proj>/ast-error/<timestamp>_<filename>.txt
+        and prints summary to stderr."""
+        
+        try:
+            tu = self.idx.parse(str(path), args=flags,
+                                options=self.cx.TranslationUnit
+                                .PARSE_DETAILED_PROCESSING_RECORD
+                                | self.cx.TranslationUnit.PARSE_INCOMPLETE)
+            # Check for fatal errors
+            fatal = [d for d in tu.diagnostics 
+                    if d.severity >= self.cx.Diagnostic.Fatal]
+            if fatal:
+                self._save_error(path, flags, tu.diagnostics, "fatal")
+                return None
+            
+            # Count non-fatal errors for stats
+            errors = [d for d in tu.diagnostics 
+                    if d.severity >= self.cx.Diagnostic.Error]
+            if errors:
+                self.stat["diag_errors"] += len(errors)
+            
+            return tu
+            
+        except TranslationUnitLoadError as exc:
+            self._save_error(path, flags, [], str(exc))
             return None
-        return tu
+        except Exception as exc:  # noqa: BLE001 — libclang may throw anything
+            self._save_error(path, flags, [], f"unexpected: {exc}")
+            return None
+
+    def _save_error(self, path: Path, flags: list[str], 
+                    diagnostics, reason: str) -> None:
+        """Save full diagnostic to reports/<proj>/ast-error/<timestamp>_<filename>.txt"""
+        
+        from datetime import datetime
+        
+        err_dir = self.ctx.out_root / self.ctx.project / "ast-error"
+        err_dir.mkdir(parents=True, exist_ok=True)
+        
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        err_file = err_dir / f"{ts}_{path.name}.txt"
+        
+        with open(err_file, "w", encoding="utf-8") as f:
+            f.write(f"File: {path}\n")
+            f.write(f"Reason: {reason}\n")
+            f.write(f"Flags: {' '.join(flags)}\n\n")
+            
+            if diagnostics:
+                f.write("=== Diagnostics ===\n")
+                for d in diagnostics:
+                    sev = ("Ignored", "Note", "Warning", "Error", "Fatal")[d.severity]
+                    f.write(f"\n[{sev}] {d.spelling}\n")
+                    f.write(f"Location: {d.location.file}:{d.location.line}:{d.location.column}\n")
+                    if d.children:
+                          f.writelines(f"  -> {child.spelling}\n"
+                                       for child in d.children)
+            else:
+                f.write(f"Error: {reason}\n")
+        
+        # Print summary to stderr
+        print(f"[ast] {path.name}: FAILED ({reason}), saved to {err_file}", 
+            file=sys.stderr)
 
     def _here(self, c, path: Path) -> bool:
         return bool(c.location.file) and \
