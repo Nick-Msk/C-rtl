@@ -443,8 +443,11 @@ def _heal_empty_report(report_id: int, runid: int | None,
               f"+{added} issue(s) (runid={runid})", file=sys.stderr)
 
 
-def _insert_issues(con, report_id: int, runid: int,
-                   findings: list[dict], now: str) -> int:
+def _insert_issues(con, report_id: int, 
+                   runid: int,
+                   findings: list[dict], 
+                   now: str,
+                   engine: str = "chunk") -> int:
     inserted = skipped = 0
     for f in findings:
         fid = f.get("id", "")
@@ -459,10 +462,11 @@ def _insert_issues(con, report_id: int, runid: int,
             con.execute(
                 "INSERT INTO issue "
                 "(report_id, runid, finding_id, chunk_id, local_id, "
-                " section, title, text, status, dt) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " section, title, text, status, engine, symbol, dt) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (report_id, runid or 0, fid, chunk_id, local_id,
-                 f["section"], title, f["text"], STATUS_ADDED, now))
+                 f["section"], title, f["text"], STATUS_ADDED,
+                 engine, f.get("symbol"), now))
             inserted += 1
         except sqlite3.IntegrityError:
             skipped += 1
@@ -477,7 +481,8 @@ def ingest_report(*, project: str, report_path: Path, model: str,
                   findings: list[dict],
                   runid: int | None = None,
                   baseline_branch: str | None = None,
-                  excluded_dirs: str = "") -> None:
+                  excluded_dirs: str = "",
+                  engine: str = "chunk") -> None:
     """Insert base_commit, report and all findings with default status.
 
     Idempotent w.r.t. report.path: if a report with the same path was
@@ -508,7 +513,12 @@ def ingest_report(*, project: str, report_path: Path, model: str,
              runid, baseline_branch, now, excluded_dirs))
         report_id = cur.lastrowid
 
-        _inserted = _insert_issues(con, report_id, runid, findings, now)
+        _inserted = _insert_issues(con, 
+                                   report_id, 
+                                   runid, 
+                                   findings, 
+                                   now,
+                                   engine)
 
 def _key_for(finding) -> tuple[str, int, int]:
     """Return (fid_text, chunk_id, local_id) from a finding dict or str."""
@@ -986,6 +996,7 @@ def _seed_all(con: sqlite3.Connection) -> None:
     _seed_tracker_labels(con)
     _seed_tracker_milestones(con)
     _seed_modules(con)
+    _seed_engines(con)
     _seed_params(con)
     _seed_prompt_levels(con)
     _seed_prompt_files(con)
@@ -993,7 +1004,6 @@ def _seed_all(con: sqlite3.Connection) -> None:
     _seed_projmodules_default(con)
     _seed_projfiletypes(con)
     _seed_projdefexclude(con)
-    _seed_engines(con)
     import db_status
     db_status.seed(con)
 

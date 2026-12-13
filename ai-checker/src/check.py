@@ -313,12 +313,17 @@ def _ingest_and_write(ctx: dict,
             print(f"[ai-checker] warn: parse_findings returned 0 findings, "
                 f"but body is {len(body_text)} chars; raw saved to {raw_path.name}",
                 file=sys.stderr)
-        db.ingest_report(project=ctx["name"], report_path=ctx["report"],
-                         model=ctx["model"], kind=kind,
-                         started=ctx["started"], duration_s=total_dur,
-                         findings=findings, runid=runid,
+        db.ingest_report(project=ctx["name"], 
+                         report_path=ctx["report"],
+                         model=ctx["model"], 
+                         kind=kind,
+                         started=ctx["started"], 
+                         duration_s=total_dur,
+                         findings=findings, 
+                         runid=runid,
                          baseline_branch=ctx["baseline_branch"],
-                         excluded_dirs=",".join(sorted(set(args.exclude_dir))))
+                         excluded_dirs=",".join(sorted(set(args.exclude_dir))),
+                         engine=state["engine"])
         print(f"[ai-checker] db: ingested {len(findings)} issue(s)",
               file=sys.stderr)
     except Exception as exc:  # noqa: BLE001

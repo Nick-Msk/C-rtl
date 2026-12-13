@@ -64,6 +64,9 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("check", "prompt_lang")        : "ru",
     ("check", "engine")             : "chunk",
     ("check", "rawlog")             : 0,           # 1 = dump raw user prompts to reports/<proj>/rawdata/chunk_N.raw
+    ("ast", "std")                  : "c11",
+    ("ast", "extra_flags")          : "",
+    ("ast", "fallback")             : True,
     ("fix", "max_source_chars")     : 100_000,
     ("fix", "default_limit")        : 50,
     ("fix", "max_diff_lines")       : 20,
