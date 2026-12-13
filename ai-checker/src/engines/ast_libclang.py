@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 import db
-from common import HEADER_EXTS
+from common import HEADER_EXTS, lang_of
 
 from . import base, chunk
 
@@ -45,7 +45,16 @@ class Engine:
         p = Path(e.start.file.name).resolve()
         if p not in self._src:
             self._src[p] = p.read_text(encoding="utf-8", errors="replace")
-        return self._src[p][e.start.offset:e.end.offset]
+        body = self._src[p][e.start.offset:e.end.offset]
+        doc = c.raw_comment or ""          # doxygen; extent его НЕ содержит
+        return (doc + "\n" + body) if doc else body
+
+    def _block(self, c) -> str:
+        e = c.extent
+        rel = Path(e.start.file.name).resolve().relative_to(self.ctx.root)
+        return (f"### File: {rel} (lines {e.start.line}-{e.end.line})\n"
+                f"```{lang_of(Path(e.start.file.name))}\n{self._text(c)}\n```\n")
+
 
     def _parse(self, path: Path, flags: list[str]):
         tu = self.idx.parse(str(path), args=flags,
@@ -72,95 +81,115 @@ class Engine:
                 self._names.add(c.spelling)
         return out
 
-    def _decls(self, tu, path: Path, into: dict[str, str]) -> None:
+    def _decls(self, tu, path: Path) -> None:
         kinds = (self.cx.CursorKind.STRUCT_DECL, self.cx.CursorKind.UNION_DECL,
                  self.cx.CursorKind.ENUM_DECL, self.cx.CursorKind.TYPEDEF_DECL,
                  self.cx.CursorKind.VAR_DECL, self.cx.CursorKind.FUNCTION_DECL,
                  self.cx.CursorKind.MACRO_DEFINITION)
         for c in tu.cursor.get_children():
             if self._here(c, path) and c.kind in kinds:
-                into[c.get_usr()] = self._text(c)
+                u = c.get_usr()
+                self._by_usr[u] = c
+                self._decl_text[u] = self._text(c)
 
-    def _emit(self, units: list, f: Path, hint: str,
-              decls: dict[str, str], refs: set[str],
-              payload_parts: list[str]) -> None:
+    def _refs(self, c) -> set[str]:
+        kinds = (self.cx.CursorKind.TYPE_REF, self.cx.CursorKind.DECL_REF_EXPR,
+                 self.cx.CursorKind.MEMBER_REF_EXPR, self.cx.CursorKind.CALL_EXPR,
+                 self.cx.CursorKind.MACRO_EXPANSION)
+        return {r.referenced.get_usr() for r in c.walk_preorder()
+                if r.kind in kinds and r.referenced is not None}
+
+    def _slice(self, fn) -> tuple[set[str], str]:
+        """(referenced USRs, payload block) for ONE function.
+        Types/macros recurse transitively; a callee contributes its
+        PROTOTYPE only — walking its body would inline the project."""
+        usrs: set[str] = set()
+        stack = list(self._refs(fn))
+        while stack:
+            u = stack.pop()
+            if u in usrs or u not in self._by_usr:
+                continue
+            usrs.add(u)
+            d = self._by_usr[u]
+            if d.kind != self.cx.CursorKind.FUNCTION_DECL:
+                stack.extend(self._refs(d))
+        own = fn.canonical
+        if own is not None and not own.is_definition():
+            usrs.add(own.get_usr())          # свой контракт из .h
+        return usrs, self._block(fn)
+
+    def _context(self, usrs: set[str]) -> str:
+        parts = []
+        for u in sorted(usrs):
+            d = self._by_usr.get(u)
+            if d is None:
+                continue
+            if d.kind == self.cx.CursorKind.FUNCTION_DECL and d.is_definition():
+                d = d.canonical or d         # прототип, не тело
+            parts.append(self._text(d))
+        return "\n\n".join(parts)
+
+    def _emit(self, units, f: Path, 
+              hint: str,
+              usrs: set[str], 
+              blocks: list[str]) -> None:
         """Close one packed group of functions into a Unit."""
-        if not payload_parts:
+        if not blocks:
             return
-        context = hint + "\n\n".join(
-            decls[u] for u in sorted(refs) if u in decls)
-        payload = "\n\n".join(payload_parts)
-        units.append(base.Unit(uid=f"{f.name}#{len(units) + 1}",
-                               files=(f,), context=context, payload=payload))
+        context = hint + self._context(usrs)
+        payload = "\n\n".join(blocks)
+        units.append(base.Unit(uid=f"{f.name}#{len(units) + 1}", files=(f,),
+                               context=context, payload=payload))
         self.stat["context_chars"] += len(context)
         self.stat["payload_chars"] += len(payload)
 
-    def _refs(self, fn) -> set[str]:
-        refs = set()
-        kinds = (self.cx.CursorKind.TYPE_REF, self.cx.CursorKind.DECL_REF_EXPR,
-                 self.cx.CursorKind.MEMBER_REF_EXPR, self.cx.CursorKind.CALL_EXPR)
-        for c in fn.walk_preorder():
-            if c.kind in kinds and c.referenced is not None:
-                refs.add(c.referenced.get_usr())
-        return refs
-
     # ── planning ────────────────────────────────────────────────────
     def units(self, files: list[Path]) -> list[base.Unit]:
+
         ctx = self.ctx
         flags = self._flags(files)
-        decls: dict[str, str] = {}
         per_file: dict[Path, list] = {}
+        scope: dict[Path, list[str]] = {}
         fallback: list[Path] = []
         for f in files:
             tu = self._parse(f, flags)
             if tu is None:
-                fallback.append(f)
-                continue
-            self._decls(tu, f, decls)
+                fallback.append(f); continue
+            self._decls(tu, f)
             fns = self._functions(tu, f)
             if not fns and f.suffix.lower() not in HEADER_EXTS:
-                fallback.append(f)
-                continue
+                fallback.append(f); continue
             per_file[f] = fns
             self.stat["files_parsed"] += 1
+            if f.suffix.lower() not in HEADER_EXTS:
+                scope[f] = [self._text(c) for c in tu.cursor.get_children()
+                            if self._here(c, f) and c.kind in
+                            (self.cx.CursorKind.VAR_DECL,
+                             self.cx.CursorKind.MACRO_DEFINITION)]
 
-        hint = base.suppression_hint(ctx.project, 
-                                     enabled=ctx.carry_hint,
+        hint = base.suppression_hint(ctx.project, enabled=ctx.carry_hint,
                                      lang=ctx.lang)
         units: list[base.Unit] = []
         for f, fns in per_file.items():
-            payload_parts: list[str] = []
-            refs: set[str] = set()
+            blocks: list[str] = []
+            usrs: set[str] = set()
             size = len(hint)
             for fn in fns:
-                txt, r = self._text(fn), self._refs(fn)
-                add = len(txt) + sum(len(decls.get(u, "")) for u in r - refs)
-                if payload_parts and size + add > ctx.budget:
-                    self._emit(units, f, hint, decls, refs, payload_parts)
-                    payload_parts, refs, size = [], set(), len(hint)
-                payload_parts.append(txt)
-                refs |= r
+                refs, block = self._slice(fn)          # ← вот вызов
+                add = len(block) + sum(len(self._decl_text.get(u, ""))
+                                       for u in refs - usrs)
+                if blocks and size + add > ctx.budget:
+                    self._emit(units, f, hint, usrs, blocks)
+                    blocks, usrs, size = [], set(), len(hint)
+                blocks.append(block)
+                usrs |= refs
                 size += add
-            self._emit(units, f, hint, decls, refs, payload_parts)
+            self._emit(units, f, hint, usrs, blocks)
 
         # file-scope units: non-function top-level decls of each source file
-        for f in per_file:
-            if f.suffix.lower() in HEADER_EXTS:
-                continue
-            tu = self._parse(f, flags)
-            if tu is None:
-                continue
-            parts = [self._text(c) for c in tu.cursor.get_children()
-                     if self._here(c, f)
-                     and c.kind in (self.cx.CursorKind.VAR_DECL,
-                                    self.cx.CursorKind.MACRO_DEFINITION)]
+        for f, parts in scope.items():
             if parts:
-                payload = "\n\n".join(parts)
-                units.append(base.Unit(uid=f"{f.name}:file-scope",
-                                       files=(f,), context=hint,
-                                       payload=payload))
-                self.stat["context_chars"] += len(hint)
-                self.stat["payload_chars"] += len(payload)
+                self._emit(units, f, hint, set(), parts)
 
         if fallback:
             self.stat["files_fallback"] = len(fallback)
@@ -178,8 +207,8 @@ class Engine:
 
     def prompt(self, unit: base.Unit) -> str:
         body = (unit.context + "\n" + unit.payload) if unit.context else unit.payload
-        return (f"Проект: `{self.ctx.project}`. "
-                f"Проведи ревью исходников ниже.\n" + body)
+        return db.load_prompt("ast", self.ctx.lang,
+                              project=self.ctx.project, body=body)
 
     def render(self, unit: base.Unit, response: str) -> str:
         return response

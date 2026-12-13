@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 import bytag
+import db
 from common import CPP_EXTS, HEADER_EXTS, lang_of
 
 from . import base
@@ -210,8 +211,8 @@ class Engine:
 
     def prompt(self, unit: base.Unit) -> str:
         body = (unit.context + "\n" + unit.payload) if unit.context else unit.payload
-        return (f"Проект: `{self.ctx.project}`. "
-                f"Проведи ревью исходников ниже.\n" + body)
+        return db.load_prompt("chunk", self.ctx.lang,
+                              project=self.ctx.project, body=body)
 
     def render(self, unit: base.Unit, response: str) -> str:
         return response          # verbatim stream, exactly as before

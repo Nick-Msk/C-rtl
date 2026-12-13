@@ -272,10 +272,14 @@ TRACKER_MILESTONES: dict[tuple[str, str], str] = {
 
 # ─── Prompt files ────────────────────────────────────────────────────
 PROMPT_FILES_META: dict[tuple[str, str], tuple[str, str]] = {
-    ("check", "ru"): ("prompt_check.ru", "ai-check system prompt"),
-    ("check", "en"): ("prompt_check.en", "ai-check system prompt"),
-    ("check_suppress", "ru"): ("prompt_check_suppress.ru", "suppression hint template"),
-    ("check_suppress", "en"): ("prompt_check_suppress.en", "suppression hint template"),
+    ("check", "ru")             : ("prompt_check.ru", "ai-check system prompt"),
+    ("check", "en")             : ("prompt_check.en", "ai-check system prompt"),
+    ("check_suppress", "ru")    : ("prompt_check_suppress.ru", "suppression hint template"),
+    ("check_suppress", "en")    : ("prompt_check_suppress.en", "suppression hint template"),
+    ("ast",   "ru")             : ("ast/user.ru",   "ast engine: user-message wrapper"),
+    ("ast",   "en")             : ("ast/user.en",   "ast engine: user-message wrapper"),
+    ("chunk", "ru")             : ("chunk/user.ru", "chunk engine: user-message wrapper"),
+    ("chunk", "en")             : ("chunk/user.en", "chunk engine: user-message wrapper"),
 }
 
 # ─── Project structure ───────────────────────────────────────────────
