@@ -100,11 +100,14 @@ bool inv_ptr_bool(FILE *out, const void *res, const void *val);
  * Both arguments must have compatible types; the dispatcher looks at @p a .
  */
 #define inv_any_bool(out, a, b) _Generic((a),     \
+    _Bool:              inv_int_bool,             \
     char:               inv_char_bool,            \
+    short:              inv_int_bool,             \
     int:                inv_int_bool,             \
     long:               inv_long_bool,            \
     long long:          inv_long_bool,            \
     unsigned:           inv_uint_bool,            \
+    unsigned short:     inv_uint_bool,            \
     unsigned long:      inv_ulong_bool,           \
     unsigned long long: inv_ulonglong_bool,       \
     float:              inv_double_bool,          \
