@@ -8,6 +8,7 @@ from pathlib import Path
 
 import db
 from common import HEADER_EXTS
+
 from . import base, chunk
 
 META = {"descr": "libclang AST: per-function units with a precise "
@@ -31,16 +32,12 @@ class Engine:
                      "context_chars": 0, "payload_chars": 0}
 
     # ── indexing ────────────────────────────────────────────────────
-    def _flags(self, files: list[Path]) -> list[str]:
-        inc = {self.ctx.root}
-        for f in files:
-            inc.add(f.parent)
-            inc.add(f.parent.parent / "include")
-        for m in db.proj_modules():
-            inc.add(self.ctx.root / m["relativepath"] / "include")
-        flags = [f"-I{p}" for p in sorted(inc) if p.is_dir()]
-        flags.append("-std=" + str(db.get_param("ast", "std", "c11")))
-        flags += str(db.get_param("ast", "extra_flags", "")).split()
+    def _flags(self, files):
+        p = db.ast_params(db.projpath_name_for(self.ctx.root))
+        flags = ["-std=" + (p.get("std") or "c11")]
+        flags += ["-I" + d for d in (p.get("include_dirs") or "").split() if d]
+        flags += ["-D" + d for d in (p.get("defines") or "").split() if d]
+        flags += (p.get("extra_flags") or "").split()
         return flags
 
     def _text(self, c) -> str:
@@ -84,6 +81,20 @@ class Engine:
             if self._here(c, path) and c.kind in kinds:
                 into[c.get_usr()] = self._text(c)
 
+    def _emit(self, units: list, f: Path, hint: str,
+              decls: dict[str, str], refs: set[str],
+              payload_parts: list[str]) -> None:
+        """Close one packed group of functions into a Unit."""
+        if not payload_parts:
+            return
+        context = hint + "\n\n".join(
+            decls[u] for u in sorted(refs) if u in decls)
+        payload = "\n\n".join(payload_parts)
+        units.append(base.Unit(uid=f"{f.name}#{len(units) + 1}",
+                               files=(f,), context=context, payload=payload))
+        self.stat["context_chars"] += len(context)
+        self.stat["payload_chars"] += len(payload)
+
     def _refs(self, fn) -> set[str]:
         refs = set()
         kinds = (self.cx.CursorKind.TYPE_REF, self.cx.CursorKind.DECL_REF_EXPR,
@@ -113,40 +124,25 @@ class Engine:
             per_file[f] = fns
             self.stat["files_parsed"] += 1
 
-        hint = base.suppression_hint(ctx.project, enabled=ctx.carry_hint,
+        hint = base.suppression_hint(ctx.project, 
+                                     enabled=ctx.carry_hint,
                                      lang=ctx.lang)
         units: list[base.Unit] = []
         for f, fns in per_file.items():
             payload_parts: list[str] = []
             refs: set[str] = set()
             size = len(hint)
-
-            def flush() -> None:
-                nonlocal payload_parts, refs, size
-                if not payload_parts:
-                    return
-                context = hint + "\n\n".join(
-                    decls[u] for u in sorted(refs) if u in decls)
-                payload = "\n\n".join(payload_parts)
-                units.append(base.Unit(uid=f"{f.name}#{len(units) + 1}",
-                                       files=(f,), context=context,
-                                       payload=payload))
-                self.stat["context_chars"] += len(context)
-                self.stat["payload_chars"] += len(payload)
-                payload_parts, refs, size = [], set(), len(hint)
-
             for fn in fns:
                 txt, r = self._text(fn), self._refs(fn)
                 add = len(txt) + sum(len(decls.get(u, "")) for u in r - refs)
                 if payload_parts and size + add > ctx.budget:
-                    flush()
+                    self._emit(units, f, hint, decls, refs, payload_parts)
+                    payload_parts, refs, size = [], set(), len(hint)
                 payload_parts.append(txt)
                 refs |= r
                 size += add
-            flush()
-            # file-scope: macros / globals / types defined in this .c
-            scope = [t for u, t in decls.items()
-                     if u.startswith("c:") and False]  # placeholder, see below
+            self._emit(units, f, hint, decls, refs, payload_parts)
+
         # file-scope units: non-function top-level decls of each source file
         for f in per_file:
             if f.suffix.lower() in HEADER_EXTS:
@@ -202,4 +198,3 @@ class Engine:
     def close(self) -> None:
         self.idx = None
         self._src.clear()
-        

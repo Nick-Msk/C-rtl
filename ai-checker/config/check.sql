@@ -338,9 +338,12 @@ CREATE TABLE IF NOT EXISTS projfiletypes (
 );
 
 CREATE TABLE IF NOT EXISTS projpaths (
-    path TEXT PRIMARY KEY,
-    dt   TEXT NOT NULL
+    path        TEXT PRIMARY KEY,
+    name        TEXT NOT NULL DEFAULT '.',
+    dt          TEXT NOT NULL
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_projpaths_name ON projpaths(name);
 
 CREATE TABLE IF NOT EXISTS projmodules (
     name         TEXT PRIMARY KEY,
@@ -381,4 +384,13 @@ CREATE TABLE IF NOT EXISTS data_transfer (
     PRIMARY KEY (tname, colname)
 );
 
+CREATE TABLE IF NOT EXISTS ast_projparams (
+    projname      TEXT NOT NULL REFERENCES projpaths(name) ON DELETE CASCADE,
+    name          TEXT NOT NULL,
+    value         TEXT NOT NULL DEFAULT '',   -- эффективное (можно править)
+    default_value TEXT NOT NULL DEFAULT '',   -- что сказала сборка (refresh)
+    descr         TEXT NOT NULL DEFAULT '',
+    dt            TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (projname, name)
+);
 

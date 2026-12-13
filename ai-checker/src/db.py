@@ -2283,6 +2283,7 @@ def point_at_lock() -> Path:
     DB_PATH = _test_db_path() if _TESTING else _current_project_db()
     return DB_PATH
 
+
 def get_data_transfer() -> list[dict]:
     """All transfer rules; editable in the DB to change carry behavior."""
     with connect() as con:
@@ -2291,3 +2292,21 @@ def get_data_transfer() -> list[dict]:
             "FROM data_transfer ORDER BY tname")]
 
 
+def projpath_name_for(path: Path) -> str:
+    p = Path(path).resolve()
+    with connect() as con:
+        for r in con.execute("SELECT name, path FROM projpaths"):
+            if Path(r["path"]).resolve() == p:
+                return r["name"]
+    return PROJ_MODULE_DEFAULT
+
+
+def ast_params(projname: str) -> dict[str, str]:
+    with connect() as con:
+        return {r["name"]: r["value"] for r in con.execute(
+            "SELECT name, value FROM ast_projparams WHERE projname=?",
+            (projname,))}
+
+
+def ast_param(projname: str, name: str, default: str = "") -> str:
+    return ast_params(projname).get(name, default)

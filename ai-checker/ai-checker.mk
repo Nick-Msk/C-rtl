@@ -50,6 +50,8 @@ AI_TRANS_ARGS = $(if $(ACTOR),--actor "$(ACTOR)",) \
 REFRESH ?=
 AI_CHECK_REFRESH = $(if $(REFRESH),--no-carry,)
 
+AST_CMD ?= make test
+
 SCENARIO ?=
 
 define require_actor
@@ -273,6 +275,11 @@ ai-proj-use:     ## switch current attachment: NAME=<proj> (no re-scan)
 	@$(AI_RUN) src/proj.py use "$(NAME)"
 ai-proj-detach:  ## drop current attachment (or NAME=<proj>); DB preserved
 	@$(AI_RUN) src/proj.py detach $(NAME)
+
+ai-ast-init:   ## capture compile flags from a build command (AST_CMD="make test")
+	@$(AI_RUN) src/astcfg.py init --cmd "$(AST_CMD)"
+ai-ast-show:   ## show captured per-project AST params
+	@$(AI_RUN) src/astcfg.py show
 
 install-completion:  ## install shell completion (auto-detects zsh/bash)
 	$(if $(SHELL_KIND),--shell=$(SHELL_KIND),)
