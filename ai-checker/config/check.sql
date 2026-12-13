@@ -25,12 +25,19 @@ CREATE TABLE IF NOT EXISTS base_commit (
     first_dt    TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS engines (
+    type        TEXT PRIMARY KEY,
+    descr       TEXT NOT NULL,
+    enabled     INTEGER NOT NULL DEFAULT 1,   -- DB-owned policy, как trackers.enabled
+    dt          TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Actors: specific operations (pipeline step / Python method)
 -- that transition an issue between statuses. Excludes ai-check,
 -- which creates 'added' directly (INSERT) rather than performing a transition.
 CREATE TABLE actors (
-    name  TEXT PRIMARY KEY,
-    descr TEXT
+    name        TEXT PRIMARY KEY,
+    descr       TEXT
 );
 
 CREATE TABLE IF NOT EXISTS llmruns (
@@ -90,6 +97,8 @@ CREATE TABLE IF NOT EXISTS issue (
     carry_score     REAL,
     merge_commit    TEXT,
     merged_dt       TEXT,
+    engine          TEXT REFERENCES engines(type),   -- NULL = legacy chunk
+    symbol          TEXT,                            -- AST-якорь: 'fs2_replace'
     dt              TEXT NOT NULL,
     UNIQUE (report_id, chunk_id, local_id)
 );
@@ -371,4 +380,5 @@ CREATE TABLE IF NOT EXISTS data_transfer (
     dt        TEXT NOT NULL,
     PRIMARY KEY (tname, colname)
 );
+
 

@@ -8,8 +8,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-import check_common
 import db
+import engines
 import fileutils
 import gitutil
 import llm
@@ -391,11 +391,11 @@ def _process_project(name,
                      runid, 
                      state) -> None:
     ctx = _build_ctx(name, args, state["model"], state)
-    rctx = check_common.RunContext(
+    rctx = engines.RunContext(
         project=name, lang=state["lang"], root=ROOT, out_root=OUT_ROOT,
         budget=state["max_chars"], tag_chars=state["tag_chars"],
         full_headers=args.full_headers, carry_hint=not args.no_carry)
-    eng = check_common.create(state["engine"], rctx)
+    eng = engines.create(state["engine"], rctx)
     ctx["engine"] = eng
 
     # Rawlog setup: dump raw user prompts to reports/<proj>/rawdata/

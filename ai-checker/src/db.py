@@ -993,6 +993,7 @@ def _seed_all(con: sqlite3.Connection) -> None:
     _seed_projmodules_default(con)
     _seed_projfiletypes(con)
     _seed_projdefexclude(con)
+    _seed_engines(con)
     import db_status
     db_status.seed(con)
 
@@ -1781,6 +1782,15 @@ def _seed_testcases(con: sqlite3.Connection) -> None:
             "  positive = excluded.positive, descr = excluded.descr",
             (cid, cat, name, descr, positive, now))
 
+def _seed_engines(con) -> None:
+    import engines
+    for name in engines.available():
+        meta = getattr(engines.load(name), "META", {})
+        con.execute(
+            "INSERT INTO engines (type, descr, enabled, dt) VALUES (?,?,1,?) "
+            "ON CONFLICT(type) DO UPDATE SET descr = excluded.descr",
+            (name, meta.get("descr", ""), _now_iso()))
+
 
 # replyid -> (category, seq, target, descr). structure code-owned.
 def _seed_testreplies(con: sqlite3.Connection) -> None:
@@ -2269,3 +2279,5 @@ def get_data_transfer() -> list[dict]:
         return [dict(r) for r in con.execute(
             "SELECT tname, colname, value, descr, direction "
             "FROM data_transfer ORDER BY tname")]
+
+

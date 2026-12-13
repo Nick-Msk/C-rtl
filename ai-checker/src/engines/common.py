@@ -50,17 +50,18 @@ class RunContext:
     carry_hint: bool = True
 
 
-def load(name: str):
-    mod = importlib.import_module(f"check_{name}")
-    if not callable(getattr(mod, "Engine", None)):
-        raise TypeError(f"check_{name}.Engine missing or not callable")
-    return mod
-
+ENGINE_DIR = AI_ROOT / "src" / "engines"
+_SKIP = {"__init__", "common"}
 
 def available() -> list[str]:
-    return sorted(p.stem[len("check_"):]
-                  for p in (AI_ROOT / "src").glob("check_*.py")
-                  if p.stem != "check_common")
+    return sorted(p.stem for p in ENGINE_DIR.glob("*.py")
+                  if p.stem not in _SKIP and not p.stem.startswith("_"))
+
+def load(name: str):
+    mod = importlib.import_module(f"engines.{name}")
+    if not callable(getattr(mod, "Engine", None)):
+        raise TypeError(f"engines.{name}.Engine missing or not callable")
+    return mod
 
 
 def create(name: str, ctx: RunContext):
@@ -114,4 +115,4 @@ def suppression_hint(project: str, *, enabled: bool, lang: str) -> str:
         print(f"[ai-checker] warn: suppress template unavailable: {exc}; "
               f"hint skipped", file=sys.stderr)
         return ""
-    
+

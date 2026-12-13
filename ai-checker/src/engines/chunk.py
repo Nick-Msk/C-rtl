@@ -11,8 +11,9 @@ import re
 import sys
 from pathlib import Path
 
-import bytag
 import check_common
+
+import bytag
 from common import CPP_EXTS, HEADER_EXTS, lang_of
 
 META = {"name": "chunk",
