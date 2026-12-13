@@ -125,10 +125,9 @@ def attach(root_str: str, name: str = "") -> None:
         carried = db_propagation.carry_to(db_path)
     
     # Insert projpaths row (name is NOT NULL, no default)
-    with db.use_db(db_path), db.connect() as con:
-        con.execute("INSERT OR IGNORE INTO projpaths (path, name, dt) "
-                    "VALUES (?, ?, ?)",
-                    (str(root), name, db._now_iso()))
+    with db.use_db(db_path):
+        db.set_project_paths([str(root)], name)
+        refresh(name)
     
     # Refresh inventory
     with db.use_db(db_path):
