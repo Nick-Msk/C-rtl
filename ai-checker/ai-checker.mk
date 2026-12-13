@@ -75,7 +75,7 @@ ai-check-notest-%:  ## AI review of one project, skip test/
 
 ai-check-engines:      ## list available review engines
 	@$(AI_RUN) -c "import sys; sys.path.insert(0,'$(CURDIR)/src'); \
-	 import check_common; print(', '.join(check_common.available()) or '(none)')"
+	 import engines; print(', '.join(engines.available()) or '(none)')"
 
 ai-fix:  ## dry-run: propose local fixes, all projects
 	@$(AI_RUN) src/fix.py --all $(AI_FIX_ARGS)

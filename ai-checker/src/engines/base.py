@@ -51,7 +51,7 @@ class RunContext:
 
 
 ENGINE_DIR = AI_ROOT / "src" / "engines"
-_SKIP = {"__init__", "common"}
+_SKIP = {"__init__", "base"}
 
 def available() -> list[str]:
     return sorted(p.stem for p in ENGINE_DIR.glob("*.py")

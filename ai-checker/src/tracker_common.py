@@ -227,7 +227,7 @@ def push_project(project: str, *, force: bool = False,
 
     rows = [r for r in db.list_issues(project=project, latest_only=True)
             if r["status"] not in (db_conf.STATUS_SUPPRESSED, db_conf.STATUS_STALE)]
-    linked = db_conf.remote_links(project, name)
+    linked = db.remote_links(project, name)
 
     entries: list[dict] = []
     pushed = skipped = failed = 0

@@ -11,10 +11,10 @@ import re
 import sys
 from pathlib import Path
 
-import check_common
-
 import bytag
 from common import CPP_EXTS, HEADER_EXTS, lang_of
+
+from . import base
 
 META = {"name": "chunk",
         "descr": "pack files into budget-sized chunks with a shared types digest"}
@@ -129,7 +129,7 @@ def build_types_digest(headers: list[Path], root: Path) -> str:
 
 
 class Engine:
-    def __init__(self, ctx: check_common.RunContext):
+    def __init__(self, ctx: base.RunContext):
         self.ctx = ctx
         self.stat = {"units_planned": 0, "context_chars": 0,
                      "payload_chars": 0, "dropped_tags": 0}
@@ -160,7 +160,7 @@ class Engine:
                 "resolution only; never report or edit it)\n"
                 f"```{fence}\n{digest}\n```\n")
 
-    def units(self, files: list[Path]) -> list[check_common.Unit]:
+    def units(self, files: list[Path]) -> list[base.Unit]:
         ctx = self.ctx
         headers = [f for f in files if f.suffix.lower() in HEADER_EXTS]
         sources = [f for f in files if f.suffix.lower() not in HEADER_EXTS]
@@ -172,7 +172,7 @@ class Engine:
             content_files = sources
             types_block = self._types_block(headers)
 
-        hint = check_common.suppression_hint(
+        hint = base.suppression_hint(
             ctx.project, enabled=ctx.carry_hint, lang=ctx.lang)
         if hint:
             types_block += hint
@@ -198,7 +198,7 @@ class Engine:
         if cur or not packed:
             packed.append(cur)
 
-        units = [check_common.Unit(uid=f"chunk-{i}",
+        units = [base.Unit(uid=f"chunk-{i}",
                                    files=tuple(f for f, _ in ch),
                                    context=types_block,
                                    payload="\n".join(b for _, b in ch))
@@ -208,16 +208,16 @@ class Engine:
         self.stat["payload_chars"] = sum(len(u.payload) for u in units)
         return units
 
-    def prompt(self, unit: check_common.Unit) -> str:
+    def prompt(self, unit: base.Unit) -> str:
         body = (unit.context + "\n" + unit.payload) if unit.context else unit.payload
         return (f"Проект: `{self.ctx.project}`. "
                 f"Проведи ревью исходников ниже.\n" + body)
 
-    def render(self, unit: check_common.Unit, response: str) -> str:
+    def render(self, unit: base.Unit, response: str) -> str:
         return response          # verbatim stream, exactly as before
 
     def parse(self, body: str) -> list[dict]:
-        return check_common.parse_markdown(body)
+        return base.parse_markdown(body)
 
     def getstat(self) -> dict:
         return dict(self.stat)

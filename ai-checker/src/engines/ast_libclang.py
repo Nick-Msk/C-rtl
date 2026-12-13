@@ -4,7 +4,10 @@ META = {"descr": "libclang AST: per-function units with a precise "
 
 class Engine:
     def __init__(self, ctx):
-        from clang import cindex
+        try:
+            from clang import cindex
+        except ImportError as exc:
+            raise ImportError("libclang missing: uv add libclang") from exc
         self.cx = cindex
         self.ctx = ctx
         self.idx = cindex.Index.create()
@@ -42,4 +45,3 @@ class Engine:
     def parse(self, body): ...       # + f["symbol"] из заголовка находки
     def getstat(self): return dict(self.stat)
     def close(self): self.idx = None
-    
