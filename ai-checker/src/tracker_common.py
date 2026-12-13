@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 
 import db
+import db_conf
 from common import OUT_ROOT, discover_projects
 
 MODES = ("off", "dry", "live")
@@ -225,8 +226,8 @@ def push_project(project: str, *, force: bool = False,
     dry = dry_override or mode == "dry" or be.force_dry()
 
     rows = [r for r in db.list_issues(project=project, latest_only=True)
-            if r["status"] not in (db.STATUS_SUPPRESSED, db.STATUS_STALE)]
-    linked = db.remote_links(project, name)
+            if r["status"] not in (db_conf.STATUS_SUPPRESSED, db_conf.STATUS_STALE)]
+    linked = db_conf.remote_links(project, name)
 
     entries: list[dict] = []
     pushed = skipped = failed = 0
@@ -262,7 +263,7 @@ def push_project(project: str, *, force: bool = False,
         # manual push after classify). Replay the journal comment the
         # normal flow would have posted, so the ticket is not a bare
         # creation snapshot. Live only: dry has no remote to comment on.
-        if not res.dry and r["status"] != db.STATUS_ADDED:
+        if not res.dry and r["status"] != db_conf.STATUS_ADDED:
             comment_status(r["id"], r["status"], r.get("reason") or "")
 
     out = artifact_path(project, name)
@@ -330,7 +331,7 @@ def close_decision_ticket(issue_id: int, status: str, reason: str = "",
     if err:
         print(f"[tracker] {name}: {err}", file=sys.stderr)
         return False
-    wording = ("rejected — won't fix" if status == db.STATUS_REJECTED
+    wording = ("rejected — won't fix" if status == db_conf.STATUS_REJECTED
                else "no-action — not a defect, no change needed")
     body = f"**ai-checker: {wording}**\n\n**Reason:** {reason or '(none)'}\n"
     if comment:
