@@ -389,9 +389,15 @@ def _process_project(name,
                      state) -> None:
     ctx = _build_ctx(name, args, state["model"], state)
     rctx = engines.RunContext(
-        project=name, lang=state["lang"], root=ROOT, out_root=OUT_ROOT,
-        budget=state["max_chars"], tag_chars=state["tag_chars"],
-        full_headers=args.full_headers, carry_hint=not args.no_carry)
+        project=name, 
+        lang=state["lang"], 
+        root=ROOT, 
+        out_root=OUT_ROOT,
+        budget=state["max_chars"], 
+        tag_chars=state["tag_chars"],
+        full_headers=args.full_headers, 
+        runid=runid,
+        carry_hint=not args.no_carry)
     eng = engines.create(state["engine"], rctx)
     ctx["engine"] = eng
 

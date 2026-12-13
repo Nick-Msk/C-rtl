@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from clang.cindex import Diagnostic, TranslationUnit, TranslationUnitLoadError
@@ -12,7 +13,7 @@ from clang.cindex import Diagnostic, TranslationUnit, TranslationUnitLoadError
 import db
 from common import HEADER_EXTS, lang_of
 
-from . import base, chunk
+from . import base
 
 META = {"descr": "libclang AST: per-function units with a precise "
                  "declaration slice; chunk fallback on unparsable files",
@@ -31,6 +32,7 @@ class Engine:
         self.idx = cindex.Index.create()
         self._src: dict[Path, str] = {}
         self._names: set[str] = set()
+        self.runid = ctx.runid or 0
         self.stat = {"units_planned": 0, "files_parsed": 0,
                      "files_fallback": 0, "diag_errors": 0,
                      "context_chars": 0, "payload_chars": 0}
@@ -128,38 +130,34 @@ class Engine:
             self._save_error(path, flags, [], f"unexpected: {exc}")
             return None
 
-    def _save_error(self, path: Path, flags: list[str], 
-                    diagnostics, reason: str) -> None:
-        """Save full diagnostic to reports/<proj>/ast-error/<timestamp>_<filename>.txt"""
-        
-        from datetime import datetime
-        
-        err_dir = self.ctx.out_root / self.ctx.project / "ast-error"
+    def _save_error(self, path: Path, flags: list[str],
+                    diagnostics, reason: str) -> Path:
+        """Save full diagnostic to reports/<proj>/ast-error/<runid>/."""
+        err_root = self.ctx.out_root / self.ctx.project / "ast-error"
+        err_dir = err_root / str(self.runid) if self.runid else err_root
         err_dir.mkdir(parents=True, exist_ok=True)
-        
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         err_file = err_dir / f"{ts}_{path.name}.txt"
-        
         with open(err_file, "w", encoding="utf-8") as f:
             f.write(f"File: {path}\n")
             f.write(f"Reason: {reason}\n")
+            f.write(f"Runid: {self.runid}\n")
             f.write(f"Flags: {' '.join(flags)}\n\n")
-            
             if diagnostics:
                 f.write("=== Diagnostics ===\n")
                 for d in diagnostics:
                     sev = ("Ignored", "Note", "Warning", "Error", "Fatal")[d.severity]
                     f.write(f"\n[{sev}] {d.spelling}\n")
-                    f.write(f"Location: {d.location.file}:{d.location.line}:{d.location.column}\n")
+                    f.write(f"Location: {d.location.file}:{d.location.line}:"
+                            f"{d.location.column}\n")
                     if d.children:
-                          f.writelines(f"  -> {child.spelling}\n"
-                                       for child in d.children)
+                        f.writelines(f"  -> {child.spelling}\n"
+                                     for child in d.children)
             else:
                 f.write(f"Error: {reason}\n")
-        
-        # Print summary to stderr
-        print(f"[ast] {path.name}: FAILED ({reason}), saved to {err_file}", 
-            file=sys.stderr)
+        print(f"[ast] {path.name}: FAILED ({reason}), saved to {err_file}",
+              file=sys.stderr)
+        return err_file
 
     def _here(self, c, path: Path) -> bool:
         return bool(c.location.file) and \
@@ -285,16 +283,34 @@ class Engine:
                 self._emit(units, f, hint, set(), parts)
 
         if fallback:
-            self.stat["files_fallback"] = len(fallback)
+            all_failed = len(fallback) == len(files)
+            strict = db.get_param("ast", "strict", False)
+            if all_failed:
+                print(f"[ast] FATAL: ALL {len(files)} file(s) failed to parse; "
+                    f"AST engine cannot review this project. "
+                    f"See reports/{self.ctx.project}/ast-error/{self.runid}/",
+                    file=sys.stderr)
+                if strict:
+                    raise RuntimeError(
+                        f"AST engine: 0 of {len(files)} files parsable "
+                        f"(ast.strict=1)")
+                # иначе — chunk fallback, но уже с FATAL в stderr
+                print("[ast] WARN: falling back to chunk engine "
+                    "(set ast.strict=1 to abort instead)",
+                    file=sys.stderr)
+            else:
+                print(f"[ast] {self.ctx.project}: {len(fallback)}/{len(files)} "
+                    f"file(s) not parsable by libclang -> chunk fallback: "
+                    f"{', '.join(p.name for p in fallback)}", file=sys.stderr)
+
             if db.get_param("ast", "fallback", True):
-                print(f"[ast] {ctx.project}: {len(fallback)} file(s) not "
-                      f"parsable by libclang -> chunk fallback: "
-                      f"{', '.join(p.name for p in fallback)}",
-                      file=__import__("sys").stderr)
-                units += chunk.Engine(ctx).units(fallback)
+                from . import chunk
+                chunk_eng = chunk.Engine(self.ctx)
+                units.extend(chunk_eng.units(fallback))
+                chunk_eng.close()
             else:
                 print(f"[ast] ERROR: {len(fallback)} file(s) skipped "
-                      f"(ast.fallback=0)", file=__import__("sys").stderr)
+                    f"(ast.fallback=0)", file=sys.stderr)
         self.stat["units_planned"] = len(units)
         return units
 

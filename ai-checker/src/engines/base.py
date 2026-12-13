@@ -48,6 +48,7 @@ class RunContext:
     tag_chars: int
     full_headers: bool = False
     carry_hint: bool = True
+    runid: int = 0
 
 
 ENGINE_DIR = AI_ROOT / "src" / "engines"
