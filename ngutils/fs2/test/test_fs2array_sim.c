@@ -23,42 +23,6 @@ TestSuite(fs2_array_simulation, .init = test_setup, .fini = test_teardown);
  *
  * Crashes via cr_assert on first violation, with slot index and op label.
  */
-// static void
-// assert_arr_invariants(const fs2array *a, const char *op) {
-//     /* Basic ordering */
-//     if (a->count > a->hwm)
-//         cr_assert_fail("[%s] count=%zu > hwm=%zu", op, a->count, a->hwm);
-//     if (a->hwm > a->size)
-//         cr_assert_fail("[%s] hwm=%zu > size=%zu", op, a->hwm, a->size);
-
-//     /* Canonical empty */
-//     if (a->arr == NULL) {
-//         if (a->hwm != 0 || a->size != 0 || a->count != 0)
-//             cr_assert_fail("[%s] arr NULL but hwm=%zu size=%zu count=%zu",
-//                            op, a->hwm, a->size, a->count);
-//         return;
-//     }
-
-//     /* [0, hwm): live count matches, each slot is hole or valid fs2 */
-//     size_t  live = 0;
-//     for (size_t i = 0; i < a->hwm; i++) {
-//         if (fs2_is_hole(&a->arr[i]))
-//             continue;
-//         if (!fs2_validate(NULL, &a->arr[i]))
-//             cr_assert_fail("[%s] slot[%zu] invalid fs2 (not a hole)", op, i);
-//         live++;
-//     }
-//     if (live != a->count)
-//         cr_assert_fail("[%s] live=%zu in [0,hwm) but count=%zu",
-//                        op, live, a->count);
-
-//     /* [hwm, size): all holes (padding) */
-//     for (size_t i = a->hwm; i < a->size; i++) {
-//         if (!fs2_is_hole(&a->arr[i]))
-//             cr_assert_fail("[%s] slot[%zu] in padding is not a hole", op, i);
-//     }
-// } 
-
 static inline void
 assert_arr_valid(const fs2array *a, const char *op) {
     if (fs2arr_validate(NULL, a))
