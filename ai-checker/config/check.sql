@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS engines (
 -- Actors: specific operations (pipeline step / Python method)
 -- that transition an issue between statuses. Excludes ai-check,
 -- which creates 'added' directly (INSERT) rather than performing a transition.
-CREATE TABLE actors (
+CREATE TABLE IF NOT EXISTS actors (
     name        TEXT PRIMARY KEY,
     descr       TEXT
 );
