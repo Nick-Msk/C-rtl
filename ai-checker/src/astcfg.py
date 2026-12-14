@@ -19,87 +19,142 @@ _CC_BASE = re.compile(r"(?:^|/)[\w.+-]*(?:gcc|g\+\+|clang\+\+|clang|cc|c\+\+)$")
 _TWO = {"-isystem", "-iquote", "-idirafter", "-include"}
 _KEEP = {"-nostdinc", "-nostdinc++", "-undef", "-trigraphs",
          "-fms-extensions", "-fblocks", "-fshort-enums", "-fshort-wchar"}
+
 DESCR = {
-    "build_cmd": "user-typed build command (is_parsed=0)",
-    "dry_build_cmd": "dry-run version executed to capture flags (is_parsed=1)",
-    "cc": "compiler binary (is_parsed=1)",
-    "std": "-std= value (is_parsed=1)",
-    "include_dirs": "-I dirs, space-separated (is_parsed=1)",
-    "defines": "-D macros, space-separated (is_parsed=1)",
+    "cc": "compiler binary seen in the build command",
+    "build_cmd": "command the flags were captured from",
+    "std": "-std= value (C/C++ standard)",
+    "include_dirs": "-I/-isystem dirs, space-separated, build order",
+    "defines": "-D macros, space-separated",
+    "extra_flags": "parse-relevant flags (-include/-nostdinc/…)",
+    "fallback": "1 = chunk fallback on unparsable files",
 }
-_USER_TYPED = {"build_cmd"}
 
-def store(projname: str, module: str, ex: dict) -> None:
-    """Persist captured flags via db layer.
-    build_cmd is user-typed (is_parsed=0), everything else is auto-parsed (is_parsed=1)."""
 
-    values = {}
-    for name, val in ex.items():
-        parsed = 0 if name in _USER_TYPED else 1
-        values[name] = (val, parsed)
-    db.ast_store_params(projname, module, values, descrs=DESCR)
-    print(f"[ast] {projname}.{module}: cc={ex.get('cc')} "
-          f"std={ex.get('std')} inc={ex.get('include_dirs')!r} "
-          f"def={ex.get('defines')!r}", file=sys.stderr)
-
-def _scan(toks):
-    cc = std = None; inc=[]; defs=[]; extra=[]; i=0
-    while i < len(toks):
-        t = toks[i]
-        if cc is None:
-            if not t.startswith("-") and _CC_BASE.search(t): cc = t
-            i += 1; continue
-        if t.startswith("-std="): std = t[5:]
-        elif t == "-I": inc.append(toks[i+1]); i += 2; continue
-        elif t.startswith("-I"): inc.append(t[2:])
-        elif t in _TWO:
-            v = toks[i+1] if i+1 < len(toks) else ""
-            extra.extend([t, v]) if t == "-include" else inc.append(v)
-            i += 2; continue
-        elif t.startswith("-D"): defs.append(t[2:])
-        elif t in _KEEP: extra.append(t)
-        i += 1
-    return cc, std, inc, defs, extra
-
-def capture(cmd: str, cwd: Path) -> dict:
+def capture_build_flags(cmd: str, cwd: Path) -> dict:
+    """Run `make -nB <target>` and extract compiler flags.
+    Returns {name: value} for ast_projparams.
+    `build_cmd` is the user's original command (is_parsed=0).
+    `dry_build_cmd` is the dry-run version we actually executed (is_parsed=1)."""
     argv = shlex.split(cmd)
+    
+    # Add -nB to make commands for dry-run
     dry_argv = list(argv)
     if dry_argv and dry_argv[0].endswith("make"):
         dry_argv = [dry_argv[0], "-nB"] + dry_argv[1:]
-    dry_cmd = " ".join(dry_argv)     # print recipes, don't run
-
-    out = subprocess.run(argv, 
-                         cwd=cwd, 
-                         check=False, 
-                         capture_output=True,
-                         text=True).stdout.splitlines()
-    cc = std = None; inc=[]; defs=[]; extra=[]
+    dry_cmd = " ".join(dry_argv)
+    
+    result = subprocess.run(dry_argv, cwd=cwd, capture_output=True,
+                            text=True, check=False)
+    out = result.stdout.splitlines()
+    
+    # Parse compiler invocations from dry-run output
+    cc = std = None
+    inc, defs, extra = [], [], []
     for ln in out:
-        try: toks = shlex.split(ln, comments=True)
-        except ValueError: continue
-        c, s, ii, dd, ee = _scan(toks)
-        if c is None: continue
-        cc = cc or c; std = s or std
-        for d in ii:
-            if d not in inc: inc.append(d)
-        for d in dd:
-            if d not in defs: defs.append(d)
-        for f in ee:
-            if f not in extra: extra.append(f)
+        try:
+            toks = shlex.split(ln, comments=True)
+        except ValueError:
+            continue
+        if not toks or not _CC_BASE.search(toks[0]):
+            continue
+        cc = toks[0]
+        for t in toks:
+            if t.startswith("-std="):
+                std = t[5:]
+            elif t.startswith("-I"):
+                inc.append(t[2:] if len(t) > 2 else "")
+            elif t.startswith("-D"):
+                defs.append(t[2:] if len(t) > 2 else "")
+    
     if cc is None:
         sys.exit(f"ERROR: no compiler invocation in `{cmd}` output; "
                  f"pick a target that actually compiles (make -nB)")
-        
+    
     return {
         "cc": cc,
         "build_cmd": cmd,
         "dry_build_cmd": dry_cmd,
-        "std": std,
+        "std": std or "c11",
         "include_dirs": " ".join(inc),
         "defines": " ".join(defs),
         "extra_flags": " ".join(extra),
         "fallback": "1",
     }
+
+
+def store_build_flags(projname: str, module: str, flags: dict) -> None:
+    """Persist captured build flags via db layer.
+    build_cmd is user-typed (is_parsed=0), everything else is auto-parsed (is_parsed=1)."""
+    values = {}
+    for name, val in flags.items():
+        parsed = 0 if name == "build_cmd" else 1
+        values[name] = (val, parsed)
+    db.ast_store_params(projname, module, values, descrs=DESCR)
+    print(f"[ast] {projname}.{module}: cc={flags.get('cc')} "
+          f"std={flags.get('std')} inc={flags.get('include_dirs')!r} "
+          f"def={flags.get('defines')!r}", file=sys.stderr)
+
+
+def capture_system_includes(cc: str = "cc") -> list[str]:
+    """System include dirs from `cc -x c -E -v /dev/null`.
+    Parses the '#include <...> search starts here:' block from STDERR.
+    Framework dirs are skipped (they need -iframework, not -isystem)."""
+    try:
+        r = subprocess.run([cc, "-x", "c", "-E", "-v", "/dev/null"],
+                           capture_output=True, text=True, timeout=15,
+                           check=False)
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return []
+    
+    dirs: list[str] = []
+    in_block = False
+    for line in r.stderr.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#include <...> search starts here"):
+            in_block = True
+            continue
+        if not in_block:
+            continue
+        if stripped.startswith("End of search list"):
+            break
+        if not stripped or stripped.endswith("(framework directory)"):
+            continue
+        dirs.append(stripped)
+    return dirs
+
+
+def store_system_includes(projname: str, dirs: list[str]) -> None:
+    """System include dirs are shared across modules -> module='.'.
+    Reuse the compiler binary captured from the build command."""
+    if not dirs:
+        print(f"[ast] {projname}: no system include dirs detected "
+              f"(cc -x c -E -v returned nothing)", file=sys.stderr)
+        return
+    db.ast_store_params(
+        projname, ".",
+        {"include_dirs": (" ".join(dirs), 1)},
+        descrs={"include_dirs": "system include dirs from cc -x c -E -v"})
+    print(f"[ast] {projname}.'.': sys inc={len(dirs)} dir(s)", file=sys.stderr)
+
+
+def init_module(projname: str, module: str, cmd: str) -> None:
+    """Capture build flags and system includes for a module.
+    Build flags go to the specific module, system includes to module='.'."""
+    flags = capture_build_flags(cmd, ROOT)
+    store_build_flags(projname, module, flags)
+    
+    # System includes are shared across modules
+    cc_bin = flags.get("cc") or "cc"
+    sys_dirs = capture_system_includes(cc_bin)
+    store_system_includes(projname, sys_dirs)
+
+
+def show_params(projname: str, module: str) -> None:
+    """Print all AST params for a module."""
+    for k, v in db.ast_module_params(projname, module).items():
+        print(f"{projname}.{module}.{k} = {v}")
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()
@@ -109,13 +164,16 @@ def main() -> int:
     ap.add_argument("--module", default=".",
                     help="module name (default: '.')")
     a = ap.parse_args()
+    
     pn = a.projname or db.projpath_name_for(ROOT)
+    
     if a.cmd == "show":
-        for k, v in db.ast_module_params(pn, a.module).items():
-            print(f"{pn}.{a.module}.{k} = {v}")
-        return 0
-    store(pn, a.module, capture(a.cmd, ROOT))
+        show_params(pn, a.module)
+    else:
+        init_module(pn, a.module, a.cmd)
+    
     return 0
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

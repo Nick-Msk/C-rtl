@@ -2329,15 +2329,19 @@ def projpath_name_for(path: Path) -> str:
     return PROJ_MODULE_DEFAULT
 
 
-def ast_params(projname: str) -> dict[str, str]:
+def ast_params(projname: str, module: str = ".") -> dict[str, str]:
+    """All AST params for (projname, module) as {name: value}."""
     with connect() as con:
         return {r["name"]: r["value"] for r in con.execute(
-            "SELECT name, value FROM ast_projparams WHERE projname=?",
-            (projname,))}
+            "SELECT name, value FROM ast_projparams "
+            "WHERE projname = ? AND module = ?",
+            (projname, module))}
 
 
-def ast_param(projname: str, name: str, default: str = "") -> str:
-    return ast_params(projname).get(name, default)
+def ast_param(projname: str, name: str, default: str = "",
+              module: str = ".") -> str:
+    """One AST param with fallback."""
+    return ast_params(projname, module).get(name, default)
 
 
 def ast_store_params(projname: str, module: str,

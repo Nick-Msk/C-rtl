@@ -37,61 +37,35 @@ class Engine:
                      "files_fallback": 0, "diag_errors": 0,
                      "context_chars": 0, "payload_chars": 0}
 
-    # ── indexing ────────────────────────────────────────────────────
     def _flags(self) -> list[str]:
-        """Build clang flags from ast_projparams for the current project root."""
+        """Build clang flags from ast_projparams.
+        Project flags under module=<self.ctx.project> (e.g. 'checker'),
+        system include dirs under module='.' (shared across modules)."""
         pn = db.projpath_name_for(self.ctx.root)
-        # Use default module '.' for now; later: detect module from file path
-        p = db.ast_module_params(pn, ".")
+        mod = self.ctx.project
+        p = db.ast_params(pn, mod)
+        sys_p = db.ast_params(pn, ".")
+
         flags = ["-std=" + (p.get("std") or "c11")]
 
+        # Project include dirs (-I)
         flags += ["-I" + d for d in (p.get("include_dirs") or "").split() if d]
+
+        # Project defines (-D)
         flags += ["-D" + d for d in (p.get("defines") or "").split() if d]
+
+        # Project extra flags
         flags += (p.get("extra_flags") or "").split()
 
-        # System paths: builtins (stdarg.h) + SDK libc (stdio.h)
-        for sp in self._system_include_paths():
-            flags.append("-isystem")
-            flags.append(sp)
+        # System include dirs from cc -x c -E -v (stored under module='.')
+        for d in (sys_p.get("include_dirs") or "").split():
+            if d:
+                flags += ["-isystem", d]
 
+        print(f"[ast] {mod} flags: {' '.join(flags)}", file=sys.stderr)
         return flags
 
-    # def _system_include_paths(self) -> list[str]:
-    #     """Get system include paths that clang would normally add.
-    #     These are not captured by make -nB because the compiler adds them
-    #     implicitly. We query clang's built-in search paths."""
-    #     try:
-    #         # Create a minimal translation unit to query default search paths
-    #         tu = self.idx.parse(
-    #             "dummy.c",
-    #             args=["-x", "c", "-E", "-v"],
-    #             unsaved_files=[(self.cx.UnsavedFile("dummy.c", b""))],
-    #             options=self.cx.TranslationUnit.DETAILED_PROCESSING_RECORD
-    #         )
-    #         # Extract -isystem paths from diagnostics
-    #         paths = []
-    #         for d in tu.diagnostics:
-    #             if "search starts here" in d.spelling:
-    #                 # Parse the "search starts here:" block
-    #                 for child in d.children:
-    #                     if child.spelling.startswith("/"):
-    #                         paths.append(child.spelling.strip())
-    #         return paths
-    #     except Exception:  # noq a: BLE001
-    #         # Fallback: common system paths on macOS/Linux
-    #         import platform
-    #         if platform.system() == "Darwin":
-    #             return [
-    #                 "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include",
-    #                 "/usr/include",
-    #                 "/usr/local/include",
-    #             ]
-    #         else:  # Linux
-    #             return [
-    #                 "/usr/include",
-    #                 "/usr/local/include",
-    #                 "/usr/include/x86_64-linux-gnu",
-    #             ]
+   
     def _system_include_paths(self) -> list[str]:
         """System include paths clang normally adds implicitly.
         Two SEPARATE concerns on macOS:
