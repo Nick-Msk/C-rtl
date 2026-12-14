@@ -10,7 +10,6 @@ import re
 import shlex
 import subprocess
 import sys
-from datetime import datetime
 from pathlib import Path
 
 import db
@@ -78,41 +77,27 @@ def capture(cmd: str, cwd: Path) -> dict:
             "include_dirs": " ".join(inc), "defines": " ".join(defs),
             "extra_flags": " ".join(extra), "fallback": "1"}
 
-def store(projname: str, ex: dict) -> None:
-    now = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-    with db.connect() as con:
-        for name, val in ex.items():
-            row = con.execute("SELECT value, default_value FROM ast_projparams "
-                              "WHERE projname=? AND name=?",
-                              (projname, name)).fetchone()
-            if row is None:
-                con.execute("INSERT INTO ast_projparams "
-                            "(projname,name,value,default_value,descr,dt) "
-                            "VALUES (?,?,?,?,?,?)",
-                            (projname, name, val, val, DESCR.get(name,""), now))
-            else:
-                keep = row["value"] if row["value"] != row["default_value"] else val
-                con.execute("UPDATE ast_projparams SET value=?, default_value=?, "
-                            "descr=?, dt=? WHERE projname=? AND name=?",
-                            (keep, val, DESCR.get(name,""), now, projname, name))
-                if keep != val:
-                    print(f"[ast] {projname}.{name}: kept local override "
-                          f"{keep!r} (build says {val!r})", file=sys.stderr)
-    print(f"[ast] {projname}: cc={ex['cc']} std={ex['std']} "
-          f"inc={ex['include_dirs']!r} def={ex['defines']!r}")
+def store(projname: str, module: str, ex: dict) -> None:
+    """Persist captured flags via the db layer; no direct SQL here."""
+    db.ast_store_params(projname, module, ex, descrs=DESCR, is_parsed=0)
+    print(f"[ast] {projname}.{module}: cc={ex.get('cc')} "
+          f"std={ex.get('std')} inc={ex.get('include_dirs')!r} "
+          f"def={ex.get('defines')!r}", file=sys.stderr)
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["init", "show"])
     ap.add_argument("--cmd", default="make test")
     ap.add_argument("--projname", default="")
+    ap.add_argument("--module", default=".",
+                    help="module name (default: '.')")
     a = ap.parse_args()
     pn = a.projname or db.projpath_name_for(ROOT)
     if a.cmd == "show":
-        for k, v in db.ast_params(pn).items():
-            print(f"{pn}.{k} = {v}")
+        for k, v in db.ast_module_params(pn, a.module).items():
+            print(f"{pn}.{a.module}.{k} = {v}")
         return 0
-    store(pn, capture(a.cmd, ROOT))
+    store(pn, a.module, capture(a.cmd, ROOT))
     return 0
 
 if __name__ == "__main__":

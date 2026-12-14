@@ -2034,11 +2034,14 @@ def test_sync_tracker_enabled() -> None:
 
 
 def _seed_projmodules_default(con: sqlite3.Connection) -> None:
-    con.execute(
-        "INSERT OR IGNORE INTO projmodules "
-        "(name, relativepath, descr, del, excl, dt) "
-        "VALUES (?, ?, 'all proj defaulted', 0, 0, ?)",
-        (PROJ_MODULE_DEFAULT, PROJ_MODULE_DEFAULT, _now_iso()))
+    """Seed the default '.' module for every attached project."""
+    projects = [r["name"] for r in con.execute("SELECT name FROM projpaths")]
+    for projname in projects:
+        con.execute(
+            "INSERT OR IGNORE INTO projmodules "
+            "(projname, name, relativepath, descr, del, excl, dt) "
+            "VALUES (?, ?, ?, 'all proj defaulted', 0, 0, ?)",
+            (projname, PROJ_MODULE_DEFAULT, PROJ_MODULE_DEFAULT, _now_iso()))
 
 
 def _seed_projfiletypes(con: sqlite3.Connection) -> None:
@@ -2101,7 +2104,7 @@ def proj_excludes() -> tuple[set[str], set[str]]:
 def set_project_paths(paths: list[str], name: str = "") -> None:
     """Replace the scan roots of the CURRENT db. projpaths.name is
     NOT NULL with no DEFAULT: fall back to the root's basename."""
-    
+
     now = _now_iso()
     with connect() as con:
         con.execute("DELETE FROM projpaths")
@@ -2112,12 +2115,33 @@ def set_project_paths(paths: list[str], name: str = "") -> None:
                         (str(root), name or root.name, now))
 
 
-def proj_modules(include_deleted: bool = False) -> list[dict]:
-    q = "SELECT name, relativepath, descr, del, excl FROM projmodules"
+def proj_modules(projname: str | None = None,
+                 include_deleted: bool = False) -> list[dict]:
+    """All modules for a project (or current project if projname is None)."""
+    if projname is None:
+        projname = get_current_project()
+    if not projname:
+        return []
+    q = "SELECT name, relativepath, descr, del, excl FROM projmodules WHERE projname = ?"
+    params: list = [projname]
     if not include_deleted:
-        q += " WHERE del = 0"
+        q += " AND del = 0"
     with connect() as con:
-        return [dict(r) for r in con.execute(q + " ORDER BY name")]
+        return [dict(r) for r in con.execute(q + " ORDER BY name", params)]
+
+
+def ast_module_params(projname: str, module: str = ".") -> dict[str, str]:
+    """All AST params for a module as {name: value}."""
+    with connect() as con:
+        return {r["name"]: r["value"] for r in con.execute(
+            "SELECT name, value FROM ast_projparams "
+            "WHERE projname = ? AND module = ?",
+            (projname, module))}
+
+def ast_module_param(projname: str, module: str, name: str,
+                      default: str = "") -> str:
+    """One AST param with fallback."""
+    return ast_module_params(projname, module).get(name, default)
 
 
 def proj_module_by_path(relpath: str) -> dict | None:
@@ -2314,3 +2338,42 @@ def ast_params(projname: str) -> dict[str, str]:
 
 def ast_param(projname: str, name: str, default: str = "") -> str:
     return ast_params(projname).get(name, default)
+
+
+def ast_store_params(projname: str, module: str,
+                     values: dict[str, str],
+                     descrs: dict[str, str] | None = None,
+                     is_parsed: int = 0) -> None:
+    """Upsert AST params for (projname, module). Same override
+    semantics as params: if value != default_value, the row was
+    hand-edited and survives refresh — only default_value is
+    updated then. is_parsed: 0 = ai-ast-init, 1 = auto-parsed."""
+    now = _now_iso()
+    descrs = descrs or {}
+    with connect() as con:
+        for name, val in values.items():
+            row = con.execute(
+                "SELECT value, default_value FROM ast_projparams "
+                "WHERE projname = ? AND module = ? AND name = ?",
+                (projname, module, name)).fetchone()
+            if row is None:
+                con.execute(
+                    "INSERT INTO ast_projparams "
+                    "(projname, module, name, value, default_value, "
+                    " is_parsed, descr, dt) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (projname, module, name, val, val, is_parsed,
+                     descrs.get(name, ""), now))
+                continue
+            keep = (row["value"]
+                    if row["value"] != row["default_value"] else val)
+            con.execute(
+                "UPDATE ast_projparams SET value = ?, default_value = ?, "
+                "is_parsed = ?, descr = ?, dt = ? "
+                "WHERE projname = ? AND module = ? AND name = ?",
+                (keep, val, is_parsed, descrs.get(name, ""), now,
+                 projname, module, name))
+            if keep != val:
+                print(f"[ast] {projname}.{module}.{name}: kept local "
+                      f"override {keep!r} (build says {val!r})",
+                      file=sys.stderr)

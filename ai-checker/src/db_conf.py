@@ -5,7 +5,7 @@ beyond standard library. db.py imports these and provides the logic.
 from pathlib import Path
 
 # ─── Schema ──────────────────────────────────────────────────────────
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 TABLE_LOCAL_BASE = 1000
 CONFIG_TABLES = ("statuses", "params", "transition_status")
 

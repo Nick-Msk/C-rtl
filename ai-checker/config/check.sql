@@ -345,14 +345,20 @@ CREATE TABLE IF NOT EXISTS projpaths (
 
 CREATE UNIQUE INDEX IF NOT EXISTS ux_projpaths_name ON projpaths(name);
 
+-- Project modules: logical grouping of files within a scan root.
+-- projname FK -> projpaths.name; (projname, name) is the composite PK.
+-- '.' is the default module (structural, always alive).
 CREATE TABLE IF NOT EXISTS projmodules (
-    name         TEXT PRIMARY KEY,
-    relativepath TEXT NOT NULL UNIQUE,
-    descr        TEXT,
-    del          INTEGER NOT NULL DEFAULT 0 CHECK (del IN (0, 1)),
-    excl         INTEGER NOT NULL DEFAULT 0 CHECK (excl IN (0, 1)),
-    dt           TEXT NOT NULL
+    projname      TEXT NOT NULL REFERENCES projpaths(name) ON DELETE CASCADE,
+    name          TEXT NOT NULL DEFAULT '.',
+    relativepath  TEXT NOT NULL DEFAULT '.',
+    descr         TEXT NOT NULL DEFAULT '',
+    del           INTEGER NOT NULL DEFAULT 0,
+    excl          INTEGER NOT NULL DEFAULT 0,
+    dt            TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (projname, name)
 );
+CREATE INDEX IF NOT EXISTS ix_projmodules_relativepath ON projmodules(relativepath);
 
 CREATE TABLE IF NOT EXISTS projfiles (
     name        TEXT PRIMARY KEY,
@@ -384,13 +390,22 @@ CREATE TABLE IF NOT EXISTS data_transfer (
     PRIMARY KEY (tname, colname)
 );
 
+-- AST engine parameters: per-module compile flags captured from build commands.
+-- (projname, module, name) is the composite PK; module FK -> projmodules(name).
+-- value = effective (user-editable); default_value = what build said (refresh).
+-- is_parsed: 0 = init param (ai-ast-init), 1 = parsed param (auto-detected).
 CREATE TABLE IF NOT EXISTS ast_projparams (
-    projname      TEXT NOT NULL REFERENCES projpaths(name) ON DELETE CASCADE,
+    projname      TEXT NOT NULL,
+    module        TEXT NOT NULL DEFAULT '.',
     name          TEXT NOT NULL,
-    value         TEXT NOT NULL DEFAULT '',   -- эффективное (можно править)
-    default_value TEXT NOT NULL DEFAULT '',   -- что сказала сборка (refresh)
+    value         TEXT NOT NULL DEFAULT '',
+    default_value TEXT NOT NULL DEFAULT '',
+    is_parsed     INTEGER NOT NULL DEFAULT 0,
     descr         TEXT NOT NULL DEFAULT '',
     dt            TEXT NOT NULL DEFAULT (datetime('now')),
-    PRIMARY KEY (projname, name)
+    PRIMARY KEY (projname, module, name),
+    FOREIGN KEY (projname, module) REFERENCES projmodules(projname, name) ON DELETE CASCADE
 );
+
+PRAGMA user_version = 20;
 

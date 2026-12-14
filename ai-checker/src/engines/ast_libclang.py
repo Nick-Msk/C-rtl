@@ -39,77 +39,106 @@ class Engine:
 
     # ── indexing ────────────────────────────────────────────────────
     def _flags(self) -> list[str]:
-        """Build clang flags with include paths from project inventory."""
-        p = db.ast_params(db.projpath_name_for(self.ctx.root))
-        flags = []
-        
-        # Standard
-        std = p.get("std") or "c11"
-        flags.append(f"-std={std}")
-        
-        # Project include directories
-        for d in (p.get("include_dirs") or "").split():
-            if d:
-                flags.append(f"-I{d}")
-        
-        # System include directories (clang doesn't add them automatically
-        # when invoked via libclang API, only via command-line)
-        sys_paths = self._system_include_paths()
-        for sp in sys_paths:
+        """Build clang flags from ast_projparams for the current project root."""
+        pn = db.projpath_name_for(self.ctx.root)
+        # Use default module '.' for now; later: detect module from file path
+        p = db.ast_module_params(pn, ".")
+        flags = ["-std=" + (p.get("std") or "c11")]
+
+        flags += ["-I" + d for d in (p.get("include_dirs") or "").split() if d]
+        flags += ["-D" + d for d in (p.get("defines") or "").split() if d]
+        flags += (p.get("extra_flags") or "").split()
+
+        # System paths: builtins (stdarg.h) + SDK libc (stdio.h)
+        for sp in self._system_include_paths():
             flags.append("-isystem")
             flags.append(sp)
-        
-        # Defines
-        for d in (p.get("defines") or "").split():
-            if d:
-                flags.append(f"-D{d}")
-        
-        # Extra flags
-        for f in (p.get("extra_flags") or "").split():
-            if f:
-                flags.append(f)
-        
-        # Log the full flag set for debugging
-        print(f"[ast] flags: {' '.join(flags)}", file=sys.stderr)
-        
+
         return flags
 
+    # def _system_include_paths(self) -> list[str]:
+    #     """Get system include paths that clang would normally add.
+    #     These are not captured by make -nB because the compiler adds them
+    #     implicitly. We query clang's built-in search paths."""
+    #     try:
+    #         # Create a minimal translation unit to query default search paths
+    #         tu = self.idx.parse(
+    #             "dummy.c",
+    #             args=["-x", "c", "-E", "-v"],
+    #             unsaved_files=[(self.cx.UnsavedFile("dummy.c", b""))],
+    #             options=self.cx.TranslationUnit.DETAILED_PROCESSING_RECORD
+    #         )
+    #         # Extract -isystem paths from diagnostics
+    #         paths = []
+    #         for d in tu.diagnostics:
+    #             if "search starts here" in d.spelling:
+    #                 # Parse the "search starts here:" block
+    #                 for child in d.children:
+    #                     if child.spelling.startswith("/"):
+    #                         paths.append(child.spelling.strip())
+    #         return paths
+    #     except Exception:  # noq a: BLE001
+    #         # Fallback: common system paths on macOS/Linux
+    #         import platform
+    #         if platform.system() == "Darwin":
+    #             return [
+    #                 "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include",
+    #                 "/usr/include",
+    #                 "/usr/local/include",
+    #             ]
+    #         else:  # Linux
+    #             return [
+    #                 "/usr/include",
+    #                 "/usr/local/include",
+    #                 "/usr/include/x86_64-linux-gnu",
+    #             ]
     def _system_include_paths(self) -> list[str]:
-        """Get system include paths that clang would normally add.
-        These are not captured by make -nB because the compiler adds them
-        implicitly. We query clang's built-in search paths."""
-        try:
-            # Create a minimal translation unit to query default search paths
-            tu = self.idx.parse(
-                "dummy.c",
-                args=["-x", "c", "-E", "-v"],
-                unsaved_files=[(self.cx.UnsavedFile("dummy.c", b""))],
-                options=self.cx.TranslationUnit.DETAILED_PROCESSING_RECORD
-            )
-            # Extract -isystem paths from diagnostics
-            paths = []
-            for d in tu.diagnostics:
-                if "search starts here" in d.spelling:
-                    # Parse the "search starts here:" block
-                    for child in d.children:
-                        if child.spelling.startswith("/"):
-                            paths.append(child.spelling.strip())
+        """System include paths clang normally adds implicitly.
+        Two SEPARATE concerns on macOS:
+        1. `cc -print-resource-dir`/include  — clang builtins (stdarg.h,
+            stddef.h, limits.h via clang's own headers). libclang doesn't
+            auto-add these when invoked via the C API.
+        2. `xcrun --show-sdk-path`/usr/include — system libc headers
+            (stdio.h, stdlib.h, etc.) from the active SDK.
+        On Linux: standard system dirs."""
+        import platform
+        import subprocess
+        paths: list[str] = []
+
+        if platform.system() == "Darwin":
+            # 1. clang builtin headers
+            try:
+                resdir = subprocess.check_output(
+                    ["cc", "-print-resource-dir"],
+                    text=True, timeout=3).strip()
+                builtin = f"{resdir}/include"
+                if Path(builtin).is_dir():
+                    paths.append(builtin)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired,
+                    FileNotFoundError, OSError):
+                pass
+
+            # 2. SDK libc headers
+            try:
+                sdk = subprocess.check_output(
+                    ["xcrun", "--show-sdk-path"],
+                    text=True, timeout=3).strip()
+                if sdk:
+                    sdk_inc = f"{sdk}/usr/include"
+                    if Path(sdk_inc).is_dir():
+                        paths.append(sdk_inc)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired,
+                    FileNotFoundError, OSError):
+                pass
+
             return paths
-        except Exception:  # noqa: BLE001
-            # Fallback: common system paths on macOS/Linux
-            import platform
-            if platform.system() == "Darwin":
-                return [
-                    "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include",
-                    "/usr/include",
-                    "/usr/local/include",
-                ]
-            else:  # Linux
-                return [
-                    "/usr/include",
-                    "/usr/local/include",
-                    "/usr/include/x86_64-linux-gnu",
-                ]
+
+        # Linux / other UNIX
+        for p in ["/usr/include", "/usr/local/include",
+                "/usr/include/x86_64-linux-gnu"]:
+            if Path(p).is_dir():
+                paths.append(p)
+        return paths
 
     def _supports_c23(self) -> bool:
         """Check if the bundled libclang supports C23 features."""
@@ -184,6 +213,7 @@ class Engine:
     def _save_error(self, path: Path, flags: list[str],
                     diagnostics, reason: str) -> Path:
         """Save full diagnostic to reports/<proj>/ast-error/<runid>/."""
+        
         err_root = self.ctx.out_root / self.ctx.project / "ast-error"
         err_dir = err_root / str(self.runid) if self.runid else err_root
         err_dir.mkdir(parents=True, exist_ok=True)
@@ -193,6 +223,7 @@ class Engine:
             f.write(f"File: {path}\n")
             f.write(f"Reason: {reason}\n")
             f.write(f"Runid: {self.runid}\n")
+            f.write(f"Command: {self._compile_cmd(path, flags)}\n")   # ← НОВАЯ СТРОКА
             f.write(f"Flags: {' '.join(flags)}\n\n")
             if diagnostics:
                 f.write("=== Diagnostics ===\n")
@@ -285,11 +316,21 @@ class Engine:
         self.stat["context_chars"] += len(context)
         self.stat["payload_chars"] += len(payload)
 
+    def _compile_cmd(self, path: Path, flags: list[str]) -> str:
+        """Reconstruct the cc command line for diagnostic purposes.
+        Not executed — just printed so you can copy-paste it into a
+        shell to reproduce the parse failure manually."""
+        cc = db.ast_param(db.projpath_name_for(self.ctx.root), "cc", "cc")
+        def q(s: str) -> str:
+            return f'"{s}"' if " " in s or '"' in s else s
+        parts = [cc] + [q(f) for f in flags] + ["-c", q(str(path))]
+        return " ".join(parts)
+
     # ── planning ────────────────────────────────────────────────────
     def units(self, files: list[Path]) -> list[base.Unit]:
 
         ctx = self.ctx
-        flags = self._flags(files)
+        flags = self._flags()
         per_file: dict[Path, list] = {}
         scope: dict[Path, list[str]] = {}
         fallback: list[Path] = []
@@ -334,25 +375,19 @@ class Engine:
                 self._emit(units, f, hint, set(), parts)
 
         if fallback:
-            all_failed = len(fallback) == len(files)
-            strict = db.get_param("ast", "strict", False)
-            if all_failed:
-                print(f"[ast] FATAL: ALL {len(files)} file(s) failed to parse; "
-                    f"AST engine cannot review this project. "
-                    f"See reports/{self.ctx.project}/ast-error/{self.runid}/",
-                    file=sys.stderr)
-                if strict:
-                    raise RuntimeError(
-                        f"AST engine: 0 of {len(files)} files parsable "
-                        f"(ast.strict=1)")
-                # иначе — chunk fallback, но уже с FATAL в stderr
-                print("[ast] WARN: falling back to chunk engine "
-                    "(set ast.strict=1 to abort instead)",
-                    file=sys.stderr)
-            else:
-                print(f"[ast] {self.ctx.project}: {len(fallback)}/{len(files)} "
-                    f"file(s) not parsable by libclang -> chunk fallback: "
+            pn = db.projpath_name_for(self.ctx.root)
+            fb = db.ast_module_param(pn, ".", "fallback", "1") == "1"
+            if fb:
+                print(f"[ast] {self.ctx.project}: {len(fallback)} file(s) "
+                    f"not parsable by libclang -> chunk fallback: "
                     f"{', '.join(p.name for p in fallback)}", file=sys.stderr)
+                from . import chunk
+                chunk_eng = chunk.Engine(self.ctx)
+                units.extend(chunk_eng.units(fallback))
+                chunk_eng.close()
+            else:
+                print(f"[ast] ERROR: {len(fallback)} file(s) skipped "
+                    f"(ast.fallback=0)", file=sys.stderr)
 
         self.stat["units_planned"] = len(units)
         return units

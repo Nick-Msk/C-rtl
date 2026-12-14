@@ -278,10 +278,11 @@ ai-proj-use:     ## switch current attachment: NAME=<proj> (no re-scan)
 ai-proj-detach:  ## drop current attachment (or NAME=<proj>); DB preserved
 	@$(AI_RUN) src/proj.py detach $(NAME)
 
-ai-ast-init:   ## capture compile flags from a build command (AST_CMD="make test")
-	@$(AI_RUN) src/astcfg.py init --cmd "$(AST_CMD)"
-ai-ast-show:   ## show captured per-project AST params
-	@$(AI_RUN) src/astcfg.py show
+ai-ast-init:   ## capture compile flags from a build command (AST_CMD="make test", MODULE=".")
+	@$(AI_RUN) src/astcfg.py init --cmd "$(AST_CMD)" $(if $(MODULE),--module $(MODULE),)
+
+ai-ast-show:   ## show captured per-project AST params (MODULE=".")
+	@$(AI_RUN) src/astcfg.py show $(if $(MODULE),--module $(MODULE),)
 
 install-completion:  ## install shell completion (auto-detects zsh/bash)
 	$(if $(SHELL_KIND),--shell=$(SHELL_KIND),)
