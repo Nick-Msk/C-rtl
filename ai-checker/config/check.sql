@@ -399,7 +399,6 @@ CREATE TABLE IF NOT EXISTS ast_projparams (
     module        TEXT NOT NULL DEFAULT '.',
     name          TEXT NOT NULL,
     value         TEXT NOT NULL DEFAULT '',
-    default_value TEXT NOT NULL DEFAULT '',
     is_parsed     INTEGER NOT NULL DEFAULT 0,
     descr         TEXT NOT NULL DEFAULT '',
     dt            TEXT NOT NULL DEFAULT (datetime('now')),

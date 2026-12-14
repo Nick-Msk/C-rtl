@@ -20,14 +20,27 @@ _TWO = {"-isystem", "-iquote", "-idirafter", "-include"}
 _KEEP = {"-nostdinc", "-nostdinc++", "-undef", "-trigraphs",
          "-fms-extensions", "-fblocks", "-fshort-enums", "-fshort-wchar"}
 DESCR = {
-    "cc": "compiler binary seen in the build command",
-    "build_cmd": "command the flags were captured from",
-    "std": "-std= value (C/C++ standard)",
-    "include_dirs": "-I/-isystem dirs, space-separated, build order",
-    "defines": "-D macros, space-separated",
-    "extra_flags": "parse-relevant flags (-include/-nostdinc/…)",
-    "fallback": "1 = chunk fallback on unparsable files",
+    "build_cmd": "user-typed build command (is_parsed=0)",
+    "dry_build_cmd": "dry-run version executed to capture flags (is_parsed=1)",
+    "cc": "compiler binary (is_parsed=1)",
+    "std": "-std= value (is_parsed=1)",
+    "include_dirs": "-I dirs, space-separated (is_parsed=1)",
+    "defines": "-D macros, space-separated (is_parsed=1)",
 }
+_USER_TYPED = {"build_cmd"}
+
+def store(projname: str, module: str, ex: dict) -> None:
+    """Persist captured flags via db layer.
+    build_cmd is user-typed (is_parsed=0), everything else is auto-parsed (is_parsed=1)."""
+
+    values = {}
+    for name, val in ex.items():
+        parsed = 0 if name in _USER_TYPED else 1
+        values[name] = (val, parsed)
+    db.ast_store_params(projname, module, values, descrs=DESCR)
+    print(f"[ast] {projname}.{module}: cc={ex.get('cc')} "
+          f"std={ex.get('std')} inc={ex.get('include_dirs')!r} "
+          f"def={ex.get('defines')!r}", file=sys.stderr)
 
 def _scan(toks):
     cc = std = None; inc=[]; defs=[]; extra=[]; i=0
@@ -50,8 +63,11 @@ def _scan(toks):
 
 def capture(cmd: str, cwd: Path) -> dict:
     argv = shlex.split(cmd)
-    if argv and argv[0].endswith("make"):
-        argv = [argv[0], "-nB"] + argv[1:]     # print recipes, don't run
+    dry_argv = list(argv)
+    if dry_argv and dry_argv[0].endswith("make"):
+        dry_argv = [dry_argv[0], "-nB"] + dry_argv[1:]
+    dry_cmd = " ".join(dry_argv)     # print recipes, don't run
+
     out = subprocess.run(argv, 
                          cwd=cwd, 
                          check=False, 
@@ -73,16 +89,17 @@ def capture(cmd: str, cwd: Path) -> dict:
     if cc is None:
         sys.exit(f"ERROR: no compiler invocation in `{cmd}` output; "
                  f"pick a target that actually compiles (make -nB)")
-    return {"cc": cc, "build_cmd": cmd, "std": std or "c11",
-            "include_dirs": " ".join(inc), "defines": " ".join(defs),
-            "extra_flags": " ".join(extra), "fallback": "1"}
-
-def store(projname: str, module: str, ex: dict) -> None:
-    """Persist captured flags via the db layer; no direct SQL here."""
-    db.ast_store_params(projname, module, ex, descrs=DESCR, is_parsed=0)
-    print(f"[ast] {projname}.{module}: cc={ex.get('cc')} "
-          f"std={ex.get('std')} inc={ex.get('include_dirs')!r} "
-          f"def={ex.get('defines')!r}", file=sys.stderr)
+        
+    return {
+        "cc": cc,
+        "build_cmd": cmd,
+        "dry_build_cmd": dry_cmd,
+        "std": std,
+        "include_dirs": " ".join(inc),
+        "defines": " ".join(defs),
+        "extra_flags": " ".join(extra),
+        "fallback": "1",
+    }
 
 def main() -> int:
     ap = argparse.ArgumentParser()

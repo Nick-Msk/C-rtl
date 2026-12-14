@@ -328,11 +328,24 @@ def carry_ddl_columns(src: Path, stats: dict) -> None:
                 
                 # Find extra columns in target (for reporting only)
                 extra = set(tgt_cols_norm.keys()) - set(src_cols_norm.keys())
+                allow_drop = db.get_param("check", "ddl_allow_drop", True)
                 for colname_norm in sorted(extra):
                     colname = tgt_cols_norm[colname_norm]
-                    stats["columns_extra"] += 1
-                    print(f"[carry] ddl: keep extra column {name}.{colname} "
-                          f"(absent in source; removal disabled)")
+                    if not allow_drop:
+                        stats["columns_extra"] += 1
+                        print(f"[carry] ddl: keep extra column {name}.{colname} "
+                            f"(absent in source; removal disabled)")
+                        continue
+                    try:
+                        con.execute(f'ALTER TABLE "{name}" DROP COLUMN "{colname}"')
+                        stats["columns_dropped"] += 1
+                        print(f"[carry] ddl: column {name}.{colname} dropped "
+                            f"(absent in source)")
+                    except sqlite3.OperationalError as exc:
+                        stats["columns_drop_failed"] += 1
+                        print(f"[carry] ddl: column {name}.{colname} NOT dropped "
+                            f"(absent in source, but SQLite refused: {exc}); "
+                            f"recreate the table manually")
     finally:
         s.close()
 
@@ -396,9 +409,17 @@ def carry_ddls(src: Path) -> dict:
     if not src.is_file() or src.resolve() == db.DB_PATH.resolve():
         return {}
     print(f"[carry] ddl: syncing schema from {src.name}")
-    stats = {"tables_added": 0, "columns_added": 0, "indexes_added": 0,
-             "columns_skipped": 0, "indexes_skipped": 0, "checks_warned": 0,
-             "tables_extra": 0, "columns_extra": 0, "indexes_extra": 0}
+    stats = {"tables_added": 0, 
+             "columns_added": 0, 
+             "indexes_added": 0,
+             "columns_skipped": 0, 
+             "indexes_skipped": 0, 
+             "checks_warned": 0,
+             "tables_extra": 0, 
+             "columns_extra": 0, 
+             "indexes_extra": 0,
+             "columns_dropped": 0, 
+             "columns_drop_failed": 0}
     carry_ddl_tables(src, stats)     # tables first: columns/indexes need them
     carry_ddl_columns(src, stats)
     carry_ddl_indexes(src, stats)
@@ -408,18 +429,23 @@ def carry_ddls(src: Path) -> dict:
 
 
 def carry_ddl_summary(stats: dict) -> None:
+    dropped = stats.get("columns_dropped", 0)
+    drop_failed = stats.get("columns_drop_failed", 0)
     print(f"[carry] ddl totals: "
           f"{stats['tables_added']} table(s), "
           f"{stats['columns_added']} column(s), "
           f"{stats['indexes_added']} index(es) added; "
-          f"0 removed (DDL removal disabled)")
+          f"{dropped} column(s) dropped")
     extra = stats["tables_extra"] + stats["columns_extra"] + stats["indexes_extra"]
     if extra:
         print(f"[carry] ddl totals: {extra} extra object(s) in target kept "
-              f"(absent in source, removal disabled)")
+              f"(absent in source; table/index removal disabled)")
     if stats["columns_skipped"]:
         print(f"[carry] ddl totals: {stats['columns_skipped']} column(s) "
               f"skipped — need manual table recreation")
+    if drop_failed:
+        print(f"[carry] ddl totals: {drop_failed} column(s) could NOT be "
+              f"dropped — recreate the table manually")
     if stats["indexes_skipped"]:
         print(f"[carry] ddl totals: {stats['indexes_skipped']} index(es) "
               f"skipped — target table missing")

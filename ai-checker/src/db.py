@@ -2341,39 +2341,31 @@ def ast_param(projname: str, name: str, default: str = "") -> str:
 
 
 def ast_store_params(projname: str, module: str,
-                     values: dict[str, str],
-                     descrs: dict[str, str] | None = None,
-                     is_parsed: int = 0) -> None:
-    """Upsert AST params for (projname, module). Same override
-    semantics as params: if value != default_value, the row was
-    hand-edited and survives refresh — only default_value is
-    updated then. is_parsed: 0 = ai-ast-init, 1 = auto-parsed."""
+                     values: dict[str, tuple[str, int]],
+                     descrs: dict[str, str] | None = None) -> None:
+    """Upsert AST params for (projname, module).
+    values: {name: (value, is_parsed)}. is_parsed: 0 = user-typed,
+    1 = auto-parsed from build output."""
     now = _now_iso()
     descrs = descrs or {}
     with connect() as con:
-        for name, val in values.items():
+        for name, (val, parsed) in values.items():
             row = con.execute(
-                "SELECT value, default_value FROM ast_projparams "
+                "SELECT value FROM ast_projparams "
                 "WHERE projname = ? AND module = ? AND name = ?",
                 (projname, module, name)).fetchone()
             if row is None:
                 con.execute(
                     "INSERT INTO ast_projparams "
-                    "(projname, module, name, value, default_value, "
-                    " is_parsed, descr, dt) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (projname, module, name, val, val, is_parsed,
+                    "(projname, module, name, value, is_parsed, descr, dt) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (projname, module, name, val, parsed,
                      descrs.get(name, ""), now))
-                continue
-            keep = (row["value"]
-                    if row["value"] != row["default_value"] else val)
-            con.execute(
-                "UPDATE ast_projparams SET value = ?, default_value = ?, "
-                "is_parsed = ?, descr = ?, dt = ? "
-                "WHERE projname = ? AND module = ? AND name = ?",
-                (keep, val, is_parsed, descrs.get(name, ""), now,
-                 projname, module, name))
-            if keep != val:
-                print(f"[ast] {projname}.{module}.{name}: kept local "
-                      f"override {keep!r} (build says {val!r})",
-                      file=sys.stderr)
+            else:
+                con.execute(
+                    "UPDATE ast_projparams SET value = ?, is_parsed = ?, "
+                    "descr = ?, dt = ? "
+                    "WHERE projname = ? AND module = ? AND name = ?",
+                    (val, parsed, descrs.get(name, ""), now,
+                     projname, module, name))
+                
