@@ -209,13 +209,15 @@ cmp(const void *v1, const void *v2)
 	return strcmp(m1->module, m2->module);
 }
 
-/* qsort is not stable and bsearch on equal keys is arbitrary: names must be unique. */
+/**
+ * @brief Comparator for bsearch/qsort on LogModlevel by module name.
+ * @return <0, 0, or >0 in strcmp fashion.
+ */
 static bool
 modlist_has_duplicates(const LogModlevel *list, int cnt)
 {
-	for (int i = 0; i < cnt; i++)
-		for (int j = i + 1; j < cnt; j++)
-			if (strcmp(list[i].module, list[j].module) == 0)
+	for (int i = 1; i < cnt; i++)
+			if (strcmp(list[i].module, list[i - 1].module) == 0)
 				return true;
 	return false;
 }
@@ -500,7 +502,7 @@ log_modsave(const char *name)
 		fclose(f);
 		return false;
 	}
-	return true;
+	return fclose(f) == 0;
 }
 
 /**
