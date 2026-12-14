@@ -87,7 +87,7 @@ TEST_BIN      = $(DEBUG)/test_$(PROJNAME)
 
 DEPFILES      = $(OBJ_LIST:.o=.d) $(TEST_OBJ_LIST:.o=.d) $(REL_OBJ_LIST:.o=.d)
 
-.PHONY: all lib librelease test check \
+.PHONY: all lib librelease test buildonly-test check \
 		analyze analyze-lib analyze-test analyze-ext \
         asan_check asan_leak clean list arch-logs \
         clean-logs-$(PROJNAME) FORCE
@@ -161,7 +161,10 @@ clean-logs-$(PROJNAME):
 
 ifeq ($(HAVE_CRITERION),yes)
 
-test: clean-logs-$(PROJNAME) $(TEST_BIN)
+buildonly-test: $(TEST_BIN)
+	@echo "Built test binary: $(TEST_BIN)"
+
+test: clean-logs-$(PROJNAME) buildonly-test
 	@$(SAN_RUN) $(TEST_BIN); status=$$?; \
 	 if [ "$(TEST_LOG)" = "1" ]; then \
 	    $(MAKE) --no-print-directory merge-logs-$(PROJNAME); \
@@ -176,7 +179,7 @@ $(TEST_BIN): $(OBJ_LIST) $(TEST_OBJ_LIST) $(REQ_ARCHIVES) | $(DEBUG)
 
 else
 
-test:
+buildonly-test:
 	@if [ "$(REQUIRE_CRITERION)" = "1" ]; then \
 	    echo "ERROR: Criterion not found, REQUIRE_CRITERION=1" >&2; \
 	    exit 1; \
@@ -184,6 +187,8 @@ test:
 	 echo "SKIP: Criterion not installed (pkg-config --exists criterion failed)"; \
 	 echo "      Install with: brew install criterion   (macOS)"; \
 	 echo "                    apt install libcriterion-dev  (Debian/Ubuntu)"
+
+test: buildonly-test
 
 endif
 
