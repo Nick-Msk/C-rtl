@@ -351,10 +351,11 @@ class Engine:
                                context=context, payload=payload))
         self.stat["context_chars"] += len(context)
         self.stat["payload_chars"] += len(payload)
-        print(f"[ast] emit {f.name}: {len(blocks)} block(s), "
-              f"{len(usrs)} decl(s) in context, "
-              f"payload={len(payload):,}, context={len(context):,}",
-              file=sys.stderr)
+        if self.verbose:
+            print(f"[ast] emit {f.name}: {len(blocks)} block(s), "
+                f"{len(usrs)} decl(s) in context, "
+                f"payload={len(payload):,}, context={len(context):,}",
+                file=sys.stderr)
 
     def _context(self, usrs: set[str]) -> str:
         parts = []
