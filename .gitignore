@@ -30,4 +30,6 @@ GITEA_TOKEN
 .docker-image-stamp
 #test suite
 */tests/repo
+#ast
+runsdata/
 
