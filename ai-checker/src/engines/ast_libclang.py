@@ -69,6 +69,7 @@ class Engine:
         self._names: set[str] = set()
         self._by_usr: dict = {}
         self._decl_text: dict[str, str] = {}
+        self._decl_origin: dict[str, str] = {}
         self.stat = {"units_planned": 0, "files_parsed": 0,
                      "files_failed": 0, "diag_errors": 0,
                      "context_chars": 0, "payload_chars": 0}
@@ -169,12 +170,14 @@ class Engine:
         str with byte offsets shifts every block past the first non-ASCII
         character (→, — in doxygen comments) and cuts tokens in half."""
         e = c.extent
+        if not e.start.file:
+            return ""
         p = Path(e.start.file.name).resolve()
         if p not in self._src:
             self._src[p] = p.read_bytes()
         body = self._src[p][e.start.offset:e.end.offset].decode(
             "utf-8", errors="replace")
-        doc = c.raw_comment or ""          # doxygen; extent его НЕ содержит
+        doc = c.raw_comment or ""
         return (doc + "\n" + body) if doc else body
 
     def _block(self, c) -> str:
@@ -275,6 +278,7 @@ class Engine:
         here would throw away the very contracts the slice needs:
         FILE/va_list from stdio.h, logsimple from log.h, the module's
         own macros. Origin is recorded so recursion stays in-project."""
+
         kinds = (self.cx.CursorKind.STRUCT_DECL, self.cx.CursorKind.UNION_DECL,
                  self.cx.CursorKind.ENUM_DECL, self.cx.CursorKind.TYPEDEF_DECL,
                  self.cx.CursorKind.VAR_DECL, self.cx.CursorKind.FUNCTION_DECL,
@@ -282,6 +286,8 @@ class Engine:
         for c in tu.cursor.get_children():
             if c.kind not in kinds:
                 continue
+            if not c.extent.start.file:
+                continue          # builtin / -D / synthetic — no source text
             u = c.get_usr()
             if not u or u in self._by_usr:
                 continue
