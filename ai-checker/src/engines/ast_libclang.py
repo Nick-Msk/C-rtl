@@ -407,7 +407,7 @@ class Engine:
     # ── indexing ────────────────────────────────────────────────────
     def _file_scope(self, tu, f: Path) -> tuple[list[str], set[str]]:
         """Top-level declarations that are NOT function bodies: macros,
-        typedefs, structs/enums, globals and (in headers) prototypes.
+        typedefs, structs/enums, globals, and (for headers) prototypes.
         Returns (texts, referenced USRs) so the emit gets a real context:
         a header's file-scope unit must carry its dependencies (FILE,
         logsimple, invraise macros) or the LLM reviews it in isolation."""
@@ -415,13 +415,18 @@ class Engine:
                  self.cx.CursorKind.MACRO_DEFINITION,
                  self.cx.CursorKind.TYPEDEF_DECL,
                  self.cx.CursorKind.STRUCT_DECL,
-                 self.cx.CursorKind.ENUM_DECL)
+                 self.cx.CursorKind.ENUM_DECL,
+                 self.cx.CursorKind.FUNCTION_DECL)  # ← добавить прототипы
         out: list[str] = []
         empty = 0
         usrs: set[str] = set()
         for c in tu.cursor.get_children():
             if not self._here(c, f) or c.kind not in kinds:
                 continue
+            # Для FUNCTION_DECL — только прототипы, не определения
+            if (c.kind == self.cx.CursorKind.FUNCTION_DECL
+                    and c.is_definition()):
+                continue  # тело уже в per_file через _functions
             t = self._text(c)
             if t.strip():
                 out.append(t)
