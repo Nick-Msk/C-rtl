@@ -359,6 +359,10 @@ CREATE TABLE IF NOT EXISTS projmodules (
     PRIMARY KEY (projname, name)
 );
 CREATE INDEX IF NOT EXISTS ix_projmodules_relativepath ON projmodules(relativepath);
+-- UNIQUE on name alone: projfiles.module REFERENCES projmodules(name)
+-- needs a unique parent key. The PK is (projname, name), so this index
+-- is what makes that FK legal. Same pattern as ux_projpaths_name above.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_projmodules_name ON projmodules(name);
 
 CREATE TABLE IF NOT EXISTS projfiles (
     name        TEXT PRIMARY KEY,
@@ -392,7 +396,7 @@ CREATE TABLE IF NOT EXISTS data_transfer (
 
 -- AST engine parameters: per-module compile flags captured from build commands.
 -- (projname, module, name) is the composite PK; module FK -> projmodules(name).
--- value = effective (user-editable); default_value = what build said (refresh).
+-- value = effective (user-editable).
 -- is_parsed: 0 = init param (ai-ast-init), 1 = parsed param (auto-detected).
 CREATE TABLE IF NOT EXISTS ast_projparams (
     projname      TEXT NOT NULL,
@@ -406,5 +410,5 @@ CREATE TABLE IF NOT EXISTS ast_projparams (
     FOREIGN KEY (projname, module) REFERENCES projmodules(projname, name) ON DELETE CASCADE
 );
 
-PRAGMA user_version = 20;
+PRAGMA user_version = 21;
 
