@@ -185,8 +185,8 @@ def init_module(projname: str,
     from common import brief_list
     print(f"[ast] {projname}.{module}: {len(srcs)} built source(s): "
           f"{brief_list(srcs)}", file=sys.stderr)
-    cc_bin = flags.get("cc") or "cc"
-    store_system_includes(projname, capture_system_includes(cc_bin))
+    store_system_includes(projname,
+                          capture_system_includes(flags.get("cc") or "cc"))
 
 
 def show_params(projname: str, module: str) -> None:
@@ -198,19 +198,20 @@ def show_params(projname: str, module: str) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["init", "show"])
-    ap.add_argument("--cmd", default="make test")
+    ap.add_argument("--cmd", default="",
+                    help="build command, e.g. 'make lib-checker'")
     ap.add_argument("--projname", default="")
     ap.add_argument("--module", default=".",
                     help="module name (default: '.')")
     a = ap.parse_args()
-    
     pn = a.projname or db.projpath_name_for(ROOT)
-    
     if a.cmd == "show":
         show_params(pn, a.module)
-    else:
-        init_module(pn, a.module, a.cmd)
-    
+        return 0
+    if not a.cmd.strip():
+        sys.exit("ERROR: --cmd is required for init "
+                 "(e.g. AST_CMD=\"make lib-checker\")")
+    init_module(pn, a.module, a.cmd)
     return 0
 
 

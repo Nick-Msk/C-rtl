@@ -280,8 +280,7 @@ ai-proj-detach:  ## drop current attachment (or NAME=<proj>); DB preserved
 
 ai-ast-init:   ## capture compile flags from a build command (AST_CMD="make test", MODULE=".")
 	@$(AI_RUN) src/astcfg.py init --cmd "$(AST_CMD)" \
-	  $(if $(MODULE),--module $(MODULE),) \
-	  $(if $(EXCLUDE),--exclude "$(EXCLUDE)",)
+	  $(if $(MODULE),--module $(MODULE),)
 
 ai-ast-show:   ## show captured per-project AST params (MODULE=".")
 	@$(AI_RUN) src/astcfg.py show $(if $(MODULE),--module $(MODULE),)
