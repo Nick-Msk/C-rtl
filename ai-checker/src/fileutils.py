@@ -200,16 +200,16 @@ def clear_files(directory: Path, pattern: str) -> int:
 
 # ─── Raw chunk dumps (check.rawlog) ──────────────────────────────────
 
-def rawlog_prepare(sub: Path, prefix: str) -> Path:
-    """reports/<proj>/rawdata: create it and drop <prefix>_*.raw left by
-    previous runs of the SAME engine. Other engines' dumps stay, so a
-    chunk prompt and an AST prompt can be diffed side by side."""
-    d = prepare_dir(sub / "rawdata")
-    removed = clear_files(d, f"{prefix}_*.raw")
-    if removed:
-        print(f"[ai-checker] rawlog: cleared {removed} old {prefix} "
-              f"dump(s) in {d}", file=sys.stderr)
-    return d
+def rawlog_prepare(sub: Path, prefix: str, runid: int = 0) -> Path:
+    """reports/<proj>/<engine>/rawdata/<runid>/ — one dir per run, so
+    dumps of different runs never mix. Clears this run's own leftovers:
+    a re-run of the same runid must not append to stale files."""
+    
+    raw = sub / "rawdata" / str(runid) if runid else sub / "rawdata"
+    raw.mkdir(parents=True, exist_ok=True)
+    for old in raw.glob(f"{prefix}_*.raw"):
+        old.unlink()
+    return raw
 
 
 def rawlog_write(raw_dir: Path, prefix: str, i: int, text: str) -> None:

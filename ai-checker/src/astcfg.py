@@ -182,7 +182,11 @@ def init_module(projname: str,
     flags = capture_build_flags(cmd, ROOT)
     store_build_flags(projname, module, flags)
     srcs = flags.get("sources", "").split()
+    hdrs = db.module_files(module, "include")
+    
     from common import brief_list
+    print(f"[ast] {projname}.{module}: {len(hdrs)} header(s) reviewed "
+          f"as module API: {brief_list(hdrs)}", file=sys.stderr)
     print(f"[ast] {projname}.{module}: {len(srcs)} built source(s): "
           f"{brief_list(srcs)}", file=sys.stderr)
     store_system_includes(projname,

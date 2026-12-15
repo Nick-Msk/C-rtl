@@ -2373,4 +2373,12 @@ def ast_store_params(projname: str, module: str,
                     (val, parsed, descrs.get(name, ""), now,
                      projname, module, name))
 
-       
+def module_files(module: str, ftype: str = "") -> list[str]:
+    """Inventory names of one module, optionally filtered by type."""
+    q = "SELECT name FROM projfiles WHERE module = ? AND del = 0 AND excl = 0"
+    args: list = [module]
+    if ftype:
+        q += " AND type = ?"
+        args.append(ftype)
+    with connect() as con:
+        return [r["name"] for r in con.execute(q + " ORDER BY name", args)]

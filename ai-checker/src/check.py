@@ -356,9 +356,8 @@ def _print_project_summary(ctx: dict, total_dur: float) -> None:
     u = ctx["usage"]
     print(f"[ai-checker] done: {ctx['name']} -> {ctx['report_rel']}  "
           f"[{fmt_dur(total_dur)} · {volume_str(u)} · "
-          f"{sum(ctx['chunk_chars']):,} chars · "
-          f"{u['prompt_tokens']:,} in / {u['completion_tokens']:,} out]",
-          file=sys.stderr)
+          f"{u['prompt_tokens']:,} in / {u['completion_tokens']:,} out "
+          f"({u['requests']} request(s))]", file=sys.stderr)
 
 
 def _push_tracker(project: str) -> None:
@@ -406,7 +405,7 @@ def _process_project(name,
     # Rawlog setup: dump raw user prompts to reports/<proj>/rawdata/
     prefix = getattr(eng, "rawlog_prefix", state["engine"])
     ctx["rawlog_prefix"] = prefix
-    ctx["raw_dir"] = (fileutils.rawlog_prepare(ctx["sub"], prefix)
+    ctx["raw_dir"] = (fileutils.rawlog_prepare(ctx["sub"], prefix, runid)
                     if state["rawlog"] else None)
 
     try:
