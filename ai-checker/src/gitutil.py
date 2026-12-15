@@ -880,6 +880,43 @@ def merge_info(fix_commit: str, ref: str) -> tuple[str, str]:
     return sha, msg
 
 
+def ast_checkout_path(projname: str) -> Path:
+    """runsdata/ast-checkout/<projname>/ — имя РЕПОЗИТОРИЯ (ngutils),
+    не модуля (checker): модуль лежит внутри как подкаталог."""
+    from common import AI_ROOT
+    return AI_ROOT / "runsdata" / "ast-checkout" / projname
+
+
+def ensure_ast_checkout(orig_root: Path, projname: str) -> Path:
+    """Detached worktree of orig_root. --detach avoids 'branch already
+    checked out'. Non-git dirs fall back to a plain copy."""
+    import shutil
+    import subprocess
+    checkout = ast_checkout_path(projname)
+    if checkout.exists():
+        return checkout
+    checkout.parent.mkdir(parents=True, exist_ok=True)
+    if not (orig_root / ".git").exists():
+        shutil.copytree(orig_root, checkout,
+                        ignore=shutil.ignore_patterns(".git", "build",
+                                                      "*.o", "*.a"))
+        print(f"[ast] copied (non-git) -> {checkout}", file=sys.stderr)
+        return checkout
+    subprocess.run(["git", "worktree", "add", "--detach",
+                    str(checkout), "HEAD"],
+                   cwd=orig_root, check=True)
+    print(f"[ast] worktree {checkout} @ HEAD", file=sys.stderr)
+    return checkout
+
+
+def remove_ast_checkout(orig_root: Path, projname: str) -> None:
+    import subprocess
+    checkout = ast_checkout_path(projname)
+    if checkout.exists():
+        subprocess.run(["git", "worktree", "remove", "--force",
+                        str(checkout)], cwd=orig_root, check=False)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="ai-checker git artifacts: branch cleanup and worktree teardown")

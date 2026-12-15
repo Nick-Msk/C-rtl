@@ -28,42 +28,62 @@ class Engine:
         except ImportError as exc:
             raise ImportError("libclang missing: uv add libclang") from exc
         self.cx = cindex
-        self.ctx = ctx
+        self.runid = ctx.runid or 0
         self.idx = cindex.Index.create()
+
+        self.orig_root = ctx.root.resolve()             # ngutils
+        self.projname = db.projpath_name_for(ctx.root)  # 'ngutils'
+        self.module = ctx.project                       # 'checker'
+
+        from gitutil import ensure_ast_checkout
+        self.checkout = ensure_ast_checkout(self.orig_root, self.projname)
+        self.module_root = self.checkout / self.module  # checkout/checker
+
+        self.ctx = base.RunContext(
+            project=ctx.project, lang=ctx.lang,
+            root=self.checkout, out_root=ctx.out_root,
+            budget=ctx.budget, tag_chars=ctx.tag_chars,
+            full_headers=ctx.full_headers, carry_hint=ctx.carry_hint)
+
         self._src: dict[Path, str] = {}
         self._names: set[str] = set()
-        self.runid = ctx.runid or 0
+        self._by_usr: dict = {}                 # ← НЕ было: _decls упадёт
+        self._decl_text: dict[str, str] = {}    # ← НЕ было: _slice упадёт
         self.stat = {"units_planned": 0, "files_parsed": 0,
-                     "files_fallback": 0, "diag_errors": 0,
+                     "files_failed": 0, "diag_errors": 0,
                      "context_chars": 0, "payload_chars": 0}
 
+    def _map(self, f: Path) -> Path:
+        """Inventory path (orig_root/…) -> same relative path in checkout."""
+        return (self.checkout
+                / f.resolve().relative_to(self.orig_root)).resolve()
+
     def _flags(self) -> list[str]:
-        """Build clang flags from ast_projparams.
-        Project flags under module=<self.ctx.project> (e.g. 'checker'),
-        system include dirs under module='.' (shared across modules)."""
-        pn = db.projpath_name_for(self.ctx.root)
-        mod = self.ctx.project
-        p = db.ast_params(pn, mod)
-        sys_p = db.ast_params(pn, ".")
-
+        p = db.ast_params(self.projname, self.module)
+        sys_p = db.ast_params(self.projname, ".")
         flags = ["-std=" + (p.get("std") or "c11")]
-
-        # Project include dirs (-I)
-        flags += ["-I" + d for d in (p.get("include_dirs") or "").split() if d]
-
-        # Project defines (-D)
-        flags += ["-D" + d for d in (p.get("defines") or "").split() if d]
-
-        # Project extra flags
+        for d in (p.get("include_dirs") or "").split():
+            if not d:
+                continue
+            path = Path(d)
+            if not path.is_absolute():
+                path = (self.module_root / path).resolve()   # ← МОДУЛЬ
+            flags.append(f"-I{path}")
+        for d in (p.get("defines") or "").split():
+            if d:
+                flags.append(f"-D{d}")
         flags += (p.get("extra_flags") or "").split()
-
-        # System include dirs from cc -x c -E -v (stored under module='.')
         for d in (sys_p.get("include_dirs") or "").split():
             if d:
                 flags += ["-isystem", d]
-
-        print(f"[ast] {mod} flags: {' '.join(flags)}", file=sys.stderr)
+        print(f"[ast] {self.module} flags: {' '.join(flags)}", file=sys.stderr)
         return flags
+
+    def _compile_cmd(self, path: Path, flags: list[str]) -> str:
+        cc = db.ast_param(self.projname, "cc", "cc", module=self.module)
+        def q(s: str) -> str:
+            return f'"{s}"' if " " in s or '"' in s else s
+        return " ".join([cc] + [q(f) for f in flags] + ["-c", q(str(path))])
 
    
     def _system_include_paths(self) -> list[str]:
@@ -186,12 +206,13 @@ class Engine:
     
     def _save_error(self, path: Path, flags: list[str],
                     diagnostics, reason: str) -> Path:
-        """Save full diagnostic to reports/<proj>/ast-error/<runid>/."""
         
-        err_root = self.ctx.out_root / self.ctx.project / "ast-error"
-        err_dir = err_root / str(self.runid) if self.runid else err_root
+        """Save diagnostic to reports/<project>/ast-error/<runid>/."""
+        err_dir = (self.ctx.out_root / self.ctx.project
+                / "ast-error" / str(self.runid))
         err_dir.mkdir(parents=True, exist_ok=True)
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        
         err_file = err_dir / f"{ts}_{path.name}.txt"
         with open(err_file, "w", encoding="utf-8") as f:
             f.write(f"File: {path}\n")
@@ -290,32 +311,35 @@ class Engine:
         self.stat["context_chars"] += len(context)
         self.stat["payload_chars"] += len(payload)
 
-    def _compile_cmd(self, path: Path, flags: list[str]) -> str:
-        """Reconstruct the cc command line for diagnostic purposes.
-        Not executed — just printed so you can copy-paste it into a
-        shell to reproduce the parse failure manually."""
-        cc = db.ast_param(db.projpath_name_for(self.ctx.root), "cc", "cc")
-        def q(s: str) -> str:
-            return f'"{s}"' if " " in s or '"' in s else s
-        parts = [cc] + [q(f) for f in flags] + ["-c", q(str(path))]
-        return " ".join(parts)
-
-    # ── planning ────────────────────────────────────────────────────
     def units(self, files: list[Path]) -> list[base.Unit]:
-
         ctx = self.ctx
         flags = self._flags()
+        exts = {e.strip().lower()
+                for e in str(db.get_param("check", "extensions", ".c,.h")
+                             ).split(",") if e.strip()}
+        skipped = [f.name for f in files if f.suffix.lower() not in exts]
+        if skipped:
+            print(f"[ast] {ctx.project}: skip non-source: {', '.join(skipped)}",
+                  file=sys.stderr)
+        mapped = [self._map(f) for f in files if f.suffix.lower() in exts]
+
         per_file: dict[Path, list] = {}
         scope: dict[Path, list[str]] = {}
-        fallback: list[Path] = []
-        for f in files:
+        failed: list[Path] = []
+        for f in mapped:
+            if not f.is_file():
+                print(f"[ast] {f.name}: missing in checkout", file=sys.stderr)
+                failed.append(f)
+                continue
             tu = self._parse(f, flags)
             if tu is None:
-                fallback.append(f); continue
+                failed.append(f)
+                continue
             self._decls(tu, f)
             fns = self._functions(tu, f)
             if not fns and f.suffix.lower() not in HEADER_EXTS:
-                fallback.append(f); continue
+                failed.append(f)
+                continue
             per_file[f] = fns
             self.stat["files_parsed"] += 1
             if f.suffix.lower() not in HEADER_EXTS:
@@ -332,7 +356,7 @@ class Engine:
             usrs: set[str] = set()
             size = len(hint)
             for fn in fns:
-                refs, block = self._slice(fn)          # ← вот вызов
+                refs, block = self._slice(fn)
                 add = len(block) + sum(len(self._decl_text.get(u, ""))
                                        for u in refs - usrs)
                 if blocks and size + add > ctx.budget:
@@ -342,27 +366,16 @@ class Engine:
                 usrs |= refs
                 size += add
             self._emit(units, f, hint, usrs, blocks)
-
-        # file-scope units: non-function top-level decls of each source file
         for f, parts in scope.items():
             if parts:
                 self._emit(units, f, hint, set(), parts)
 
-        if fallback:
-            pn = db.projpath_name_for(self.ctx.root)
-            fb = db.ast_module_param(pn, ".", "fallback", "1") == "1"
-            if fb:
-                print(f"[ast] {self.ctx.project}: {len(fallback)} file(s) "
-                    f"not parsable by libclang -> chunk fallback: "
-                    f"{', '.join(p.name for p in fallback)}", file=sys.stderr)
-                from . import chunk
-                chunk_eng = chunk.Engine(self.ctx)
-                units.extend(chunk_eng.units(fallback))
-                chunk_eng.close()
-            else:
-                print(f"[ast] ERROR: {len(fallback)} file(s) skipped "
-                    f"(ast.fallback=0)", file=sys.stderr)
-
+        if failed:
+            self.stat["files_failed"] = len(failed)
+            print(f"[ast] {ctx.project}: {len(failed)}/{len(mapped)} file(s) "
+                  f"NOT parsed — no chunk fallback; see "
+                  f"reports/{ctx.project}/ast-error/{self.runid}/",
+                  file=sys.stderr)
         self.stat["units_planned"] = len(units)
         return units
 
