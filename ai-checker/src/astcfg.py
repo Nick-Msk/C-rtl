@@ -21,65 +21,100 @@ _KEEP = {"-nostdinc", "-nostdinc++", "-undef", "-trigraphs",
          "-fms-extensions", "-fblocks", "-fshort-enums", "-fshort-wchar"}
 
 DESCR = {
-    "cc": "compiler binary seen in the build command",
-    "build_cmd": "command the flags were captured from",
-    "std": "-std= value (C/C++ standard)",
-    "include_dirs": "-I/-isystem dirs, space-separated, build order",
-    "defines": "-D macros, space-separated",
-    "extra_flags": "parse-relevant flags (-include/-nostdinc/…)",
-    "fallback": "1 = chunk fallback on unparsable files",
+    "cc"            : "compiler binary seen in the build command",
+    "build_cmd"     : "command the flags were captured from",
+    "std"           : "-std= value (C/C++ standard)",
+    "include_dirs"  : "-I/-isystem dirs, space-separated, build order",
+    "defines"       : "-D macros, space-separated",
+    "extra_flags"   : "parse-relevant flags (-include/-nostdinc/…)",
+    "fallback"      : "1 = chunk fallback on unparsable files",
+    "sources"       : "source files this build compiles (-c args), module-relative"
 }
 
 
 def capture_build_flags(cmd: str, cwd: Path) -> dict:
-    """Run `make -nB <target>` and extract compiler flags.
-    Returns {name: value} for ast_projparams.
-    `build_cmd` is the user's original command (is_parsed=0).
-    `dry_build_cmd` is the dry-run version we actually executed (is_parsed=1)."""
+    """Run the user's command in dry-run and read what the compiler
+    was actually told. Everything here is DERIVED (is_parsed=1) except
+    build_cmd, which the user typed (is_parsed=0). No invented defaults:
+    extensions come from params check.extensions, std stays empty if
+    the build never passed -std."""
     argv = shlex.split(cmd)
-    
-    # Add -nB to make commands for dry-run
     dry_argv = list(argv)
-    if dry_argv and dry_argv[0].endswith("make"):
+    if dry_argv and Path(dry_argv[0]).name.startswith("make"):
         dry_argv = [dry_argv[0], "-nB"] + dry_argv[1:]
-    dry_cmd = " ".join(dry_argv)
-    
-    result = subprocess.run(dry_argv, cwd=cwd, capture_output=True,
-                            text=True, check=False)
-    out = result.stdout.splitlines()
-    
-    # Parse compiler invocations from dry-run output
+    dry_cmd = shlex.join(dry_argv)
+
+    exts = {e.strip().lower()
+            for e in db.get_param("check", "extensions").split(",")
+            if e.strip()}
+    if not exts:
+        sys.exit("ERROR: params check.extensions is empty — cannot tell "
+                 "source files from other compiler arguments")
+
+    r = subprocess.run(dry_argv, cwd=cwd, capture_output=True,
+                       text=True, check=False)
+
     cc = std = None
-    inc, defs, extra = [], [], []
-    for ln in out:
+    inc: list[str] = []
+    defs: list[str] = []
+    extra: list[str] = []
+    srcs: list[str] = []
+
+    def add(seq: list[str], val: str) -> None:
+        if val and val not in seq:
+            seq.append(val)
+
+    for ln in r.stdout.splitlines():
         try:
             toks = shlex.split(ln, comments=True)
         except ValueError:
             continue
         if not toks or not _CC_BASE.search(toks[0]):
             continue
-        cc = toks[0]
-        for t in toks:
+        cc = cc or toks[0]
+        i = 1
+        while i < len(toks):
+            t = toks[i]
+            nxt = toks[i + 1] if i + 1 < len(toks) else ""
             if t.startswith("-std="):
-                std = t[5:]
+                std = std or t[5:]
+            elif t == "-I":
+                add(inc, nxt); i += 2; continue
             elif t.startswith("-I"):
-                inc.append(t[2:] if len(t) > 2 else "")
+                add(inc, t[2:])
+            elif t == "-D":
+                add(defs, nxt); i += 2; continue
             elif t.startswith("-D"):
-                defs.append(t[2:] if len(t) > 2 else "")
-    
+                add(defs, t[2:])
+            elif t in _TWO:
+                if t == "-include":
+                    add(extra, t); add(extra, nxt)
+                else:
+                    add(inc, nxt)          # -isystem/-iquote/-idirafter
+                i += 2; continue
+            elif t in _KEEP:
+                add(extra, t)
+            elif t == "-c":
+                add(srcs, nxt); i += 2; continue
+            elif (not t.startswith("-")
+                  and Path(t).suffix.lower() in exts
+                  and toks[i - 1] != "-o"):
+                add(srcs, t)               # cc foo.c -o foo (без -c)
+            i += 1
+
     if cc is None:
-        sys.exit(f"ERROR: no compiler invocation in `{cmd}` output; "
-                 f"pick a target that actually compiles (make -nB)")
-    
+        sys.exit(f"ERROR: no compiler invocation in `{dry_cmd}` output; "
+                 f"pick a target that actually compiles")
+
     return {
         "cc": cc,
         "build_cmd": cmd,
         "dry_build_cmd": dry_cmd,
-        "std": std or "c11",
+        "std": std or "",
         "include_dirs": " ".join(inc),
         "defines": " ".join(defs),
         "extra_flags": " ".join(extra),
-        "fallback": "1",
+        "sources": " ".join(sorted({str(Path(s)) for s in srcs})),
     }
 
 
@@ -138,11 +173,20 @@ def store_system_includes(projname: str, dirs: list[str]) -> None:
     print(f"[ast] {projname}.'.': sys inc={len(dirs)} dir(s)", file=sys.stderr)
 
 
-def init_module(projname: str, module: str, cmd: str) -> None:
+def init_module(projname: str, 
+                module: str, 
+                cmd: str,
+                exclude: tuple[str, ...] = ()) -> None:
     """Capture build flags and system includes for a module.
     Build flags go to the specific module, system includes to module='.'."""
+
     flags = capture_build_flags(cmd, ROOT)
     store_build_flags(projname, module, flags)
+
+    srcs = flags.get("sources", "").split()
+    off, on = db.ast_mark_unbuilt(module, srcs, list(exclude))
+    print(f"[ast] {projname}.{module}: {len(srcs)} built source(s), "
+          f"{off} excluded, {on} re-included", file=sys.stderr)
     
     # System includes are shared across modules
     cc_bin = flags.get("cc") or "cc"

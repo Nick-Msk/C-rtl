@@ -2372,4 +2372,31 @@ def ast_store_params(projname: str, module: str,
                     "WHERE projname = ? AND module = ? AND name = ?",
                     (val, parsed, descrs.get(name, ""), now,
                      projname, module, name))
-                
+
+def ast_mark_unbuilt(module: str, sources: list[str],
+                     extra: list[str] = ()) -> tuple[int, int]:
+    """excl=1 for module SOURCE files this build does not compile.
+    Resets previous marks: switching lib-checker -> test-checker
+    re-includes tests. Headers (type='include') are never touched —
+    they arrive through #include, not through -c."""
+    pref = "" if module == "." else module + "/"
+    keep = {pref + str(Path(s)) for s in sources}
+    off = on = 0
+    with connect() as con:
+        for r in con.execute("SELECT name, excl FROM projfiles "
+                             "WHERE module = ? AND type = 'source' AND del = 0",
+                             (module,)).fetchall():
+            name = r["name"]
+            want = 1 if (name not in keep
+                         or any(p in name for p in extra)) else 0
+            if r["excl"] != want:
+                con.execute("UPDATE projfiles SET excl = ?, dt = ? "
+                            "WHERE name = ?", (want, _now_iso(), name))
+                if want:
+                    off += 1
+                    print(f"[ast] {name}: excluded (not in build)")
+                else:
+                    on += 1
+                    print(f"[ast] {name}: re-included (in build)")
+    return off, on
+            

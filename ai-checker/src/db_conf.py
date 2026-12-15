@@ -116,7 +116,8 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("test", "stub_port")           : 0,
     ("test", "stub_chunk")          : 256,
     ("test", "stub_model")          : "emulated",
-    ("ast", "strict"):              False,       # 1 = abort if ALL files fail to parse
+    ("ast", "strict")               : False,       # 1 = abort if ALL files fail to parse
+    ("ast", "branch")               : "",     # empty = defined from origin/HEAD
 }
 
 MODULES: dict[str, str] = {

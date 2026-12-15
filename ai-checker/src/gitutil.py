@@ -887,34 +887,87 @@ def ast_checkout_path(projname: str) -> Path:
     return AI_ROOT / "runsdata" / "ast-checkout" / projname
 
 
-def ensure_ast_checkout(orig_root: Path, projname: str) -> Path:
-    """Detached worktree of orig_root. --detach avoids 'branch already
-    checked out'. Non-git dirs fall back to a plain copy."""
-    import shutil
-    import subprocess
+
+def ast_follow_branch(orig_root: Path) -> str:
+    """ast.branch if set, else origin/HEAD, else the current branch.
+    No invented 'main'/'master'."""
+    import db
+    b = str(db.get_param("ast", "branch") or "").strip()
+    if b:
+        return b
+    r = git_in(orig_root, "symbolic-ref", "--short",
+               "refs/remotes/origin/HEAD", check=False)
+    if r.returncode == 0 and r.stdout.strip():
+        return r.stdout.strip().removeprefix("origin/")
+    r = git_in(orig_root, "rev-parse", "--abbrev-ref", "HEAD", check=False)
+    v = r.stdout.strip()
+    if r.returncode == 0 and v and v != "HEAD":
+        return v
+    sys.exit(f"ERROR: cannot detect branch for {orig_root}; "
+             f"set params ast.branch")
+
+
+def ensure_ast_checkout_updated(orig_root: Path, projname: str,
+                                *, pinned: str | None = None) -> Path:
+    """Create or REFRESH runsdata/ast-checkout/<projname>/.
+    pinned = this run's baseline sha -> stay there (reproducible re-runs).
+    pinned None -> follow ast.branch, because the baseline is not fixed yet."""
     checkout = ast_checkout_path(projname)
-    if checkout.exists():
-        return checkout
-    checkout.parent.mkdir(parents=True, exist_ok=True)
+
     if not (orig_root / ".git").exists():
+        if checkout.exists() and pinned:
+            return checkout
+        if checkout.exists():
+            shutil.rmtree(checkout, ignore_errors=True)
+        checkout.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(orig_root, checkout,
                         ignore=shutil.ignore_patterns(".git", "build",
                                                       "*.o", "*.a"))
-        print(f"[ast] copied (non-git) -> {checkout}", file=sys.stderr)
+        print(f"[ast] checkout refreshed (copy, non-git): {checkout}",
+              file=sys.stderr)
         return checkout
-    subprocess.run(["git", "worktree", "add", "--detach",
-                    str(checkout), "HEAD"],
-                   cwd=orig_root, check=True)
-    print(f"[ast] worktree {checkout} @ HEAD", file=sys.stderr)
+
+    target = pinned or ast_follow_branch(orig_root)
+    if not checkout.exists():
+        checkout.parent.mkdir(parents=True, exist_ok=True)
+        git_in(orig_root, "worktree", "prune", check=False)
+        r = git_in(orig_root, "worktree", "add", "--detach",
+                   str(checkout), target, check=False)
+        if r.returncode != 0:
+            sys.exit(f"ERROR: worktree add failed: {r.stderr.strip()}")
+        print(f"[ast] checkout created @ {target}: {checkout}", file=sys.stderr)
+        return checkout
+
+    if not pinned and git_in(orig_root, "remote", check=False).stdout.strip():
+        git_in(checkout, "fetch", "--quiet", "origin", check=False)
+    want = git_in(checkout, "rev-parse", "--verify",
+                  f"{target}^{{commit}}", check=False)
+    if want.returncode != 0:
+        sys.exit(f"ERROR: cannot resolve {target}: {want.stderr.strip()}")
+    sha = want.stdout.strip()
+    head = git_in(checkout, "rev-parse", "HEAD", check=False).stdout.strip()
+    if head == sha:
+        print(f"[ast] checkout up to date @ {sha[:7]} ({target})",
+              file=sys.stderr)
+        return checkout
+    r = git_in(checkout, "checkout", "--detach", "--force", sha, check=False)
+    if r.returncode != 0:
+        sys.exit(f"ERROR: checkout failed: {r.stderr.strip()}")
+    git_in(checkout, "clean", "-fd", check=False)
+    print(f"[ast] checkout {head[:7]} -> {sha[:7]} ({target})", file=sys.stderr)
     return checkout
 
 
 def remove_ast_checkout(orig_root: Path, projname: str) -> None:
-    import subprocess
     checkout = ast_checkout_path(projname)
+    if not checkout.exists():
+        return
+    if (orig_root / ".git").exists():
+        git_in(orig_root, "worktree", "remove", "--force",
+               str(checkout), check=False)
+        git_in(orig_root, "worktree", "prune", check=False)
     if checkout.exists():
-        subprocess.run(["git", "worktree", "remove", "--force",
-                        str(checkout)], cwd=orig_root, check=False)
+        shutil.rmtree(checkout, ignore_errors=True)
 
 
 def main() -> int:
