@@ -491,7 +491,9 @@ def _run_checks(args, model: str, runid: int) -> tuple[int, dict]:
         _process_project(name, files, args, runid, state)
         done += 1
 
-    return 0, state["all_usage"]
+    # Per-project 'done:' lines and the run total are printed by main
+    # AFTER the tracker summary: closing must precede statistics.
+    return 0, state
 
 
 def main() -> int:
