@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 import db
+import db_conf
 
 # Fallback rules, used only while a source db has no data_transfer table.
 # Once every db carries data_transfer, this constant is dead weight.
@@ -213,13 +214,17 @@ def _extract_checks(create_sql: str) -> list[str]:
 
 
 def _carry_rule_tables(s, con, rules: list[dict],
-                       have: set[str], 
-                       out: dict[str, int]) -> None:
-    """Oneway mirror of one rule table: rows present in src are UPSERTed
-    (missing inserted, existing updated on the carried columns only),
-    rows absent from src are DELETED from target. `value` must be the
-    table PK (true for every seeded rule): ON CONFLICT relies on it.
-    Loud: per-table totals plus every deletion."""
+                       have: set[str], out: dict[str, int]) -> None:
+    """Deliver NEW keys from the template; never touch existing rows.
+
+    Unlike params, rule tables have no default_value column, so a local
+    override cannot be told from a seeded default. Therefore existing
+    rows are left alone entirely (no UPDATE, no DELETE): tracker_params
+    holds tokens/URLs, trackers.enabled / statuses.terminal /
+    transition_status.allowed are local policy the template must not
+    clobber. Only keys absent from the target are inserted.
+    Loud: per-table insert count.
+    """
     for rule in rules:
         table = rule["tname"]
         cols = [c.strip() for c in rule["colname"].split(",") if c.strip()]
@@ -227,36 +232,29 @@ def _carry_rule_tables(s, con, rules: list[dict],
         if not cols or not key or table not in have:
             continue
         tgt_cols = {r[1] for r in con.execute(f'PRAGMA table_info("{table}")')}
-        extra = [] if "descr" in cols else ["descr"]   # list, не tuple!
+        extra = [] if "descr" in cols else ["descr"]
         if not set(key + cols) <= tgt_cols or not set(extra) <= tgt_cols:
             continue
         sel = ", ".join(key + cols + extra)
         src_rows = [tuple(r) for r in s.execute(f"SELECT {sel} FROM {table}")]
         if not src_rows:
-            continue          # empty source = suspicious, never a wipe command
+            continue          # empty source = suspicious, never a wipe
         src_keys = {row[:len(key)] for row in src_rows}
         tgt_keys = {tuple(r) for r in con.execute(
             f"SELECT {', '.join(key)} FROM {table}")}
-        ph = ",".join("?" * (len(key) + len(cols) + len(extra)))
-        sets = ", ".join(f"{c} = excluded.{c}" for c in cols)
+        new_keys = src_keys - tgt_keys
+        if not new_keys:
+            continue
+        ph = ", ".join("?" * (len(key) + len(cols) + len(extra)))
         con.executemany(
             f"INSERT INTO {table} ({', '.join(key + cols + extra)}) "
-            f"VALUES ({ph}) ON CONFLICT({', '.join(key)}) "
-            f"DO UPDATE SET {sets}", src_rows)
-        new, upd = len(src_keys - tgt_keys), len(src_keys & tgt_keys)
-        rem = 0
-        where = " AND ".join(f"{k} = ?" for k in key)
-        for tk in sorted(tgt_keys - src_keys):
-            con.execute(f"DELETE FROM {table} WHERE {where}", tk)
-            rem += 1
-            kdesc = ", ".join(f"{k}={v}" for k, v in zip(key, tk))
-            print(f"[carry] config: {table} ({kdesc}) deleted "
-                  f"(absent in source)")
-        out[table] = new + upd
-        if new or rem:
-            print(f"[carry] config: {table}: +{new} new, ~{upd} updated, "
-                  f"-{rem} removed")
-            
+            f"VALUES ({ph}) ON CONFLICT({', '.join(key)}) DO NOTHING",
+            [row for row in src_rows if row[:len(key)] in new_keys])
+        out[table] = out.get(table, 0) + len(new_keys)
+        print(f"[carry] config: {table}: +{len(new_keys)} new, "
+              f"{len(src_keys & tgt_keys)} existing kept")
+
+        
 def carry_ddl_tables(src: Path, 
                      stats: dict, 
                      *, 
@@ -291,13 +289,12 @@ def carry_ddl_tables(src: Path,
                       f"(absent in source; removal disabled)")
 
 
-def carry_ddl_columns(src: Path, 
-                      stats: dict,
-                      *, 
-                      allow_drop: bool) -> None:
-    """Add columns present in src tables but missing in target tables.
-    Column defs are taken verbatim from src's CREATE TABLE. Columns with
+def carry_ddl_columns(src: Path, stats: dict, *, allow_drop: bool) -> None:
+    """Add columns present in src but missing in target; drop columns
+    present in target but absent in src (when allow_drop). Column defs
+    are taken verbatim from src's CREATE TABLE. Columns with
     PRIMARY KEY / UNIQUE / CHECK cannot be ADDed and are reported."""
+
     s = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
     try:
         src_tables = {r[0]: r[1] for r in s.execute(
@@ -310,65 +307,49 @@ def carry_ddl_columns(src: Path,
             for name in sorted(src_tables):
                 if name not in tgt_tables:
                     continue      # whole table is carry_ddl_tables' job
-                
-                # Parse source columns from CREATE TABLE
                 src_cols = dict(_split_create_columns(src_tables[name]))
-                
-                # Get target columns from PRAGMA
-                tgt_cols_raw = con.execute(f'PRAGMA table_info("{name}")').fetchall()
-                tgt_cols = {r[1] for r in tgt_cols_raw}  # r[1] = column name
-                
-                # Normalize column names for comparison (lowercase, strip quotes)
-                def normalize(name: str) -> str:
-                    return name.lower().strip('"`[]')
-                
-                src_cols_norm = {normalize(k): k for k in src_cols}
-                tgt_cols_norm = {normalize(c): c for c in tgt_cols}
-                
-                # Find missing columns
-                missing = set(src_cols_norm.keys()) - set(tgt_cols_norm.keys())
-                
-                # drop extra columns (absent in source)
-                for colname_norm in missing:
-                    colname = tgt_cols_norm[colname_norm]
-                    if allow_drop:
-                        try:
-                            con.execute(f'ALTER TABLE "{name}" DROP COLUMN "{colname}"')
-                            stats["columns_dropped"] += 1
-                            print(f"[carry] ddl: column {name}.{colname} dropped "
-                                f"(absent in source)")
-                        except sqlite3.OperationalError as exc:
-                            stats["columns_drop_failed"] += 1
-                            print(f"[carry] ddl: column {name}.{colname} NOT dropped "
-                                f"(SQLite refused: {exc}); recreate table manually")
-                    else:
-                        stats["columns_extra"] += 1
-                        print(f"[carry] ddl: keep extra column {name}.{colname} "
-                            f"(absent in source; removal disabled)")
-                
-                # Find extra columns in target (for reporting only)
-                extra = set(tgt_cols_norm.keys()) - set(src_cols_norm.keys())
-                allow_drop = db.get_param("check", "ddl_allow_drop", True)
-                for colname_norm in sorted(extra):
-                    colname = tgt_cols_norm[colname_norm]
+                tgt_cols = {r[1] for r in
+                            con.execute(f'PRAGMA table_info("{name}")')}
+
+                def norm(c: str) -> str:
+                    return c.lower().strip('"`[]')
+
+                src_n = {norm(k): k for k in src_cols}
+                tgt_n = {norm(c): c for c in tgt_cols}
+
+                # ADD missing (in src, not in target)
+                for cn in sorted(set(src_n) - set(tgt_n)):
+                    colname = src_n[cn]
+                    coldef = src_cols[colname]
+                    up = coldef.upper()
+                    if "PRIMARY KEY" in up or "UNIQUE" in up or "CHECK" in up:
+                        stats["columns_skipped"] += 1
+                        print(f"[carry] ddl: column {name}.{colname} NOT added "
+                              f"(PRIMARY KEY/UNIQUE/CHECK — recreate table)")
+                        continue
+                    con.execute(f'ALTER TABLE "{name}" ADD COLUMN {coldef}')
+                    stats["columns_added"] += 1
+                    print(f"[carry] ddl: column {name}.{colname} added")
+
+                # DROP extra (in target, not in src)
+                for cn in sorted(set(tgt_n) - set(src_n)):
+                    colname = tgt_n[cn]
                     if not allow_drop:
                         stats["columns_extra"] += 1
                         print(f"[carry] ddl: keep extra column {name}.{colname} "
-                            f"(absent in source; removal disabled)")
+                              f"(absent in source; removal disabled)")
                         continue
                     try:
                         con.execute(f'ALTER TABLE "{name}" DROP COLUMN "{colname}"')
                         stats["columns_dropped"] += 1
                         print(f"[carry] ddl: column {name}.{colname} dropped "
-                            f"(absent in source)")
+                              f"(absent in source)")
                     except sqlite3.OperationalError as exc:
                         stats["columns_drop_failed"] += 1
                         print(f"[carry] ddl: column {name}.{colname} NOT dropped "
-                            f"(absent in source, but SQLite refused: {exc}); "
-                            f"recreate the table manually")
+                              f"(SQLite refused: {exc}); recreate table manually")
     finally:
         s.close()
-
 
 def carry_ddl_indexes(src: Path, 
                       stats: dict,
@@ -519,6 +500,7 @@ def carry_config_from(src: Path) -> dict[str, int]:
     delivers NEW rows, e.g. fresh transition_status), rows absent from
     src are deleted. Every change is printed. All writes run in the
     caller's single transaction. Missing src/table = skip."""
+
     if not src.is_file() or src.resolve() == db.DB_PATH.resolve():
         return {}
     out: dict[str, int] = {}
@@ -546,25 +528,60 @@ def carry_config_from(src: Path) -> dict[str, int]:
                 src_rows = s.execute(
                     "SELECT module,name,value,default_value,dt FROM params"
                 ).fetchall()
-                con.executemany(
-                    "INSERT INTO params (module,name,value,default_value,dt) "
-                    "VALUES (?,?,?,?,?) "
-                    "ON CONFLICT(module,name) DO UPDATE SET "
-                    "  value=excluded.value, "
-                    "  default_value=excluded.default_value",
-                    [(r["module"], r["name"], r["value"],
-                      r["default_value"], r["dt"]) for r in src_rows])
-                out["params"] = len(src_rows)
                 src_keys = {(r["module"], r["name"]) for r in src_rows}
-                for tr in con.execute("SELECT module,name FROM params"):
-                    if (tr["module"], tr["name"]) not in src_keys:
-                        con.execute("DELETE FROM params "
-                                    "WHERE module=? AND name=?",
-                                    (tr["module"], tr["name"]))
-                        out["params_deleted"] = out.get("params_deleted", 0) + 1
-                        print(f"[carry] config: params "
-                              f"{tr['module']}.{tr['name']} deleted "
-                              f"(absent in source)")
+
+                # UPSERT with override protection: a hand-edited row
+                # (value != default_value on target) keeps its value;
+                # only default_value is refreshed from the source.
+                for r in src_rows:
+                    cur = con.execute(
+                        "SELECT value, default_value FROM params "
+                        "WHERE module=? AND name=?",
+                        (r["module"], r["name"])).fetchone()
+                    if cur is None:
+                        con.execute(
+                            "INSERT INTO params "
+                            "(module,name,value,default_value,dt) "
+                            "VALUES (?,?,?,?,?)",
+                            (r["module"], r["name"], r["value"],
+                             r["default_value"], r["dt"]))
+                    else:
+                        keep = (cur["value"]
+                                if cur["value"] != cur["default_value"]
+                                else r["value"])
+                        con.execute(
+                            "UPDATE params SET value=?, default_value=? "
+                            "WHERE module=? AND name=?",
+                            (keep, r["default_value"],
+                             r["module"], r["name"]))
+                        if keep != r["value"]:
+                            print(f"[carry] config: params "
+                                  f"{r['module']}.{r['name']} kept local "
+                                  f"override {keep!r} (source: {r['value']!r})")
+                out["params"] = len(src_rows)
+
+                # DELETE rows absent in source — only pristine defaults.
+                # A hand-edited value is the user's data and survives;
+                # a row still present in DEFAULTS means the template is
+                # simply behind, not that the row is obsolete.
+                for tr in con.execute(
+                        "SELECT module,name,value,default_value FROM params"):
+                    if (tr["module"], tr["name"]) in src_keys:
+                        continue
+                    if tr["value"] != tr["default_value"]:
+                        print(f"[carry] config: params {tr['module']}.{tr['name']} "
+                              f"KEPT (local override {tr['value']!r}, "
+                              f"absent in source)")
+                        continue
+                    if (tr["module"], tr["name"]) in db_conf.DEFAULTS:
+                        print(f"[carry] config: params {tr['module']}.{tr['name']} "
+                              f"KEPT (in DEFAULTS, template is behind)")
+                        continue
+                    con.execute("DELETE FROM params WHERE module=? AND name=?",
+                                (tr["module"], tr["name"]))
+                    out["params_deleted"] = out.get("params_deleted", 0) + 1
+                    print(f"[carry] config: params {tr['module']}.{tr['name']} "
+                          f"deleted (absent in source)")
             _carry_rule_tables(s, con, rules, have, out)   # ← вместо цикла for rule
     finally:
         s.close()
