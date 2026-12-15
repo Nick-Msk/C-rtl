@@ -275,8 +275,12 @@ ai-proj-splits:      ## list available split strategies
 
 ai-proj-use:     ## switch current attachment: NAME=<proj> (no re-scan)
 	@$(AI_RUN) src/proj.py use "$(NAME)"
+
 ai-proj-detach:  ## drop current attachment (or NAME=<proj>); DB preserved
 	@$(AI_RUN) src/proj.py detach $(NAME)
+
+ai-projapply:   ## carry template schema+config into project DBs (PROJECT=<name>, empty = all)
+	@$(AI_RUN) src/projapply.py $(if $(PROJECT),--project $(PROJECT),)
 
 ai-ast-init:   ## capture compile flags from a build command (AST_CMD="make test", MODULE=".")
 	@$(AI_RUN) src/astcfg.py init --cmd "$(AST_CMD)" \
