@@ -29,6 +29,10 @@ class Engine:
             from clang import cindex
         except ImportError as exc:
             raise ImportError("libclang missing: uv add libclang") from exc
+
+        self.verbose = str(db.get_param("ast", "logging", "1")
+                            ).strip().lower() not in ("0", "false", "no", "off")
+        
         lib = str(db.get_param("ast", "libclang", "") or "").strip()
         if lib:
             if not Path(lib).is_file():
@@ -329,11 +333,12 @@ class Engine:
         own = fn.canonical
         if own is not None and not own.is_definition():
             usrs.add(own.get_usr())
-        print(f"[ast]   fn {fn.spelling}: "
-              f"{len(self._refs(fn))} direct refs, "
-              f"{len(usrs)} in slice, "
-              f"canonical={'decl' if own and not own.is_definition() else 'self'}",
-              file=sys.stderr)
+        if self.verbose:
+            print(f"[ast]   fn {fn.spelling}: "
+                f"{len(self._refs(fn))} direct refs, "
+                f"{len(usrs)} in slice, "
+                f"canonical={'decl' if own and not own.is_definition() else 'self'}",
+                file=sys.stderr)
         return usrs, self._block(fn)
 
     def _emit(self, units, f: Path,
@@ -399,32 +404,33 @@ class Engine:
         return keep
 
     # ── indexing ────────────────────────────────────────────────────
-    def _file_scope(self, tu, f: Path) -> list[str]:
+    def _file_scope(self, tu, f: Path) -> tuple[list[str], set[str]]:
         """Top-level declarations that are NOT function bodies: macros,
         typedefs, structs/enums, globals and (in headers) prototypes.
-        A header has no definitions at all — without this it would
-        contribute nothing to the review."""
+        Returns (texts, referenced USRs) so the emit gets a real context:
+        a header's file-scope unit must carry its dependencies (FILE,
+        logsimple, invraise macros) or the LLM reviews it in isolation."""
+        kinds = (self.cx.CursorKind.VAR_DECL,
+                 self.cx.CursorKind.MACRO_DEFINITION,
+                 self.cx.CursorKind.TYPEDEF_DECL,
+                 self.cx.CursorKind.STRUCT_DECL,
+                 self.cx.CursorKind.ENUM_DECL)
         out: list[str] = []
         empty = 0
+        usrs: set[str] = set()
         for c in tu.cursor.get_children():
-            if not self._here(c, f) or c.kind not in (
-                self.cx.CursorKind.MACRO_DEFINITION,
-                self.cx.CursorKind.TYPEDEF_DECL,
-                self.cx.CursorKind.STRUCT_DECL,
-                self.cx.CursorKind.UNION_DECL,
-                self.cx.CursorKind.ENUM_DECL,
-                self.cx.CursorKind.VAR_DECL,
-                self.cx.CursorKind.FUNCTION_DECL):
-                    continue
+            if not self._here(c, f) or c.kind not in kinds:
+                continue
             t = self._text(c)
             if t.strip():
                 out.append(t)
+                usrs |= self._refs(c)
             else:
                 empty += 1
         if empty:
             print(f"[ast] {f.name}: {empty} empty file-scope decl(s) skipped",
                   file=sys.stderr)
-        return out
+        return out, usrs
 
     def _index(self, paths: list[Path], flags: list[str]
                ) -> tuple[dict[Path, list], dict[Path, list[str]], list[Path]]:
@@ -450,7 +456,8 @@ class Engine:
                 continue
             per_file[f] = fns
             self.stat["files_parsed"] += 1
-            scope[f] = self._file_scope(tu, f)
+            if not is_header:
+                scope[f] = self._file_scope(tu, f)
         return per_file, scope, failed
 
     # ── packing ─────────────────────────────────────────────────────
@@ -523,9 +530,11 @@ class Engine:
                                      enabled=self.ctx.carry_hint,
                                      lang=self.ctx.lang)
         units = self._pack(per_file, hint)
-        for f, parts in scope.items():
+
+        # file-scope units: non-function top-level decls of each source file
+        for f, (parts, scope_usrs) in scope.items():
             if parts:
-                self._emit(units, f, hint, set(), parts)
+                self._emit(units, f, hint, scope_usrs, parts)
         if failed:
             self.stat["files_failed"] = len(failed)
             print(f"[ast] {self.ctx.project}: {len(failed)}/{len(paths)} "

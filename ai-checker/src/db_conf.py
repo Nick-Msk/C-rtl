@@ -119,6 +119,7 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("ast", "strict")               : False,       # 1 = abort if ALL files fail to parse
     ("ast", "branch")               : "",     # empty = defined from origin/HEAD
     ("ast", "libclang")             : "/opt/homebrew/opt/llvm/lib/libclang.dylib",   # empty  = bundled pip wheel; otherwise dylib path
+    ("ast", "logging")              : "1",   # verbose per-function/per-emit lines
 }
 
 MODULES: dict[str, str] = {
