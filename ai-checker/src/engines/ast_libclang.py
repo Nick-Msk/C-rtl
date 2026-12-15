@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import re
 import sys
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from clang.cindex import TranslationUnit, TranslationUnitLoadError
 
@@ -21,6 +23,21 @@ META = {"descr": "libclang AST: per-function units with a precise "
         "langs": ("c", "cpp")}
 
 _STRATEGIES = ("standard",)
+_KINDS = None  # lazy: needs cindex at runtime
+
+@dataclass
+class _Obj:
+    """One top-level AST object. kind is a short tag for planning logic;
+    cursor carries the full clang cursor. is_definition decides whether
+    it becomes payload (function body, macro body) or context (prototype,
+    typedef, struct/enum, variable decl). A header's static inline is
+    is_definition=True — that is exactly what the old logic missed."""
+    cursor: Any
+    kind: str          # 'fn_def' | 'fn_decl' | 'macro' | 'type' | 'var'
+    is_definition: bool
+    file: Path
+    usr: str
+    text: str
 
 class Engine:
     rawlog_prefix = "ast"        # ast_1.raw, ast_2.raw, …
@@ -82,6 +99,61 @@ class Engine:
         ck = cindex.CursorKind
         self._macro_ref = (getattr(ck, "MACRO_EXPANSION", None)
                            or getattr(ck, "MACRO_INSTANTIATION", None))
+
+    def _kinds(self) -> tuple:
+        if self._KINDS is None:
+            CK = self.cx.CursorKind
+            self._KINDS = (CK.FUNCTION_DECL, CK.MACRO_DEFINITION,
+                           CK.TYPEDEF_DECL, CK.STRUCT_DECL, CK.UNION_DECL,
+                           CK.ENUM_DECL, CK.VAR_DECL)
+        return self._KINDS
+
+    def _classify(self, c) -> tuple[str, bool]:
+        """(kind_tag, is_definition). A macro's body is its definition;
+        a function is a definition only when its body is present
+        (static inline in a header counts; a mere prototype does not)."""
+        CK = self.cx.CursorKind
+        if c.kind == CK.FUNCTION_DECL:
+            return ("fn_def" if c.is_definition() else "fn_decl",
+                    c.is_definition())
+        if c.kind == CK.MACRO_DEFINITION:
+            return ("macro", True)
+        if c.kind in (CK.STRUCT_DECL, CK.UNION_DECL, CK.ENUM_DECL,
+                      CK.TYPEDEF_DECL):
+            return ("type", False)
+        if c.kind == CK.VAR_DECL:
+            return ("var", c.is_definition())
+        return ("other", False)
+
+    def _enumerate(self, tu) -> dict[Path, list[_Obj]]:
+        """ONE pass over the TU. Returns {source_file: [objects]}.
+        Every object carries its real origin file, so a header's
+        static inline lives under the header's key and a .c's function
+        body lives under the .c's key — no more separate _functions /
+        _file_scope / _decls passes that disagree about what exists."""
+        by_file: dict[Path, list[_Obj]] = {}
+        kinds = self._kinds()
+        for c in tu.cursor.get_children():
+            if c.kind not in kinds:
+                continue
+            if not c.extent.start.file:
+                continue                     # builtin / -D / synthetic
+            f = Path(c.extent.start.file.name).resolve()
+            kind, is_def = self._classify(c)
+            usr = c.get_usr() or ""
+            text = self._text(c)
+            if not text.strip():
+                continue
+            obj = _Obj(cursor=c, kind=kind, is_definition=is_def,
+                       file=f, usr=usr, text=text)
+            by_file.setdefault(f, []).append(obj)
+            if usr and usr not in self._by_usr:
+                self._by_usr[usr] = c
+                self._decl_text[usr] = text
+                self._decl_origin[usr] = self._origin(c)
+            if kind == "fn_def":
+                self._names.add(c.spelling)
+        return by_file
 
 
     def _expand(self, d) -> bool:
@@ -267,38 +339,6 @@ class Engine:
         return bool(c.location.file) and \
             Path(c.location.file.name).resolve() == path
 
-    def _functions(self, tu, path: Path) -> list:
-        out = []
-        for c in tu.cursor.walk_preorder():
-            if (c.kind == self.cx.CursorKind.FUNCTION_DECL
-                    and c.is_definition() and self._here(c, path)):
-                out.append(c)
-                self._names.add(c.spelling)
-        return out
-
-    def _decls(self, tu, path: Path) -> None:
-        """Index EVERY top-level declaration of the translation unit,
-        including those that came from #include. Filtering by _here
-        here would throw away the very contracts the slice needs:
-        FILE/va_list from stdio.h, logsimple from log.h, the module's
-        own macros. Origin is recorded so recursion stays in-project."""
-
-        kinds = (self.cx.CursorKind.STRUCT_DECL, self.cx.CursorKind.UNION_DECL,
-                 self.cx.CursorKind.ENUM_DECL, self.cx.CursorKind.TYPEDEF_DECL,
-                 self.cx.CursorKind.VAR_DECL, self.cx.CursorKind.FUNCTION_DECL,
-                 self.cx.CursorKind.MACRO_DEFINITION)
-        for c in tu.cursor.get_children():
-            if c.kind not in kinds:
-                continue
-            if not c.extent.start.file:
-                continue          # builtin / -D / synthetic — no source text
-            u = c.get_usr()
-            if not u or u in self._by_usr:
-                continue
-            self._by_usr[u] = c
-            self._decl_text[u] = self._text(c)
-            self._decl_origin[u] = self._origin(c)
-
     def _origin(self, c) -> str:
         """'project' for anything inside the checkout, 'external' for
         libc / brew headers, 'builtin' when clang has no file for it."""
@@ -404,40 +444,6 @@ class Engine:
                   f"{brief_list(drop)}", file=sys.stderr)
         return keep
 
-    # ── indexing ────────────────────────────────────────────────────
-    def _file_scope(self, tu, f: Path) -> tuple[list[str], set[str]]:
-        """Top-level declarations that are NOT function bodies: macros,
-        typedefs, structs/enums, globals, and (for headers) prototypes.
-        Returns (texts, referenced USRs) so the emit gets a real context:
-        a header's file-scope unit must carry its dependencies (FILE,
-        logsimple, invraise macros) or the LLM reviews it in isolation."""
-        kinds = (self.cx.CursorKind.VAR_DECL,
-                 self.cx.CursorKind.MACRO_DEFINITION,
-                 self.cx.CursorKind.TYPEDEF_DECL,
-                 self.cx.CursorKind.STRUCT_DECL,
-                 self.cx.CursorKind.ENUM_DECL,
-                 self.cx.CursorKind.FUNCTION_DECL)  # ← добавить прототипы
-        out: list[str] = []
-        empty = 0
-        usrs: set[str] = set()
-        for c in tu.cursor.get_children():
-            if not self._here(c, f) or c.kind not in kinds:
-                continue
-            # Для FUNCTION_DECL — только прототипы, не определения
-            if (c.kind == self.cx.CursorKind.FUNCTION_DECL
-                    and c.is_definition()):
-                continue  # тело уже в per_file через _functions
-            t = self._text(c)
-            if t.strip():
-                out.append(t)
-                usrs |= self._refs(c)
-            else:
-                empty += 1
-        if empty:
-            print(f"[ast] {f.name}: {empty} empty file-scope decl(s) skipped",
-                  file=sys.stderr)
-        return out, usrs
-
     def _index(self, paths: list[Path], flags: list[str]
                ) -> tuple[dict[Path, list], dict[Path, list[str]], list[Path]]:
         """Parse each file ONCE, index its decls, split functions from
@@ -530,21 +536,81 @@ class Engine:
 
     # ── orchestrator ────────────────────────────────────────────────
     def units(self, files: list[Path]) -> list[base.Unit]:
-        paths = self._select(files)
-        per_file, scope, failed = self._index(paths, self._flags())
-        hint = base.suppression_hint(self.ctx.project,
-                                     enabled=self.ctx.carry_hint,
-                                     lang=self.ctx.lang)
-        units = self._pack(per_file, hint)
+        ctx = self.ctx
+        flags = self._flags()
+        wanted = {self._map(f).resolve() for f in files
+                  if f.suffix.lower() in self._exts()}
 
-        # file-scope units: non-function top-level decls of each source file
-        for f, (parts, scope_usrs) in scope.items():
-            if parts:
-                self._emit(units, f, hint, scope_usrs, parts)
+        # 1. Parse every requested file; index the WHOLE TU at once.
+        by_file: dict[Path, list[_Obj]] = {}
+        failed: list[Path] = []
+        for orig in files:
+            if orig.suffix.lower() not in self._exts():
+                continue
+            mapped = self._map(orig)
+            if not mapped.is_file():
+                print(f"[ast] {orig.name}: missing in checkout",
+                      file=sys.stderr)
+                failed.append(orig)
+                continue
+            tu = self._parse(mapped, flags)
+            if tu is None:
+                failed.append(orig)
+                continue
+            # index the WHOLE translation unit — headers included
+            for f, objs in self._enumerate(tu).items():
+                by_file.setdefault(f, []).extend(objs)
+            self.stat["files_parsed"] += 1
+
+        # 2. Drop objects from files we did NOT ask to review (libc,
+        #    brew headers, unrelated modules). They stay in _by_usr
+        #    for slice resolution — just not emitted as units.
+        for f in list(by_file):
+            if f not in wanted:
+                del by_file[f]
+
+        # 3. Plan: every definition (function body, macro body,
+        #    static inline) is a payload unit; every non-definition
+        #    in a module's header is the API unit of that header.
+        hint = base.suppression_hint(ctx.project, enabled=ctx.carry_hint,
+                                     lang=ctx.lang)
+        units: list[base.Unit] = []
+        for f, objs in by_file.items():
+            payload_objs = [o for o in objs if o.is_definition]
+            api_objs     = [o for o in objs if not o.is_definition]
+
+            # payload -> function-style units (existing _pack logic)
+            if payload_objs:
+                blocks: list[str] = []
+                usrs: set[str] = set()
+                size = len(hint)
+                for o in payload_objs:
+                    refs, block = self._slice(o.cursor)
+                    add = len(block) + sum(len(self._decl_text.get(u, ""))
+                                           for u in refs - usrs)
+                    if blocks and size + add > ctx.budget:
+                        self._emit(units, f, hint, usrs, blocks)
+                        blocks, usrs, size = [], set(), len(hint)
+                    blocks.append(block)
+                    usrs |= refs
+                    size += add
+                self._emit(units, f, hint, usrs, blocks)
+
+            # api -> one unit per header, carrying its own dependencies
+            if api_objs:
+                api_usrs: set[str] = set()
+                api_blocks: list[str] = []
+                for o in api_objs:
+                    api_blocks.append(o.text)
+                    api_usrs |= self._refs(o.cursor)
+                if api_blocks:
+                    self._emit(units, f, hint, api_usrs, api_blocks)
+
+        # 4. Failed files: no fallback — the user configured a strategy.
         if failed:
             self.stat["files_failed"] = len(failed)
-            print(f"[ast] {self.ctx.project}: {len(failed)}/{len(paths)} "
-                  f"file(s) NOT parsed — see reports/{self.ctx.project}"
+            print(f"[ast] {ctx.project}: {len(failed)}/{len(wanted)} "
+                  f"file(s) NOT parsed — see reports/{ctx.project}"
                   f"/ast-error/{self.runid}/", file=sys.stderr)
         self.stat["units_planned"] = len(units)
         return units
