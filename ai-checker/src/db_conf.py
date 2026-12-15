@@ -118,7 +118,7 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("test", "stub_model")          : "emulated",
     ("ast", "strict")               : False,       # 1 = abort if ALL files fail to parse
     ("ast", "branch")               : "",     # empty = defined from origin/HEAD
-    ("ast", "libclang")             : "",   # empty  = bundled pip wheel; otherwise dylib path
+    ("ast", "libclang")             : "/opt/homebrew/opt/llvm/lib/libclang.dylib",   # empty  = bundled pip wheel; otherwise dylib path
 }
 
 MODULES: dict[str, str] = {
