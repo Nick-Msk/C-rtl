@@ -51,10 +51,11 @@ def format_usage_md(u: dict) -> str:
             f"{t:,} total  ({u['requests']} request(s))")
 
  
-def _cleanup_old_branches(runid: int) -> None:
+def _cleanup_old_branches(runid: int) -> list[tuple[str, str, str]]:
     """After a successful check: close the previous period (DB stale +
     remote tickets), then clean git leftovers of older reports."""
-    
+
+    events: list[tuple[str, str, str]] = []
     # 1. Promote hand-merged fixes BEFORE close_period nulls fix_branch;
     #    unmount worktree first or branch -d refuses ('+' in git br).
     try:
@@ -68,6 +69,7 @@ def _cleanup_old_branches(runid: int) -> None:
     except Exception as exc:  # noqa: BLE001
         print(f"[ai-checker] warn: merge reconcile failed: {exc}",
               file=sys.stderr)
+        return events
 
     # 2. Period boundary in DB.
     try:
@@ -85,7 +87,7 @@ def _cleanup_old_branches(runid: int) -> None:
     #    Lives HERE, not in gitutil: git layer must stay network-free.
     try:
         import tracker_common
-        tracker_common.close_old_tickets(runid)
+        tracker_common.close_old_tickets(runid, events=events)
     except Exception as exc:  # noqa: BLE001
         print(f"[ai-checker] warn: tracker close failed: {exc}",
               file=sys.stderr)
@@ -101,7 +103,7 @@ def _cleanup_old_branches(runid: int) -> None:
               file=sys.stderr)
 
     if not branches:
-        return
+        return events
 
     # 5. git: fix branches of the closed period.
     try:
@@ -125,6 +127,9 @@ def _cleanup_old_branches(runid: int) -> None:
         if len(not_merged) > 5:
             print(f"      ... and {len(not_merged) - 5} more",
                   file=sys.stderr)
+    return events
+
+
 # ── run setup ──────────────────────────────────────────────────────
 
 def _prompt_subs(lang: str) -> dict[str, str]:
@@ -176,7 +181,7 @@ def _prepare_run(args) -> dict:
         "all_usage"     : new_usage(),
         "engine"        : args.engine or str(db.get_param("check", "engine", "chunk")),
         "rawlog"        : bool(db.get_param("check", "rawlog", 0)),
-        "pushed"        : [],
+        "push_events"   : [],
         "summaries"     : [],
     }
 
@@ -346,7 +351,7 @@ def _ingest_and_write(ctx: dict,
         print(f"[ai-checker] rotated {len(moved)} older report(s) "
               f"-> {rel_display(ctx['sub'])}/hist/", file=sys.stderr)
 
-    _push_tracker(ctx["name"])
+    _push_tracker(ctx["name"], state)
     try:
         import tracker_common
         tracker_common.sync_statuses(ctx["name"])
@@ -378,7 +383,7 @@ def _push_tracker(project: str, state: dict) -> None:
         return
     try:
         import tracker_common
-        state["pushed"].extend(tracker_common.push_project(project))
+        tracker_common.push_project(project, events=state["push_events"])
     except Exception as exc:  # noqa: BLE001
         print(f"[ai-checker] warn: tracker push failed: {exc}", file=sys.stderr)
 
@@ -486,10 +491,6 @@ def _run_checks(args, model: str, runid: int) -> tuple[int, dict]:
         _process_project(name, files, args, runid, state)
         done += 1
 
-    # Per-project 'done:' lines already carry the numbers; a run total
-    # adds information only when several projects were aggregated.
-    if done > 1:
-        print(usage_line("ai-checker", state["all_usage"]), file=sys.stderr)
     return 0, state["all_usage"]
 
 
@@ -550,30 +551,24 @@ def main() -> int:
 
         try:
             rc, state = _run_checks(args, model, runid)
-            usage = state["all_usage"]
-            db.llmrun_finish(runid, status="ok")
-            
-            closed = _cleanup_old_branches(runid) if rc == 0 else []
-            for ln in tracker_summary("CLOSED", closed):
-                print(ln, file=sys.stderr)
-            for ln in tracker_summary("PUSHED", state["pushed"]):
-                print(ln, file=sys.stderr)
-            for ln in state["summaries"]:
-                print(ln, file=sys.stderr)
-            print(usage_line("ai-checker", usage), file=sys.stderr)
         except BaseException:
             db.llmrun_finish(runid, status="failed")
             raise
 
+        usage = state["all_usage"]
         db.llmrun_finish(runid, status="ok",
                          in_tokens=usage["prompt_tokens"],
                          out_tokens=usage["completion_tokens"],
                          requests=usage["requests"])
-
+        
+        closed = _cleanup_old_branches(runid) if rc == 0 else []
+        for ln in tracker_summary(closed):
+            print(ln, file=sys.stderr)
+        for ln in tracker_summary(state["push_events"]):
+            print(ln, file=sys.stderr)
+        for ln in state["summaries"]:
+            print(ln, file=sys.stderr)
         print(usage_line("ai-checker", usage), file=sys.stderr)
-        if rc == 0:
-            _cleanup_old_branches(runid)
-
         return rc
     finally:
         release_lock(lock_fd)

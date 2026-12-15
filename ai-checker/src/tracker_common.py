@@ -152,10 +152,12 @@ def remote_status(backend: str, status: str) -> str:
 def artifact_path(project: str, backend: str) -> Path:
     return OUT_ROOT / project / f"tracker-{backend}.json"
 
-def close_old_tickets(keep_runid: int) -> int:
-    """A new baseline supersedes the previous period: force-close every
-    live remote ticket of older runs, with a superseded-by comment.
-    Grouped by the backend the ticket actually lives in."""
+def close_old_tickets(keep_runid: int,
+                      events: list | None = None) -> int:
+    """... `events` (optional): collect (label, key, 'backend:id') instead
+    of printing one line per ticket; the caller prints the aggregate.
+    Failures always print immediately — loud by contract."""
+
     mode = str(db.get_param("track", "mode", "off")).strip().lower()
     if mode not in ("dry", "live"):
         return 0
@@ -182,8 +184,12 @@ def close_old_tickets(keep_runid: int) -> int:
                            f"(runid={keep_runid}); superseded by the new "
                            f"review baseline.")
                 if dry:
-                    print(f"[tracker] WOULD CLOSE {name}:{link['remote_id']} "
-                          f"({link['key']})")
+                    if events is None:
+                        print(f"[tracker] WOULD CLOSE {name}:{link['remote_id']}  "
+                                f"({link['key']})")
+                    else:
+                        events.append(("WOULD CLOSE", link["key"],
+                                        f"{name}:{link['remote_id']}"))
                     continue
                 err, was_closed = be.close(link, comment)
                 if err:
@@ -191,17 +197,25 @@ def close_old_tickets(keep_runid: int) -> int:
                           f"{err}", file=sys.stderr)
                     failed += 1
                     continue
+
                 db.mark_remote_closed(link["issue_id"], name, be.closed_status)
                 status = "already closed" if was_closed else "CLOSED"
-                print(f"[tracker] {status} {name}:{link['remote_id']} "
-                      f"({link['key']})")
+                if events is None:
+                    print(f"[tracker] {status} {name}:{link['remote_id']}  "
+                            f"({link['key']})")
+                else:
+                    events.append((status, link["key"],
+                                    f"{name}:{link['remote_id']}"))
                 closed += 1
-    if closed or failed:
+    if events is None and (closed or failed):
         print(f"[tracker] {closed} ticket(s) closed, {failed} failed")
     return 1 if failed else 0
 
-def push_project(project: str, *, force: bool = False,
-                 dry_override: bool = False) -> int:
+def push_project(project: str, 
+                 *, 
+                 force: bool = False,
+                 dry_override: bool = False,
+                 events: list | None = None) -> int:
     mode = str(db.get_param("track", "mode", "off")).strip().lower()
     if mode not in ("dry", "live"):
         return 0
@@ -257,14 +271,12 @@ def push_project(project: str, *, force: bool = False,
                        remote_status=res.remote_status or t.remote_status,
                        dry=res.dry)
         pushed += 1
-        print(f"[tracker] {'DRY' if res.dry else 'PUSHED':<6} {t.key}  "
-              f"{name}:{res.remote_id or '(payload only)'}")
-        # A decision may predate the link (healed report, autoupload off,
-        # manual push after classify). Replay the journal comment the
-        # normal flow would have posted, so the ticket is not a bare
-        # creation snapshot. Live only: dry has no remote to comment on.
-        if not res.dry and r["status"] != db_conf.STATUS_ADDED:
-            comment_status(r["id"], r["status"], r.get("reason") or "")
+        label = "DRY" if res.dry else "PUSHED"
+        ref = f"{name}:{res.remote_id or '(payload only)'}"
+        if events is None:
+            print(f"[tracker] {label:<6} {t.key}  {ref}")
+        else:
+            events.append((label, t.key, ref))
 
     out = artifact_path(project, name)
     out.parent.mkdir(parents=True, exist_ok=True)

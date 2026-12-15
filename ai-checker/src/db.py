@@ -2385,9 +2385,15 @@ def module_files(module: str, ftype: str = "") -> list[str]:
 
 
 def project_engine(project: str) -> str:
-    """Engine of the latest report of this project ('' if unknown)."""
+    """Engine of the project's latest review ('' for legacy/unknown).
+    engine lives on issue (FK -> engines.type), project on report:
+    the JOIN is mandatory. Newest non-empty wins — a run that ingested
+    0 findings leaves no issue rows, so we fall back to the prior one."""
     with connect() as con:
-        r = con.execute("SELECT engine FROM report WHERE project = ? "
-                        "ORDER BY runid DESC LIMIT 1", (project,)).fetchone()
+        r = con.execute(
+            "SELECT i.engine FROM issue i "
+            "JOIN report r ON r.id = i.report_id "
+            "WHERE r.project = ? AND i.engine IS NOT NULL AND i.engine != '' "
+            "ORDER BY i.runid DESC, i.id DESC LIMIT 1", (project,)).fetchone()
         return (r["engine"] or "") if r else ""
     

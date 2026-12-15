@@ -9,8 +9,23 @@ import db
 import db_conf
 import gitutil
 import tracker_common
-from common import OUT_ROOT, rel_display
+from common import OUT_ROOT, ROOT, rel_display
 from report import fmt_dur
+
+
+def _print_engine(project: str) -> None:
+    """Which engine produced the latest report; for AST also the build
+    command its flags came from. chunk has no initiating command."""
+    eng = db.project_engine(project)
+    if not eng:
+        return
+    line = f"engine: {eng}"
+    if eng.startswith("ast"):
+        cmd = db.ast_param(db.projpath_name_for(ROOT), "build_cmd", "",
+                           module=project)
+        if cmd:
+            line += f"   build: {cmd}"
+    print(line)
 
 
 def cmd_stats(project: str | None, as_json: bool) -> int:
@@ -141,6 +156,9 @@ def cmd_list(project: str | None,
     if as_json:
         print(json.dumps(rows, indent=2, ensure_ascii=False))
         return 0
+
+    if project:
+        _print_engine(project)
     _print_rows(rows)
     if project:
         _print_tokens(project)

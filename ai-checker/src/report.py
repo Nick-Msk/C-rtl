@@ -118,15 +118,23 @@ def add_unit_usage(dst: dict, unit: dict) -> dict:
     return dst
 
 
-def tracker_summary(action: str, items: list[tuple[str, str]],
+def tracker_summary(events: list[tuple[str, str, str]],
                     limit: int = 10) -> list[str]:
-    """Compact tracker output: one bracketed list + a total, instead of
-    one line per ticket. items = [('533/1/1', 'gitea:757'), ...].
-    Returns lines so the caller decides order and stream."""
-    if not items:
+    """Compact tracker output: one bracketed line per action label plus
+    a total, instead of one line per ticket.
+    events = [(label, key, 'gitea:757'), ...] in arrival order.
+    Grouped by label so DRY is never reported as PUSHED.
+    Returns lines: the caller decides order and stream."""
+    if not events:
         return []
-    body = ", ".join(f"{k} {rid}" for k, rid in items[:limit])
-    if len(items) > limit:
-        body += f", … and {len(items) - limit} more"
-    return [f"[tracker] {action} ({body})",
-            f"[tracker] total {action.lower()}: {len(items)}"]
+    groups: dict[str, list[str]] = {}
+    for label, key, ref in events:
+        groups.setdefault(label, []).append(f"{key} {ref}")
+    lines: list[str] = []
+    for label, items in groups.items():
+        body = ", ".join(items[:limit])
+        if len(items) > limit:
+            body += f", … and {len(items) - limit} more"
+        lines.append(f"[tracker] {label} ({body})")
+    lines.append(f"[tracker] total: {len(events)}")
+    return lines
