@@ -20,6 +20,7 @@ META = {"descr": "libclang AST: per-function units with a precise "
                  "declaration slice",
         "langs": ("c", "cpp")}
 
+_STRATEGIES = ("standard",)
 
 class Engine:
     rawlog_prefix = "ast"        # ast_1.raw, ast_2.raw, …
@@ -43,6 +44,14 @@ class Engine:
         self.orig_root = ctx.root.resolve()
         self.projname = db.projpath_name_for(self.orig_root)
         self.module = ctx.project
+
+        self.strategy = db.ast_param(self.projname, "strategy",
+                                     "standard", module=self.module)
+        if self.strategy not in _STRATEGIES:
+            sys.exit(f"ERROR: unknown ast strategy {self.strategy!r} for "
+                     f"{self.projname}.{self.module}; "
+                     f"known: {', '.join(_STRATEGIES)}")
+        print(f"[ast] {self.module} strategy={self.strategy}", file=sys.stderr)
 
         # ONE checkout call, before anything derived from it
         self.checkout = gitutil.ensure_ast_checkout_updated(
@@ -68,6 +77,16 @@ class Engine:
         ck = cindex.CursorKind
         self._macro_ref = (getattr(ck, "MACRO_EXPANSION", None)
                            or getattr(ck, "MACRO_INSTANTIATION", None))
+
+
+    def _expand(self, d) -> bool:
+        """Whether to walk INTO this declaration for more refs.
+        standard: types/macros anywhere in the repo; a callee gives its
+        prototype only. cross_recursive (later): callee bodies as well."""
+        if self.strategy == "standard":
+            return (d.kind != self.cx.CursorKind.FUNCTION_DECL
+                    and self._decl_origin.get(d.get_usr()) == "repo")
+        return False
 
     def _lib_info(self) -> str:
         """Which libclang is ACTUALLY loaded: file + version + bindings.
@@ -251,15 +270,36 @@ class Engine:
         return out
 
     def _decls(self, tu, path: Path) -> None:
+        """Index EVERY top-level declaration of the translation unit,
+        including those that came from #include. Filtering by _here
+        here would throw away the very contracts the slice needs:
+        FILE/va_list from stdio.h, logsimple from log.h, the module's
+        own macros. Origin is recorded so recursion stays in-project."""
         kinds = (self.cx.CursorKind.STRUCT_DECL, self.cx.CursorKind.UNION_DECL,
                  self.cx.CursorKind.ENUM_DECL, self.cx.CursorKind.TYPEDEF_DECL,
                  self.cx.CursorKind.VAR_DECL, self.cx.CursorKind.FUNCTION_DECL,
                  self.cx.CursorKind.MACRO_DEFINITION)
         for c in tu.cursor.get_children():
-            if self._here(c, path) and c.kind in kinds:
-                u = c.get_usr()
-                self._by_usr[u] = c
-                self._decl_text[u] = self._text(c)
+            if c.kind not in kinds:
+                continue
+            u = c.get_usr()
+            if not u or u in self._by_usr:
+                continue
+            self._by_usr[u] = c
+            self._decl_text[u] = self._text(c)
+            self._decl_origin[u] = self._origin(c)
+
+    def _origin(self, c) -> str:
+        """'project' for anything inside the checkout, 'external' for
+        libc / brew headers, 'builtin' when clang has no file for it."""
+        f = c.location.file
+        if not f:
+            return "builtin"
+        try:
+            Path(f.name).resolve().relative_to(self.checkout)
+            return "project"
+        except ValueError:
+            return "external"
 
     def _refs(self, c) -> set[str]:
         kinds = [self.cx.CursorKind.TYPE_REF, self.cx.CursorKind.DECL_REF_EXPR,
@@ -270,9 +310,6 @@ class Engine:
                 if r.kind in kinds and r.referenced is not None}
 
     def _slice(self, fn) -> tuple[set[str], str]:
-        """(referenced USRs, payload block) for ONE function.
-        Types/macros recurse transitively; a callee contributes its
-        PROTOTYPE only — walking its body would inline the project."""
         usrs: set[str] = set()
         stack = list(self._refs(fn))
         while stack:
@@ -281,12 +318,32 @@ class Engine:
                 continue
             usrs.add(u)
             d = self._by_usr[u]
-            if d.kind != self.cx.CursorKind.FUNCTION_DECL:
+            if self._expand(d):
                 stack.extend(self._refs(d))
         own = fn.canonical
         if own is not None and not own.is_definition():
-            usrs.add(own.get_usr())          # свой контракт из .h
+            usrs.add(own.get_usr())
+        print(f"[ast]   fn {fn.spelling}: "
+              f"{len(self._refs(fn))} direct refs, "
+              f"{len(usrs)} in slice, "
+              f"canonical={'decl' if own and not own.is_definition() else 'self'}",
+              file=sys.stderr)
         return usrs, self._block(fn)
+
+    def _emit(self, units, f: Path,
+              hint: str, usrs: set[str], blocks: list[str]) -> None:
+        if not blocks:
+            return
+        context = hint + self._context(usrs)
+        payload = "\n\n".join(blocks)
+        units.append(base.Unit(uid=f"{f.name}#{len(units) + 1}", files=(f,),
+                               context=context, payload=payload))
+        self.stat["context_chars"] += len(context)
+        self.stat["payload_chars"] += len(payload)
+        print(f"[ast] emit {f.name}: {len(blocks)} block(s), "
+              f"{len(usrs)} decl(s) in context, "
+              f"payload={len(payload):,}, context={len(context):,}",
+              file=sys.stderr)
 
     def _context(self, usrs: set[str]) -> str:
         parts = []
@@ -299,19 +356,6 @@ class Engine:
             parts.append(self._text(d))
         return "\n\n".join(parts)
 
-    def _emit(self, units, f: Path, 
-              hint: str,
-              usrs: set[str], 
-              blocks: list[str]) -> None:
-        """Close one packed group of functions into a Unit."""
-        if not blocks:
-            return
-        context = hint + self._context(usrs)
-        payload = "\n\n".join(blocks)
-        units.append(base.Unit(uid=f"{f.name}#{len(units) + 1}", files=(f,),
-                               context=context, payload=payload))
-        self.stat["context_chars"] += len(context)
-        self.stat["payload_chars"] += len(payload)
 
     # ── selection ───────────────────────────────────────────────────
     def _exts(self) -> set[str]:
@@ -354,21 +398,26 @@ class Engine:
         typedefs, structs/enums, globals and (in headers) prototypes.
         A header has no definitions at all — without this it would
         contribute nothing to the review."""
-        kinds = (self.cx.CursorKind.MACRO_DEFINITION,
-                 self.cx.CursorKind.TYPEDEF_DECL,
-                 self.cx.CursorKind.STRUCT_DECL,
-                 self.cx.CursorKind.UNION_DECL,
-                 self.cx.CursorKind.ENUM_DECL,
-                 self.cx.CursorKind.VAR_DECL,
-                 self.cx.CursorKind.FUNCTION_DECL)
-        out = []
+        out: list[str] = []
+        empty = 0
         for c in tu.cursor.get_children():
-            if not self._here(c, f) or c.kind not in kinds:
-                continue
-            if (c.kind == self.cx.CursorKind.FUNCTION_DECL
-                    and c.is_definition()):
-                continue          # тело уже уходит в payload через _pack
-            out.append(self._text(c))
+            if not self._here(c, f) or c.kind not in (
+                self.cx.CursorKind.MACRO_DEFINITION,
+                self.cx.CursorKind.TYPEDEF_DECL,
+                self.cx.CursorKind.STRUCT_DECL,
+                self.cx.CursorKind.UNION_DECL,
+                self.cx.CursorKind.ENUM_DECL,
+                self.cx.CursorKind.VAR_DECL,
+                self.cx.CursorKind.FUNCTION_DECL):
+                    continue
+            t = self._text(c)
+            if t.strip():
+                out.append(t)
+            else:
+                empty += 1
+        if empty:
+            print(f"[ast] {f.name}: {empty} empty file-scope decl(s) skipped",
+                  file=sys.stderr)
         return out
 
     def _index(self, paths: list[Path], flags: list[str]

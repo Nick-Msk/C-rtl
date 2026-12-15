@@ -28,15 +28,16 @@ DESCR = {
     "defines"       : "-D macros, space-separated",
     "extra_flags"   : "parse-relevant flags (-include/-nostdinc/…)",
     "fallback"      : "1 = chunk fallback on unparsable files",
-    "sources"       : "source files this build compiles (-c args), module-relative"
+    "sources"       : "source files this build compiles (-c args), module-relative",
+    "strategy"      : "declaration-slice strategy (standard)",
 }
 
 
 def capture_build_flags(cmd: str, cwd: Path) -> dict:
-    """Run the user's command in dry-run and read what the compiler
-    was actually told. Everything here is DERIVED (is_parsed=1) except
+    """Run the user's command in dry-run and read what the compiler was
+    actually told. Everything here is DERIVED (is_parsed=1) except
     build_cmd, which the user typed (is_parsed=0). No invented defaults:
-    extensions come from params check.extensions, std stays empty if
+    extensions come from params check.extensions, std stays empty when
     the build never passed -std."""
     argv = shlex.split(cmd)
     dry_argv = list(argv)
@@ -48,15 +49,14 @@ def capture_build_flags(cmd: str, cwd: Path) -> dict:
             str(db.get_param("check", "extensions", None) or "").split(",")
             if e.strip()}
     if not exts:
-        sys.exit("ERROR: params check.extensions is empty — cannot tell "
-                 "source files from other compiler arguments")
+        sys.exit("ERROR: params check.extensions is empty or absent")
 
     r = subprocess.run(dry_argv, cwd=cwd, capture_output=True,
                        text=True, check=False)
 
     cc = std = None
     inc: list[str] = []
-    defs: list[str] = []
+    defn: dict[str, str] = {}      # имя макроса -> ПЕРВОЕ значение
     extra: list[str] = []
     srcs: list[str] = []
 
@@ -83,9 +83,11 @@ def capture_build_flags(cmd: str, cwd: Path) -> dict:
             elif t.startswith("-I"):
                 add(inc, t[2:])
             elif t == "-D":
-                add(defs, nxt); i += 2; continue
+                defn.setdefault(nxt.split("=", 1)[0], nxt)
+                i += 2; continue
             elif t.startswith("-D"):
-                add(defs, t[2:])
+                v = t[2:]
+                defn.setdefault(v.split("=", 1)[0], v)
             elif t in _TWO:
                 if t == "-include":
                     add(extra, t); add(extra, nxt)
@@ -112,11 +114,10 @@ def capture_build_flags(cmd: str, cwd: Path) -> dict:
         "dry_build_cmd": dry_cmd,
         "std": std or "",
         "include_dirs": " ".join(inc),
-        "defines": " ".join(defs),
+        "defines": " ".join(defn.values()),
         "extra_flags": " ".join(extra),
         "sources": " ".join(sorted({str(Path(s)) for s in srcs})),
     }
-
 
 def store_build_flags(projname: str, module: str, flags: dict) -> None:
     """Persist captured build flags via db layer.
@@ -181,9 +182,14 @@ def init_module(projname: str,
 
     flags = capture_build_flags(cmd, ROOT)
     store_build_flags(projname, module, flags)
+
+    if not db.ast_param(projname, "strategy", "", module=module):
+        db.ast_store_params(projname, module, {"strategy": ("standard", 0)},
+                            descrs=DESCR)
+
     srcs = flags.get("sources", "").split()
     hdrs = db.module_files(module, "include")
-    
+
     from common import brief_list
     print(f"[ast] {projname}.{module}: {len(hdrs)} header(s) reviewed "
           f"as module API: {brief_list(hdrs)}", file=sys.stderr)
