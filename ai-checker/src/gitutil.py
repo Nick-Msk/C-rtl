@@ -892,7 +892,7 @@ def ast_follow_branch(orig_root: Path) -> str:
     """ast.branch if set, else origin/HEAD, else the current branch.
     No invented 'main'/'master'."""
     import db
-    b = str(db.get_param("ast", "branch") or "").strip()
+    b = str(db.get_param("ast", "branch", "") or "").strip()
     if b:
         return b
     r = git_in(orig_root, "symbolic-ref", "--short",

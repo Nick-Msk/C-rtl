@@ -44,8 +44,8 @@ def capture_build_flags(cmd: str, cwd: Path) -> dict:
         dry_argv = [dry_argv[0], "-nB"] + dry_argv[1:]
     dry_cmd = shlex.join(dry_argv)
 
-    exts = {e.strip().lower()
-            for e in db.get_param("check", "extensions").split(",")
+    exts = {e.strip().lower() for e in
+            str(db.get_param("check", "extensions", None) or "").split(",")
             if e.strip()}
     if not exts:
         sys.exit("ERROR: params check.extensions is empty — cannot tell "

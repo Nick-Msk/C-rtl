@@ -274,11 +274,11 @@ class Engine:
 
     # ── selection ───────────────────────────────────────────────────
     def _exts(self) -> set[str]:
-        exts = {e.strip().lower() for e in
-                str(db.get_param("check", "extensions")).split(",")
-                if e.strip()}
+        raw = db.get_param("check", "extensions", None)
+        exts = {e.strip().lower() for e in str(raw or "").split(",") if e.strip()}
         if not exts:
-            sys.exit("ERROR: params check.extensions is empty")
+            sys.exit("ERROR: params check.extensions is empty or absent — "
+                     "cannot tell source files from other compiler args")
         return exts
 
     def _built(self) -> set[str]:
