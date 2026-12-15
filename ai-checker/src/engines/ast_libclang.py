@@ -28,8 +28,14 @@ class Engine:
             from clang import cindex
         except ImportError as exc:
             raise ImportError("libclang missing: uv add libclang") from exc
+        lib = str(db.get_param("ast", "libclang", "") or "").strip()
+        if lib:
+            if not Path(lib).is_file():
+                sys.exit(f"ERROR: ast.libclang points to a missing file: {lib}")
+            cindex.Config.set_library_file(lib)
         self.cx = cindex
         self.idx = cindex.Index.create()
+        
         self.runid = ctx.runid or 0
 
         # identity: inventory paths live under orig_root, module is a subdir
@@ -396,7 +402,7 @@ class Engine:
         failed=True  -> <ts>_<name>.txt       (file NOT parsed)
         failed=False -> <ts>_<name>.diag.txt  (parsed, clang complained)
         """
-        
+
         base = self.ctx.report_dir or (self.ctx.out_root / self.ctx.project)
         err_dir = base / "ast-error" / str(self.runid)
 

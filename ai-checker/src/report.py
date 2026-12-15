@@ -116,3 +116,17 @@ def add_unit_usage(dst: dict, unit: dict) -> dict:
         dst[k] = dst.get(k, 0) + unit.get(k, 0)
     dst["requests"] = dst.get("requests", 0) + 1
     return dst
+
+
+def tracker_summary(action: str, items: list[tuple[str, str]],
+                    limit: int = 10) -> list[str]:
+    """Compact tracker output: one bracketed list + a total, instead of
+    one line per ticket. items = [('533/1/1', 'gitea:757'), ...].
+    Returns lines so the caller decides order and stream."""
+    if not items:
+        return []
+    body = ", ".join(f"{k} {rid}" for k, rid in items[:limit])
+    if len(items) > limit:
+        body += f", … and {len(items) - limit} more"
+    return [f"[tracker] {action} ({body})",
+            f"[tracker] total {action.lower()}: {len(items)}"]

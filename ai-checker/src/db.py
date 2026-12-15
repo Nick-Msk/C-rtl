@@ -2382,3 +2382,12 @@ def module_files(module: str, ftype: str = "") -> list[str]:
         args.append(ftype)
     with connect() as con:
         return [r["name"] for r in con.execute(q + " ORDER BY name", args)]
+
+
+def project_engine(project: str) -> str:
+    """Engine of the latest report of this project ('' if unknown)."""
+    with connect() as con:
+        r = con.execute("SELECT engine FROM report WHERE project = ? "
+                        "ORDER BY runid DESC LIMIT 1", (project,)).fetchone()
+        return (r["engine"] or "") if r else ""
+    

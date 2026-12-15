@@ -34,6 +34,7 @@ from report import (
     measure,
     merge_usage,
     new_usage,
+    tracker_summary,
     usage_line,
     volume_str,
 )
@@ -175,6 +176,8 @@ def _prepare_run(args) -> dict:
         "all_usage"     : new_usage(),
         "engine"        : args.engine or str(db.get_param("check", "engine", "chunk")),
         "rawlog"        : bool(db.get_param("check", "rawlog", 0)),
+        "pushed"        : [],
+        "summaries"     : [],
     }
 
 
@@ -352,15 +355,15 @@ def _ingest_and_write(ctx: dict,
               file=sys.stderr)    
 
 
-def _print_project_summary(ctx: dict, total_dur: float) -> None:
+def _project_summary_line(ctx: dict, total_dur: float) -> str:
     u = ctx["usage"]
-    print(f"[ai-checker] done: {ctx['name']} -> {ctx['report_rel']}  "
-          f"[{fmt_dur(total_dur)} · {volume_str(u)} · "
-          f"{u['prompt_tokens']:,} in / {u['completion_tokens']:,} out "
-          f"({u['requests']} request(s))]", file=sys.stderr)
+    return (f"[ai-checker] done: {ctx['name']} -> {ctx['report_rel']}  "
+            f"[{fmt_dur(total_dur)} · {volume_str(u)} · "
+            f"{u['prompt_tokens']:,} in / {u['completion_tokens']:,} out "
+            f"({u['requests']} request(s))]")
 
 
-def _push_tracker(project: str) -> None:
+def _push_tracker(project: str, state: dict) -> None:
     """Auto-upload at end of ai-check, gated by track.autoupload.
     Explicit `make ai-push-<proj>` ignores this flag. When off but the
     integration is enabled, print a reminder so a forgotten push is
@@ -375,7 +378,7 @@ def _push_tracker(project: str) -> None:
         return
     try:
         import tracker_common
-        tracker_common.push_project(project)
+        state["pushed"].extend(tracker_common.push_project(project))
     except Exception as exc:  # noqa: BLE001
         print(f"[ai-checker] warn: tracker push failed: {exc}", file=sys.stderr)
 
@@ -458,7 +461,9 @@ def _process_project(name,
             print()
         total_dur = time.perf_counter() - t_start
         _ingest_and_write(ctx, state, args, runid, total_dur)
-        _print_project_summary(ctx, total_dur)
+        
+        state["summaries"].append(_project_summary_line(ctx, total_dur))
+        _push_tracker(ctx["name"], state)
         merge_usage(state["all_usage"], ctx["usage"])
     finally:
         eng.close()
@@ -544,7 +549,18 @@ def main() -> int:
         print(f"[ai-checker] runid={runid}", file=sys.stderr)
 
         try:
-            rc, usage = _run_checks(args, model, runid)
+            rc, state = _run_checks(args, model, runid)
+            usage = state["all_usage"]
+            db.llmrun_finish(runid, status="ok")
+            
+            closed = _cleanup_old_branches(runid) if rc == 0 else []
+            for ln in tracker_summary("CLOSED", closed):
+                print(ln, file=sys.stderr)
+            for ln in tracker_summary("PUSHED", state["pushed"]):
+                print(ln, file=sys.stderr)
+            for ln in state["summaries"]:
+                print(ln, file=sys.stderr)
+            print(usage_line("ai-checker", usage), file=sys.stderr)
         except BaseException:
             db.llmrun_finish(runid, status="failed")
             raise
