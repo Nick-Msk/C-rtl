@@ -106,3 +106,13 @@ def format_header_md(title: str, model: str, base_url: str,
     return (f"# {title}\n\n"
             f"| field    | value |\n|----------|-------|\n{body}\n\n")
 
+
+def add_unit_usage(dst: dict, unit: dict) -> dict:
+    """Fold ONE server response into dst and count the request.
+    The server reports token counts only; 'requests' is ours, so it is
+    always incremented by exactly one here (never read from unit).
+    """
+    for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        dst[k] = dst.get(k, 0) + unit.get(k, 0)
+    dst["requests"] = dst.get("requests", 0) + 1
+    return dst

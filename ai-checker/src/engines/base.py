@@ -49,6 +49,7 @@ class RunContext:
     full_headers: bool = False
     carry_hint: bool = True
     runid: int = 0
+    report_dir: Path | None = None   # reports/<proj>/<engine>/, задаёт check.py
 
 
 ENGINE_DIR = AI_ROOT / "src" / "engines"

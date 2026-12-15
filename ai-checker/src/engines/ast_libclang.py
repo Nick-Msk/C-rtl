@@ -396,8 +396,10 @@ class Engine:
         failed=True  -> <ts>_<name>.txt       (file NOT parsed)
         failed=False -> <ts>_<name>.diag.txt  (parsed, clang complained)
         """
-        err_dir = (self.ctx.out_root / self.ctx.project
-                   / "ast-error" / str(self.runid))
+        
+        base = self.ctx.report_dir or (self.ctx.out_root / self.ctx.project)
+        err_dir = base / "ast-error" / str(self.runid)
+
         err_dir.mkdir(parents=True, exist_ok=True)
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         suffix = ".txt" if failed else ".diag.txt"

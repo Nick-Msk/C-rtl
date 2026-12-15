@@ -198,19 +198,20 @@ def _resolve_jobs(args) -> list[tuple[str, list[Path]]]:
 
 # ── per-project state ──────────────────────────────────────────────
 
-def _build_ctx(name: str, args, model: str, state: dict) -> dict:
+def _build_ctx(name: str, args, model: 
+               str, state: dict) -> dict:
     """Per-project accumulator. Report paths are pure path math here —
     no directory is created until _process_project decides to write."""
 
     tag = excluded_tag(sorted(set(args.exclude_dir))) if not args.file else ""
 
     prefix = f"{state['runid']}_{state['ts']}"
-
+    engine = state["engine"]
     if args.file:
-        sub = OUT_ROOT / "_files"
+        sub = OUT_ROOT / "_files" / engine
         report = sub / f"{state['ts']}_{name}{tag}.md"
     else:
-        sub = OUT_ROOT / name
+        sub = OUT_ROOT / name / engine
         report = sub / f"{prefix}_{name}{tag}.md"
 
     return {
@@ -397,6 +398,7 @@ def _process_project(name,
         tag_chars=state["tag_chars"],
         full_headers=args.full_headers, 
         runid=runid,
+        report_dir=ctx["sub"],
         carry_hint=not args.no_carry)
     eng = engines.create(state["engine"], rctx)
     ctx["engine"] = eng
@@ -436,7 +438,7 @@ def _process_project(name,
               f"context={st.get('context_chars', 0):,} "
               f"payload={st.get('payload_chars', 0):,}", file=sys.stderr)
         print(f"[ai-checker] {name}: {len(files)} files, "
-              f"{len(units)} chunk(s) -> {ctx['report_rel']}", file=sys.stderr)
+              f"{len(units)} unit(s) -> {ctx['report_rel']}", file=sys.stderr)
         ctx["sub"].mkdir(parents=True, exist_ok=True)
         ctx["started"] = datetime.now()
         t_start = time.perf_counter()

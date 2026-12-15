@@ -175,23 +175,18 @@ def store_system_includes(projname: str, dirs: list[str]) -> None:
 
 def init_module(projname: str, 
                 module: str, 
-                cmd: str,
-                exclude: tuple[str, ...] = ()) -> None:
+                cmd: str) -> None:
     """Capture build flags and system includes for a module.
     Build flags go to the specific module, system includes to module='.'."""
 
     flags = capture_build_flags(cmd, ROOT)
     store_build_flags(projname, module, flags)
-
     srcs = flags.get("sources", "").split()
-    off, on = db.ast_mark_unbuilt(module, srcs, list(exclude))
-    print(f"[ast] {projname}.{module}: {len(srcs)} built source(s), "
-          f"{off} excluded, {on} re-included", file=sys.stderr)
-    
-    # System includes are shared across modules
+    from common import brief_list
+    print(f"[ast] {projname}.{module}: {len(srcs)} built source(s): "
+          f"{brief_list(srcs)}", file=sys.stderr)
     cc_bin = flags.get("cc") or "cc"
-    sys_dirs = capture_system_includes(cc_bin)
-    store_system_includes(projname, sys_dirs)
+    store_system_includes(projname, capture_system_includes(cc_bin))
 
 
 def show_params(projname: str, module: str) -> None:
