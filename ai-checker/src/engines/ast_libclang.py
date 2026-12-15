@@ -308,11 +308,26 @@ class Engine:
 
     # ── indexing ────────────────────────────────────────────────────
     def _file_scope(self, tu, f: Path) -> list[str]:
-        """Top-level globals/macros of a .c — their own review unit."""
-        return [self._text(c) for c in tu.cursor.get_children()
-                if self._here(c, f) and c.kind in
-                (self.cx.CursorKind.VAR_DECL,
-                 self.cx.CursorKind.MACRO_DEFINITION)]
+        """Top-level declarations that are NOT function bodies: macros,
+        typedefs, structs/enums, globals and (in headers) prototypes.
+        A header has no definitions at all — without this it would
+        contribute nothing to the review."""
+        kinds = (self.cx.CursorKind.MACRO_DEFINITION,
+                 self.cx.CursorKind.TYPEDEF_DECL,
+                 self.cx.CursorKind.STRUCT_DECL,
+                 self.cx.CursorKind.UNION_DECL,
+                 self.cx.CursorKind.ENUM_DECL,
+                 self.cx.CursorKind.VAR_DECL,
+                 self.cx.CursorKind.FUNCTION_DECL)
+        out = []
+        for c in tu.cursor.get_children():
+            if not self._here(c, f) or c.kind not in kinds:
+                continue
+            if (c.kind == self.cx.CursorKind.FUNCTION_DECL
+                    and c.is_definition()):
+                continue          # тело уже уходит в payload через _pack
+            out.append(self._text(c))
+        return out
 
     def _index(self, paths: list[Path], flags: list[str]
                ) -> tuple[dict[Path, list], dict[Path, list[str]], list[Path]]:
@@ -338,8 +353,7 @@ class Engine:
                 continue
             per_file[f] = fns
             self.stat["files_parsed"] += 1
-            if not is_header:
-                scope[f] = self._file_scope(tu, f)
+            scope[f] = self._file_scope(tu, f)
         return per_file, scope, failed
 
     # ── packing ─────────────────────────────────────────────────────

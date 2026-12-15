@@ -409,6 +409,11 @@ def _process_project(name,
 
     try:
         units = eng.units(files)
+        if not units:
+            raise RuntimeError(
+                f"{name}: engine {state['engine']} produced 0 units — "
+                f"nothing was sent to the LLM; check ast_projparams.sources "
+                f"and reports/{name}/ast-error/{runid}/")
         base_sha = gitutil.head_sha()
         baseline = gitutil.ensure_baseline_branch(name, runid, base_sha)
         print(f"[ai-checker] {name}: baseline {baseline} @ {base_sha[:7]}",
