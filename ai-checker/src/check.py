@@ -274,7 +274,7 @@ def _stream_unit(args, unit, i: int,
     dt = time.perf_counter() - t0
     ctx["chunk_durs"].append(dt)
     add_chunk_usage(ctx["usage"], chunk_usage)
-    print(f"\n[ai-checker]   chunk {i}/{n}: "
+    print(f"\n[ai-checker]   unit {i}/{n}: "
           f"{fmt_dur(dt)}  {chars:,} chars/{lines:,} lines  "
           f"prompt={chunk_usage.get('prompt_tokens', 0):,}  "
           f"completion={chunk_usage.get('completion_tokens', 0):,}",

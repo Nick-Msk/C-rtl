@@ -651,6 +651,7 @@ def parse_fixlist(raw: str, ticket_resolver=None):
                    for r, c, lo, hi in ranges)
     return matcher
 
+
 def wc_files(files: list[Path]) -> tuple[int, int]:
     """(chars, lines) over the given files, each read once.
     The single place volume is measured for the 'incoming' stats
@@ -664,3 +665,10 @@ def wc_files(files: list[Path]) -> tuple[int, int]:
         chars += len(text)
         lines += len(text.splitlines())
     return chars, lines
+
+
+def brief_list(names: list[str], limit: int = 10) -> str:
+    """'a, b, c' / 'a, b, … and N more' — bounded, never a wall of text."""
+    if len(names) <= limit:
+        return ", ".join(names)
+    return ", ".join(names[:limit]) + f", … and {len(names) - limit} more"

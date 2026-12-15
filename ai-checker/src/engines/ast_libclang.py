@@ -138,7 +138,7 @@ class Engine:
             fatal = [d for d in tu.diagnostics
                     if d.severity >= self.cx.Diagnostic.Fatal]
             if fatal:
-                self._save_error(path, flags, tu.diagnostics, "fatal")
+                self._save_diag(path, flags, tu.diagnostics, "fatal", failed=True)
                 print(f"[ast] {path.name}: FAILED ({len(fatal)} fatal error(s))",
                     file=sys.stderr)
                 for d in fatal[:3]:
@@ -147,20 +147,22 @@ class Engine:
             
             # Count non-fatal errors for stats
             errors = [d for d in tu.diagnostics
-                    if d.severity >= self.cx.Diagnostic.Error]
+                      if d.severity >= self.cx.Diagnostic.Error]
             if errors:
                 self.stat["diag_errors"] += len(errors)
-                if self.stat["diag_errors"] <= 5:
-                    print(f"[ast] {path.name}: {len(errors)} non-fatal error(s)",
-                        file=sys.stderr)
+                self._save_diag(path, flags, tu.diagnostics,
+                                f"{len(errors)} non-fatal error(s)",
+                                failed=False)
+                for d in errors[:3]:
+                    print(f"  {d.spelling} at {d.location}", file=sys.stderr)
             
             return tu
         except TranslationUnitLoadError as exc:
-            self._save_error(path, flags, [], str(exc))
+            self._save_diag(path, flags, [], str(exc), failed=True)
             print(f"[ast] {path.name}: libclang failed: {exc}", file=sys.stderr)
             return None
         except Exception as exc:  # noqa: BLE001
-            self._save_error(path, flags, [], f"unexpected: {exc}")
+            self._save_diag(path, flags, [], f"unexpected: {exc}", failed=True)
             print(f"[ast] {path.name}: unexpected error: {exc}", file=sys.stderr)
             return None
     
@@ -302,8 +304,9 @@ class Engine:
             else:
                 drop.append(f.name)
         if drop:
+            from common import brief_list
             print(f"[ast] {self.module}: not in this build: "
-                  f"{', '.join(drop)}", file=sys.stderr)
+                  f"{brief_list(drop)}", file=sys.stderr)
         return keep
 
     # ── indexing ────────────────────────────────────────────────────
@@ -386,6 +389,35 @@ class Engine:
             return None
         r = gitutil.git("rev-parse", br, check=False)
         return r.stdout.strip() or None
+
+    def _save_diag(self, path: Path, flags: list[str], diagnostics,
+                   reason: str, *, failed: bool) -> Path:
+        """reports/<proj>/ast-error/<runid>/:
+        failed=True  -> <ts>_<name>.txt       (file NOT parsed)
+        failed=False -> <ts>_<name>.diag.txt  (parsed, clang complained)
+        """
+        err_dir = (self.ctx.out_root / self.ctx.project
+                   / "ast-error" / str(self.runid))
+        err_dir.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        suffix = ".txt" if failed else ".diag.txt"
+        err_file = err_dir / f"{ts}_{path.name}{suffix}"
+        with open(err_file, "w", encoding="utf-8") as f:
+            f.write(f"File: {path}\nReason: {reason}\n")
+            f.write(f"Runid: {self.runid}\nParsed: {not failed}\n")
+            f.write(f"Command: {self._compile_cmd(path, flags)}\n")
+            f.write(f"Flags: {' '.join(flags)}\n\n=== Diagnostics ===\n")
+            for d in diagnostics:
+                sev = ("Ignored", "Note", "Warning", "Error", "Fatal")[d.severity]
+                f.write(f"\n[{sev}] {d.spelling}\n")
+                f.write(f"Location: {d.location.file}:{d.location.line}:"
+                        f"{d.location.column}\n")
+                if d.children:
+                    f.writelines(f"  -> {c.spelling}\n" for c in d.children)
+        label = "FAILED" if failed else "parsed with errors"
+        print(f"[ast] {path.name}: {label} ({reason}) -> {err_file}",
+              file=sys.stderr)
+        return err_file
 
     # ── orchestrator ────────────────────────────────────────────────
     def units(self, files: list[Path]) -> list[base.Unit]:
