@@ -23,7 +23,6 @@ META = {"descr": "libclang AST: per-function units with a precise "
         "langs": ("c", "cpp")}
 
 _STRATEGIES = ("standard",)
-_KINDS = None  # lazy: needs cindex at runtime
 
 @dataclass
 class _Obj:
@@ -66,6 +65,10 @@ class Engine:
         self.projname = db.projpath_name_for(self.orig_root)
         self.module = ctx.project
 
+        build_cmd = db.ast_param(self.projname, "build_cmd",
+                                     "", module=self.module)
+        print(f"[ast] {self.module} build_cmd={build_cmd}", file=sys.stderr)
+
         self.strategy = db.ast_param(self.projname, "strategy",
                                      "standard", module=self.module)
         if self.strategy not in _STRATEGIES:
@@ -100,6 +103,7 @@ class Engine:
         self._macro_ref = (getattr(ck, "MACRO_EXPANSION", None)
                            or getattr(ck, "MACRO_INSTANTIATION", None))
 
+    _KINDS = None  # lazy: needs cindex at runtime
     def _kinds(self) -> tuple:
         if self._KINDS is None:
             CK = self.cx.CursorKind
