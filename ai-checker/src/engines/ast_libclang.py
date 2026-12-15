@@ -35,7 +35,8 @@ class Engine:
             cindex.Config.set_library_file(lib)
         self.cx = cindex
         self.idx = cindex.Index.create()
-        
+        print(f"[ast] libclang: {self._lib_info()}", file=sys.stderr)
+
         self.runid = ctx.runid or 0
 
         # identity: inventory paths live under orig_root, module is a subdir
@@ -55,7 +56,7 @@ class Engine:
             runid=ctx.runid,
             full_headers=ctx.full_headers, carry_hint=ctx.carry_hint)
 
-        self._src: dict[Path, str] = {}
+        self._src: dict[Path, bytes] = {}
         self._names: set[str] = set()
         self._by_usr: dict = {}
         self._decl_text: dict[str, str] = {}
@@ -67,6 +68,33 @@ class Engine:
         ck = cindex.CursorKind
         self._macro_ref = (getattr(ck, "MACRO_EXPANSION", None)
                            or getattr(ck, "MACRO_INSTANTIATION", None))
+
+    def _lib_info(self) -> str:
+        """Which libclang is ACTUALLY loaded: file + version + bindings.
+        cindex exposes no version accessor, so ask the library itself.
+        Every probe is guarded: a diagnostic must never kill a run."""
+
+        conf = self.cx.conf
+        try:
+            path = conf.get_filename()
+        except Exception as exc:  # noqa: BLE001
+            path = f"<unresolved: {exc}>"
+        try:
+            fn = conf.lib.clang_getClangVersion
+            fn.restype = self.cx._CXString
+            fn.argtypes = []
+            fn.errcheck = self.cx._CXString.from_result
+            raw = fn()
+            ver = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+        except Exception as exc:  # noqa: BLE001
+            ver = f"<unavailable: {exc}>"
+        try:
+            from importlib.metadata import version
+            binds = version("libclang")
+        except Exception:  # noqa: BLE001
+            binds = "?"
+        origin = "ast.libclang" if conf.library_file else "bundled/system"
+        return f"{path} | {ver} | bindings {binds} ({origin})"
 
     def _pinned(self, ctx: base.RunContext) -> str | None:
         """This run's baseline sha, if already pinned. check.py pins it
@@ -117,11 +145,16 @@ class Engine:
 
    
     def _text(self, c) -> str:
+        """Real C text of a cursor. libclang extents are BYTE offsets,
+        so the cache holds bytes and we decode AFTER slicing — slicing a
+        str with byte offsets shifts every block past the first non-ASCII
+        character (→, — in doxygen comments) and cuts tokens in half."""
         e = c.extent
         p = Path(e.start.file.name).resolve()
         if p not in self._src:
-            self._src[p] = p.read_text(encoding="utf-8", errors="replace")
-        body = self._src[p][e.start.offset:e.end.offset]
+            self._src[p] = p.read_bytes()
+        body = self._src[p][e.start.offset:e.end.offset].decode(
+            "utf-8", errors="replace")
         doc = c.raw_comment or ""          # doxygen; extent его НЕ содержит
         return (doc + "\n" + body) if doc else body
 
