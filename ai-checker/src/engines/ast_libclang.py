@@ -448,6 +448,8 @@ class Engine:
     def _context(self, usrs: set[str]) -> str:
         parts = []
         for u in sorted(usrs):
+            if self._decl_origin.get(u) != "project":
+                continue
             d = self._by_usr.get(u)
             if d is None:
                 continue
