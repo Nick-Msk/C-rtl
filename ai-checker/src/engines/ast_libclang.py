@@ -81,8 +81,9 @@ class Engine:
 
         # ONE checkout call, before anything derived from it
         self.checkout = gitutil.ensure_ast_checkout_updated(
-            self.orig_root, self.projname, pinned=self._pinned(ctx))
+        self.orig_root, self.projname, pinned=self._pinned(ctx))
         self.module_root = self.checkout / self.module
+        self._macros_by_name: dict[str, str] = {}
 
         self.ctx = base.RunContext(
             project=ctx.project, lang=ctx.lang,
@@ -145,6 +146,7 @@ class Engine:
         static inline lives under the header's key and a .c's function
         body lives under the .c's key — no more separate _functions /
         _file_scope / _decls passes that disagree about what exists."""
+
         by_file: dict[Path, list[_Obj]] = {}
         kinds = self._kinds()
         for c in tu.cursor.get_children():
@@ -165,6 +167,8 @@ class Engine:
                 self._by_usr[usr] = c
                 self._decl_text[usr] = text
                 self._decl_origin[usr] = self._origin(c)
+                if kind == "macro" and c.spelling:
+                    self._macros_by_name[c.spelling] = usr
             if kind == "fn_def":
                 self._names.add(c.spelling)
         return by_file
@@ -367,12 +371,18 @@ class Engine:
             return "external"
 
     def _refs(self, c) -> set[str]:
-        kinds = [self.cx.CursorKind.TYPE_REF, self.cx.CursorKind.DECL_REF_EXPR,
-                 self.cx.CursorKind.MEMBER_REF_EXPR, self.cx.CursorKind.CALL_EXPR]
-        if self._macro_ref is not None:
-            kinds.append(self._macro_ref)
-        return {r.referenced.get_usr() for r in c.walk_preorder()
-                if r.kind in kinds and r.referenced is not None}
+        kinds = {self.cx.CursorKind.TYPE_REF, self.cx.CursorKind.DECL_REF_EXPR,
+                 self.cx.CursorKind.MEMBER_REF_EXPR, self.cx.CursorKind.CALL_EXPR}
+        out: set[str] = set()
+        for r in c.walk_preorder():
+            if r.kind in kinds and r.referenced is not None:
+                out.add(r.referenced.get_usr())
+            elif self._macro_ref is not None and r.kind == self._macro_ref:
+                if r.referenced is not None:
+                    out.add(r.referenced.get_usr())
+                elif r.spelling in self._macros_by_name:
+                    out.add(self._macros_by_name[r.spelling])
+        return out
 
     def _expand(self, d) -> bool:
         """Whether to walk INTO this declaration for more refs."""
