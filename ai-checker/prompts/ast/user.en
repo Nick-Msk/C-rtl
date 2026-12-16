@@ -1,3 +1,12 @@
-Project: `{project}`. Review the sources below.
-{body}
+Project: `{project}`. AST review mode for a single target unit (function or macro).
 
+Input layout:
+- Blocks before `### File:` are read-only dependency context (types, macros, callee prototypes). Do NOT review those declarations on their own.
+- The target code under review is strictly inside the `### File:` block.
+
+Rules for this unit:
+- Do not invent issues if the target function/macro is correct or trivial. If there are no real defects, reply briefly with: `No defects found.` (omit empty sections and "What is good").
+- Never emit numbered headings marked as withdrawn, skipped, or "not a bug".
+- Format every real finding as `### 1. <short title>` with the path from `### File:` (e.g. `File: fs2/src/fs2.c`).
+
+{body}
