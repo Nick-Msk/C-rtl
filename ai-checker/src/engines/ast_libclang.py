@@ -705,6 +705,11 @@ class Engine:
                 if not o.is_definition:
                     continue
                 usrs, block = self._slice(o.cursor)
+
+                raw_code = self._src[f][o.cursor.extent.start.offset:o.cursor.extent.end.offset].decode("utf-8", "replace")
+                if len(raw_code.splitlines()) < 2:  # TODO: make a parameter!
+                    continue
+
                 context = hint + self._context(usrs)
                 uid = f"{f.name}:{o.cursor.spelling}"
                 units.append(base.Unit(uid=uid, files=(f,),
