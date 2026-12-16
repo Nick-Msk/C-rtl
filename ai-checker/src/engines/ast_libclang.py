@@ -128,7 +128,10 @@ class Engine:
             return ("fn_def" if c.is_definition() else "fn_decl",
                     c.is_definition())
         if c.kind == CK.MACRO_DEFINITION:
-            return ("macro", True)
+            # Функциональные макросы (#define FOO(x) ...) проверяем как код (payload),
+            # а простые константы и include-guards (#define BAR 1) оставляем в API-блоке заголовка.
+            is_fn_macro = bool(getattr(c, "is_macro_function", lambda: False)())
+            return ("macro", is_fn_macro)
         if c.kind in (CK.STRUCT_DECL, CK.UNION_DECL, CK.ENUM_DECL,
                       CK.TYPEDEF_DECL):
             return ("type", False)
