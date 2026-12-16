@@ -907,6 +907,12 @@ def ast_follow_branch(orig_root: Path) -> str:
              f"set params ast.branch")
 
 
+def _is_git_repo(path: Path) -> bool:
+    return git_in(path, "rev-parse", "--is-inside-work-tree",
+                  check=False).returncode == 0
+
+
+
 def ensure_ast_checkout_updated(orig_root: Path, projname: str,
                                 *, pinned: str | None = None) -> Path:
     """Create or REFRESH runsdata/ast-checkout/<projname>/.
@@ -914,7 +920,7 @@ def ensure_ast_checkout_updated(orig_root: Path, projname: str,
     pinned None -> follow ast.branch, because the baseline is not fixed yet."""
     checkout = ast_checkout_path(projname)
 
-    if not (orig_root / ".git").exists():
+    if not _is_git_repo(orig_root):
         if checkout.exists() and pinned:
             return checkout
         if checkout.exists():
@@ -927,6 +933,9 @@ def ensure_ast_checkout_updated(orig_root: Path, projname: str,
               file=sys.stderr)
         return checkout
 
+    toplevel = Path(git_in(orig_root, "rev-parse", "--show-toplevel").stdout.strip()).resolve()
+    rel_sub = orig_root.resolve().relative_to(toplevel)
+
     target = pinned or ast_follow_branch(orig_root)
     if not checkout.exists():
         checkout.parent.mkdir(parents=True, exist_ok=True)
@@ -936,7 +945,7 @@ def ensure_ast_checkout_updated(orig_root: Path, projname: str,
         if r.returncode != 0:
             sys.exit(f"ERROR: worktree add failed: {r.stderr.strip()}")
         print(f"[ast] checkout created @ {target}: {checkout}", file=sys.stderr)
-        return checkout
+        return checkout / rel_sub
 
     if not pinned and git_in(orig_root, "remote", check=False).stdout.strip():
         git_in(checkout, "fetch", "--quiet", "origin", check=False)
@@ -949,20 +958,22 @@ def ensure_ast_checkout_updated(orig_root: Path, projname: str,
     if head == sha:
         print(f"[ast] checkout up to date @ {sha[:7]} ({target})",
               file=sys.stderr)
-        return checkout
+        return checkout / rel_sub
+    
     r = git_in(checkout, "checkout", "--detach", "--force", sha, check=False)
     if r.returncode != 0:
         sys.exit(f"ERROR: checkout failed: {r.stderr.strip()}")
     git_in(checkout, "clean", "-fd", check=False)
     print(f"[ast] checkout {head[:7]} -> {sha[:7]} ({target})", file=sys.stderr)
-    return checkout
+
+    return checkout / rel_sub
 
 
 def remove_ast_checkout(orig_root: Path, projname: str) -> None:
     checkout = ast_checkout_path(projname)
     if not checkout.exists():
         return
-    if (orig_root / ".git").exists():
+    if _is_git_repo(orig_root):
         git_in(orig_root, "worktree", "remove", "--force",
                str(checkout), check=False)
         git_in(orig_root, "worktree", "prune", check=False)
