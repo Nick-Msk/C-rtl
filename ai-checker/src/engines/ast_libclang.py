@@ -64,6 +64,8 @@ class Engine:
         self.orig_root = ctx.root.resolve()
         self.projname = db.projpath_name_for(self.orig_root)
         self.module = ctx.project
+        print(f"[ast] DEBUG __init__: ctx.project={ctx.project}, self.module={self.module}", 
+              file=sys.stderr)
 
         build_cmd = db.ast_param(self.projname, "build_cmd",
                                      "", module=self.module)
@@ -102,6 +104,11 @@ class Engine:
         ck = cindex.CursorKind
         self._macro_ref = (getattr(ck, "MACRO_EXPANSION", None)
                            or getattr(ck, "MACRO_INSTANTIATION", None))
+
+    def _log(self, *args, **kwargs) -> None:
+        """Conditional stderr print, gated by ast.logging parameter."""
+        if self.verbose:
+            print(*args, file=sys.stderr, **kwargs)
 
     _KINDS = None  # lazy: needs cindex at runtime
     def _kinds(self) -> tuple:
@@ -214,6 +221,7 @@ class Engine:
                 / f.resolve().relative_to(self.orig_root)).resolve()
 
     def _flags(self) -> list[str]:
+        self._log(f"[ast] DEBUG _flags: projname={self.projname}, module={self.module}")
         p = db.ast_params(self.projname, self.module)
         sys_p = db.ast_params(self.projname, ".")
 
@@ -377,12 +385,10 @@ class Engine:
         own = fn.canonical
         if own is not None and not own.is_definition():
             usrs.add(own.get_usr())
-        if self.verbose:
-            print(f"[ast]   fn {fn.spelling}: "
-                f"{len(self._refs(fn))} direct refs, "
-                f"{len(usrs)} in slice, "
-                f"canonical={'decl' if own and not own.is_definition() else 'self'}",
-                file=sys.stderr)
+        self._log(f"[ast]   fn {fn.spelling}: "
+          f"{len(self._refs(fn))} direct refs, "
+          f"{len(usrs)} in slice, "
+          f"canonical={'decl' if own and not own.is_definition() else 'self'}")
         return usrs, self._block(fn)
 
     def _emit(self, units, f: Path,
@@ -395,11 +401,9 @@ class Engine:
                                context=context, payload=payload))
         self.stat["context_chars"] += len(context)
         self.stat["payload_chars"] += len(payload)
-        if self.verbose:
-            print(f"[ast] emit {f.name}: {len(blocks)} block(s), "
-                f"{len(usrs)} decl(s) in context, "
-                f"payload={len(payload):,}, context={len(context):,}",
-                file=sys.stderr)
+        self._log(f"[ast] emit {f.name}: {len(blocks)} block(s), "
+          f"{len(usrs)} decl(s) in context, "
+          f"payload={len(payload):,}, context={len(context):,}")
 
     def _context(self, usrs: set[str]) -> str:
         parts = []
@@ -424,6 +428,9 @@ class Engine:
 
     def _built(self) -> set[str]:
         """Module-relative sources this build compiles (-c args of make)."""
+
+        raw = db.ast_param(self.projname, "sources", module=self.module)
+        self._log(f"[ast] DEBUG _built: projname={self.projname}, module={self.module}, sources={raw!r}")
         return {str(Path(s)) for s in
                 db.ast_param(self.projname, "sources",
                              module=self.module).split()}
@@ -436,26 +443,44 @@ class Engine:
         drop: list[str] = []
         for f in files:
             rel = f.resolve().relative_to(self.orig_root)
+            sub = rel.parts[1:]  # путь внутри модуля, например ('include', 'fs2.h')
             if f.suffix.lower() not in exts:
                 drop.append(f.name)
-            elif str(Path(*rel.parts[1:])) in built or rel.parts[0] == self.module and f.suffix.lower() in HEADER_EXTS:
+            elif str(Path(*sub)) in built or (
+                rel.parts[0] == self.module
+                and len(sub) >= 2
+                and sub[0] == "include"
+                and f.suffix.lower() in HEADER_EXTS
+            ):
                 keep.append(self.checkout / rel)
             else:
                 drop.append(f.name)
+
         if drop:
             from common import brief_list
-            print(f"[ast] {self.module}: not in this build: "
+            print(f"[ast] {self.module}: skipped (not in sources): "
                   f"{brief_list(drop)}", file=sys.stderr)
+            
+        print(f"[ast] {self.module}: selected {len(keep)} file(s): "
+              f"{', '.join(p.name for p in keep)}", file=sys.stderr)
         return keep
 
     def _index(self, paths: list[Path], flags: list[str]
                ) -> tuple[dict[Path, list], dict[Path, list[str]], list[Path]]:
-        """Parse each file ONCE, index its decls, split functions from
-        file-scope. Returns (per_file, scope, failed)."""
+        """Parse each SOURCE file once; headers come through #include.
+        A header parsed in isolation misses transitive definitions
+        (fs2_internal_utils.h needs fs2.h's types, which it gets via
+        the .c that includes both). Index the WHOLE TU of each .c.
+        Returns (per_file, scope, failed)."""
         per_file: dict[Path, list] = {}
         scope: dict[Path, list[str]] = {}
         failed: list[Path] = []
-        for f in paths:
+        
+        # Parse only .c files; headers arrive through their #include
+        src_files = [f for f in paths if f.suffix.lower() not in HEADER_EXTS]
+        hdr_files = [f for f in paths if f.suffix.lower() in HEADER_EXTS]
+        
+        for f in src_files:
             if not f.is_file():
                 print(f"[ast] {f.name}: missing in checkout", file=sys.stderr)
                 failed.append(f)
@@ -474,6 +499,36 @@ class Engine:
             self.stat["files_parsed"] += 1
             if not is_header:
                 scope[f] = self._file_scope(tu, f)
+        
+        # Headers: index them from the .c TU that includes them.
+        # If a header is not included by any .c in this build, parse
+        # it standalone (best-effort, may have errors).
+        parsed_hdrs: set[Path] = set()
+        for f in per_file:
+            tu = self._parse(f, flags)  # re-parse to get TU
+            if tu is None:
+                continue
+            for c in tu.cursor.walk_preorder():
+                if c.kind == self.cx.CursorKind.INCLUSION_DIRECTIVE:
+                    inc_path = Path(c.extent.start.file.name).resolve()
+                    if inc_path in hdr_files:
+                        parsed_hdrs.add(inc_path)
+                        self._decls(tu, inc_path)
+        
+        # Standalone parse for headers not included by any .c
+        for f in hdr_files:
+            if f in parsed_hdrs:
+                continue
+            if not f.is_file():
+                failed.append(f)
+                continue
+            tu = self._parse(f, flags)
+            if tu is None:
+                failed.append(f)
+                continue
+            self._decls(tu, f)
+            scope[f] = self._file_scope(tu, f)
+        
         return per_file, scope, failed
 
     # ── packing ─────────────────────────────────────────────────────
@@ -542,28 +597,31 @@ class Engine:
     def units(self, files: list[Path]) -> list[base.Unit]:
         ctx = self.ctx
         flags = self._flags()
-        wanted = {self._map(f).resolve() for f in files
-                  if f.suffix.lower() in self._exts()}
-
-        # 1. Parse every requested file; index the WHOLE TU at once.
+        
+        # 1. Filter: only files this build compiles + module's own headers
+        paths = self._select(files)
+        wanted = set(paths)
+        
+        # 2. Parse every requested file; index the WHOLE TU at once.
         by_file: dict[Path, list[_Obj]] = {}
         failed: list[Path] = []
         for orig in files:
-            if orig.suffix.lower() not in self._exts():
-                continue
             mapped = self._map(orig)
-            if not mapped.is_file():
-                print(f"[ast] {orig.name}: missing in checkout",
-                      file=sys.stderr)
-                failed.append(orig)
-                continue
-            tu = self._parse(mapped, flags)
-            if tu is None:
-                failed.append(orig)
-                continue
-            # index the WHOLE translation unit — headers included
-            for f, objs in self._enumerate(tu).items():
-                by_file.setdefault(f, []).extend(objs)
+            by_file: dict[Path, list[_Obj]] = {}
+            failed: list[Path] = []
+            src_paths = [p for p in paths if p.suffix.lower() not in HEADER_EXTS]
+
+            for mapped in src_paths:
+                if not mapped.is_file():
+                    print(f"[ast] {mapped.name}: missing in checkout", file=sys.stderr)
+                    failed.append(mapped)
+                    continue
+                tu = self._parse(mapped, flags)
+                if tu is None:
+                    failed.append(mapped)
+                    continue
+                for f, objs in self._enumerate(tu).items():
+                    by_file.setdefault(f, []).extend(objs)
             self.stat["files_parsed"] += 1
 
         # 2. Drop objects from files we did NOT ask to review (libc,
