@@ -140,6 +140,29 @@ class Engine:
             return ("var", c.is_definition())
         return ("other", False)
 
+    def _drop_inner_tag_decls(self, objs: list[_Obj]) -> list[_Obj]:
+        """Убирает STRUCT/UNION/ENUM, объявленные прямо внутри TYPEDEF_DECL
+        (например, `typedef struct fs2 { ... } fs2;`), оставляя сам TYPEDEF."""
+        CK = self.cx.CursorKind
+        tag_kinds = {CK.STRUCT_DECL, CK.UNION_DECL, CK.ENUM_DECL}
+        typedef_spans = [
+            (o.cursor.extent.start.offset, o.cursor.extent.end.offset)
+            for o in objs if o.cursor.kind == CK.TYPEDEF_DECL
+        ]
+        if not typedef_spans:
+            return objs
+
+        out: list[_Obj] = []
+        for o in objs:
+            if o.cursor.kind in tag_kinds:
+                s, e = o.cursor.extent.start.offset, o.cursor.extent.end.offset
+                if any(ts <= s and e <= te and (ts, te) != (s, e)
+                       for ts, te in typedef_spans):
+                    continue
+            out.append(o)
+        return out
+
+
     def _enumerate(self, tu) -> dict[Path, list[_Obj]]:
         """ONE pass over the TU. Returns {source_file: [objects]}.
         Every object carries its real origin file, so a header's
@@ -171,16 +194,13 @@ class Engine:
                     self._macros_by_name[c.spelling] = usr
             if kind == "fn_def":
                 self._names.add(c.spelling)
-        return by_file
-
+        return {f: self._drop_inner_tag_decls(objs) for f, objs in by_file.items()}
 
     def _expand(self, d) -> bool:
-        """Whether to walk INTO this declaration for more refs.
-        standard: types/macros anywhere in the repo; a callee gives its
-        prototype only. cross_recursive (later): callee bodies as well."""
+        """Whether to walk INTO this declaration for more refs."""
         if self.strategy == "standard":
             return (d.kind != self.cx.CursorKind.FUNCTION_DECL
-                    and self._decl_origin.get(d.get_usr()) == "repo")
+                    and self._decl_origin.get(d.get_usr()) == "project")
         return False
 
     def _lib_info(self) -> str:
@@ -384,12 +404,7 @@ class Engine:
                     out.add(self._macros_by_name[r.spelling])
         return out
 
-    def _expand(self, d) -> bool:
-        """Whether to walk INTO this declaration for more refs."""
-        if self.strategy == "standard":
-            return (d.kind != self.cx.CursorKind.FUNCTION_DECL
-                    and self._decl_origin.get(d.get_usr()) == "project")
-        return False
+
 
     def _save_graph(self, obj_kind: str, name: str, header: str,
                     tree_lines: list[str], usrs: set[str], target_block: str) -> None:
@@ -605,15 +620,6 @@ class Engine:
             self._emit(units, f, hint, usrs, blocks)
         return units
 
-    def _pinned(self, ctx: base.RunContext) -> str | None:
-        """This run's baseline sha, if already pinned. check.py pins it
-        AFTER units(), so on the first pass it is absent -> follow git."""
-        br = gitutil.baseline_branch_name(ctx.project, ctx.runid)
-        if not gitutil.branch_exists(br):
-            return None
-        r = gitutil.git("rev-parse", br, check=False)
-        return r.stdout.strip() or None
-
     def _save_diag(self, path: Path, flags: list[str], diagnostics,
                    reason: str, *, failed: bool) -> Path:
         """reports/<proj>/ast-error/<runid>/:
@@ -695,35 +701,16 @@ class Engine:
                                      lang=ctx.lang)
         units: list[base.Unit] = []
         for f, objs in by_file.items():
-            payload_objs = [o for o in objs if o.is_definition]
-            api_objs     = [o for o in objs if not o.is_definition]
-
-            # payload -> function-style units (existing _pack logic)
-            if payload_objs:
-                blocks: list[str] = []
-                usrs: set[str] = set()
-                size = len(hint)
-                for o in payload_objs:
-                    refs, block = self._slice(o.cursor)
-                    add = len(block) + sum(len(self._decl_text.get(u, ""))
-                                           for u in refs - usrs)
-                    if blocks and size + add > ctx.budget:
-                        self._emit(units, f, hint, usrs, blocks)
-                        blocks, usrs, size = [], set(), len(hint)
-                    blocks.append(block)
-                    usrs |= refs
-                    size += add
-                self._emit(units, f, hint, usrs, blocks)
-
-            # api -> one unit per header, carrying its own dependencies
-            if api_objs:
-                api_usrs: set[str] = set()
-                api_blocks: list[str] = []
-                for o in api_objs:
-                    api_blocks.append(o.text)
-                    api_usrs |= self._refs(o.cursor)
-                if api_blocks:
-                    self._emit(units, f, hint, api_usrs, api_blocks)
+            for o in objs:
+                if not o.is_definition:
+                    continue
+                usrs, block = self._slice(o.cursor)
+                context = hint + self._context(usrs)
+                uid = f"{f.name}:{o.cursor.spelling}"
+                units.append(base.Unit(uid=uid, files=(f,),
+                                       context=context, payload=block))
+                self.stat["context_chars"] += len(context)
+                self.stat["payload_chars"] += len(block)
 
         # 4. Failed files: no fallback — the user configured a strategy.
         if failed:
