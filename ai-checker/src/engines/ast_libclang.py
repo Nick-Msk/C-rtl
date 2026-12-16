@@ -374,25 +374,62 @@ class Engine:
         return {r.referenced.get_usr() for r in c.walk_preorder()
                 if r.kind in kinds and r.referenced is not None}
 
+    def _expand(self, d) -> bool:
+        """Whether to walk INTO this declaration for more refs."""
+        if self.strategy == "standard":
+            return (d.kind != self.cx.CursorKind.FUNCTION_DECL
+                    and self._decl_origin.get(d.get_usr()) == "project")
+        return False
+
+    def _save_graph(self, obj_kind: str, name: str, header: str,
+                    tree_lines: list[str], usrs: set[str], target_block: str) -> None:
+        base_dir = self.ctx.report_dir or (self.ctx.out_root / self.ctx.project)
+        gdir = base_dir / "ast_libclang" / "graphs" / str(self.runid)
+        gdir.mkdir(parents=True, exist_ok=True)
+        safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", name or "unnamed")
+        gfile = gdir / f"{obj_kind}_{safe_name}.graph"
+
+        parts = [header]
+        if tree_lines:
+            parts.append("\n=== Dependency Tree ===\n" + "\n".join(tree_lines))
+        ctx_code = self._context(usrs)
+        if ctx_code:
+            parts.append("\n=== Slice Context ===\n" + ctx_code)
+        parts.append("\n=== Target ===\n" + target_block)
+
+        gfile.write_text("\n".join(parts), encoding="utf-8")
+
     def _slice(self, fn) -> tuple[set[str], str]:
+        direct = self._refs(fn)
         usrs: set[str] = set()
-        stack = list(self._refs(fn))
-        while stack:
-            u = stack.pop()
+        queue: list[tuple[str, int]] = [(u, 1) for u in sorted(direct)]
+        tree_lines: list[str] = []
+
+        while queue:
+            u, lvl = queue.pop(0)
             if u in usrs or u not in self._by_usr:
                 continue
             usrs.add(u)
             d = self._by_usr[u]
+            origin = self._decl_origin.get(u, "?")
+            tree_lines.append(f"{'  ' * lvl}L{lvl}: {d.spelling} ({d.kind.name}, {origin})")
             if self._expand(d):
-                stack.extend(self._refs(d))
+                for child_u in sorted(self._refs(d)):
+                    if child_u not in usrs:
+                        queue.append((child_u, lvl + 1))
+
         own = fn.canonical
         if own is not None and not own.is_definition():
             usrs.add(own.get_usr())
-        self._log(f"[ast]   fn {fn.spelling}: "
-          f"{len(self._refs(fn))} direct refs, "
-          f"{len(usrs)} in slice, "
-          f"canonical={'decl' if own and not own.is_definition() else 'self'}")
-        return usrs, self._block(fn)
+
+        tag = "macro" if fn.kind == self.cx.CursorKind.MACRO_DEFINITION else "fn"
+        canon_lbl = "decl" if own and not own.is_definition() else "self"
+        header = (f"{tag} {fn.spelling}: {len(direct)} direct refs, "
+                  f"{len(usrs)} in slice, canonical={canon_lbl}")
+
+        block = self._block(fn)
+        self._save_graph(tag, fn.spelling, header, tree_lines, usrs, block)
+        return usrs, block
 
     def _emit(self, units, f: Path,
               hint: str, usrs: set[str], blocks: list[str]) -> None:
