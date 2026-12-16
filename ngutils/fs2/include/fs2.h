@@ -1018,11 +1018,12 @@ fs2_memcpy_str(fs2 *restrict dst, size_t dstpos, const char *restrict src, size_
  */
 static inline fs2 *
 fs2_memmove(fs2 *dst, size_t dstpos, const fs2 *src, size_t srcpos, size_t len) {
-    if (len < dst->len)
-        fs2_require_unborrowed(dst);    // SIGINT if slices
-
     if (src == NULL) 
         src = dst;   /* self-move: resolve before guard */
+
+    invfatal(ERR_NULL_INPUT, dst != NULL, "Null dst");
+    if (len < dst->len)
+        fs2_require_unborrowed(dst);    // SIGINT if slices
     
     if (fs2_cant_copy(dst, dstpos, src, srcpos, len))
         return dst;
@@ -1701,6 +1702,7 @@ fs2_checkleak(int *restrict alloc, int *restrict freed, int * restrict bodyalloc
  * reporting from fs2_checkleak.
  */
 void        __fs2_checkreset(void);
+
 #endif /* FS2TEST */
 
 #endif /* !FS2_H */

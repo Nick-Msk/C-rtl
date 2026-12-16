@@ -4604,3 +4604,19 @@ Test(fs2, free_if_unborrowed_no_raise_in_cleanup) {
     fs2_free(&s);
     assert_balanced();
 }
+
+Test(fs2, memmove_null_dst_abort, .signal = SIGABRT) {
+    __fs2_checkreset();
+    fs2 src = fs2_fromstr("x");
+    fs2_memmove(NULL, 0, &src, 0, 1);
+    fs2_free(&src);
+}
+
+Test(fs2, memmove_null_src_noop) {
+    __fs2_checkreset();
+    fs2 dst = fs2_fromstr("x");
+    fs2 *ret = fs2_memmove(&dst, 0, NULL, 0, 0);
+    CHECK_PTR_NEQ("...", &ret, NULL);
+    fs2_free(&dst);
+    assert_balanced();
+}
