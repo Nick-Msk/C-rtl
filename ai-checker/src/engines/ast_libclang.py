@@ -601,27 +601,32 @@ class Engine:
         # 1. Filter: only files this build compiles + module's own headers
         paths = self._select(files)
         wanted = set(paths)
-        
-        # 2. Parse every requested file; index the WHOLE TU at once.
+
+        # 2. Parse each .c file ONCE; headers arrive through #include
         by_file: dict[Path, list[_Obj]] = {}
         failed: list[Path] = []
-        for orig in files:
-            mapped = self._map(orig)
-            by_file: dict[Path, list[_Obj]] = {}
-            failed: list[Path] = []
-            src_paths = [p for p in paths if p.suffix.lower() not in HEADER_EXTS]
+        src_paths = [p for p in paths if p.suffix.lower() not in HEADER_EXTS]
 
-            for mapped in src_paths:
-                if not mapped.is_file():
-                    print(f"[ast] {mapped.name}: missing in checkout", file=sys.stderr)
-                    failed.append(mapped)
-                    continue
-                tu = self._parse(mapped, flags)
-                if tu is None:
-                    failed.append(mapped)
-                    continue
-                for f, objs in self._enumerate(tu).items():
+        seen_hdr_usrs: set[str] = set()
+        for mapped in src_paths:
+            if not mapped.is_file():
+                print(f"[ast] {mapped.name}: missing in checkout", file=sys.stderr)
+                failed.append(mapped)
+                continue
+            tu = self._parse(mapped, flags)
+            if tu is None:
+                failed.append(mapped)
+                continue
+            for f, objs in self._enumerate(tu).items():
+                if f == mapped:
                     by_file.setdefault(f, []).extend(objs)
+                else:
+                    # Заголовок: берём каждый символ только один раз, даже если #include в 6 .c-файлах
+                    for o in objs:
+                        key = o.usr or f"{f}:{o.text[:64]}"
+                        if key not in seen_hdr_usrs:
+                            seen_hdr_usrs.add(key)
+                            by_file.setdefault(f, []).append(o)
             self.stat["files_parsed"] += 1
 
         # 2. Drop objects from files we did NOT ask to review (libc,
