@@ -120,6 +120,7 @@ class Engine:
                      "units_overflow": 0,
                      "context_chars": 0, "payload_chars": 0}
         self._public_fn_names: set[str] = set()
+        self._unit_graph: dict[int, str] = {}   # ordinal (== '## Part i') -> graph stem
 
     def _get_clang(self):
         """Load libclang and bind the one C function the Python bindings
@@ -544,7 +545,7 @@ class Engine:
         own = fn.canonical
         if own is not None and not own.is_definition():
             usrs.add(own.get_usr())
-            
+
         CK = self.cx.CursorKind
         if fn.kind == CK.MACRO_DEFINITION:
             tag = "macro"
@@ -746,10 +747,12 @@ class Engine:
         hint = base.suppression_hint(self.ctx.project,
                                      enabled=self.ctx.carry_hint,
                                      lang=self.ctx.lang)
+        
         units = [u for objs in by_file.values()
                  for o in objs if self._reviewable(o)
                  if (u := self._unit_for(o, hint)) is not None]
-        
+        self._unit_graph = {i: u.raw_name for i, u in enumerate(units, 1)}   
+
         if failed:
             self.stat["files_failed"] = len(failed)
             print(f"[ast] {self.ctx.project}: {len(failed)}/{len(paths)} "
