@@ -238,6 +238,7 @@ def _carry_rule_tables(s, con, rules: list[dict],
         sel = ", ".join(key + cols + extra)
         src_rows = [tuple(r) for r in s.execute(f"SELECT {sel} FROM {table}")]
         if not src_rows:
+            print(f"[carry] config: {table} SKIPPED — source has no rows")
             continue          # empty source = suspicious, never a wipe
         src_keys = {row[:len(key)] for row in src_rows}
         tgt_keys = {tuple(r) for r in con.execute(

@@ -430,6 +430,7 @@ CREATE TABLE IF NOT EXISTS ast_strategy_values (
     strategyname TEXT NOT NULL REFERENCES ast_strategies(name) ON DELETE CASCADE,
     paramname    TEXT NOT NULL REFERENCES ast_strategy_params(name) ON DELETE CASCADE,
     value        TEXT NOT NULL DEFAULT '',
+    descr        TEXT NOT NULL DEFAULT '',
     dt           TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (strategyname, paramname)
 );
