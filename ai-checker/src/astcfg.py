@@ -20,17 +20,41 @@ _TWO = {"-isystem", "-iquote", "-idirafter", "-include"}
 _KEEP = {"-nostdinc", "-nostdinc++", "-undef", "-trigraphs",
          "-fms-extensions", "-fblocks", "-fshort-enums", "-fshort-wchar"}
 
-DESCR = {
-    "cc"            : "compiler binary seen in the build command",
-    "build_cmd"     : "command the flags were captured from",
-    "std"           : "-std= value (C/C++ standard)",
-    "include_dirs"  : "-I/-isystem dirs, space-separated, build order",
-    "defines"       : "-D macros, space-separated",
-    "extra_flags"   : "parse-relevant flags (-include/-nostdinc/…)",
-    "fallback"      : "1 = chunk fallback on unparsable files",
-    "sources"       : "source files this build compiles (-c args), module-relative",
-    "strategy"      : "declaration-slice strategy (standard)",
+# name -> (default, is_parsed, descr)
+# is_parsed=0 — выбор человека/ввод команды: посев только если строки НЕТ.
+# is_parsed=1 — производное build_cmd: посев не трогает вообще, ими рулит парсер.
+PARAMS: dict[str, tuple[str, int, str]] = {
+    "cc":            ("",         1, "compiler binary seen in the build command"),
+    "build_cmd":     ("",         0, "command the flags were captured from"),
+    "dry_build_cmd": ("",         1, "dry-run command actually executed"),
+    "std":           ("",         1, "-std= value (C/C++ standard)"),
+    "include_dirs":  ("",         1, "-I/-isystem dirs, space-separated, build order"),
+    "defines":       ("",         1, "-D macros, space-separated"),
+    "extra_flags":   ("",         1, "parse-relevant flags (-include/-nostdinc/…)"),
+    "sources":       ("",         1, "source files this build compiles (-c args), module-relative"),
+    "strategy":      ("standard", 0, "declaration-slice strategy (standard)"),
+    "loadexternal":  ("1",        0, "1 = put libc/brew declarations into slice context"),
 }
+DESCR = {k: v[2] for k, v in PARAMS.items()}   # для store_build_flags
+
+
+def seed_module_params(projname: str, module: str) -> int:
+    """Insert MISSING is_parsed=0 rows from PARAMS. An existing row is the
+    project's own choice and is never touched — including an empty value.
+    is_parsed=1 rows are not seeded at all: they are derived from
+    build_cmd by the parser and refreshed by store_build_flags."""
+    have = db.ast_params(projname, module)      # presence, not truthiness
+    added: list[str] = []
+    for name, (default, parsed, descr) in PARAMS.items():
+        if parsed or name in have:
+            continue
+        db.ast_store_params(projname, module, {name: (default, 0)},
+                            descrs={name: descr})
+        added.append(name)
+    if added:
+        print(f"[ast] {projname}.{module}: seeded {', '.join(added)}",
+              file=sys.stderr)
+    return len(added)
 
 
 def capture_build_flags(cmd: str, cwd: Path) -> dict:
@@ -180,8 +204,9 @@ def init_module(projname: str,
     """Capture build flags and system includes for a module.
     Build flags go to the specific module, system includes to module='.'."""
 
+    seed_module_params(projname, module)        # до захвата: стратегия уже на месте
     flags = capture_build_flags(cmd, ROOT)
-    store_build_flags(projname, module, flags)
+    store_build_flags(projname, module, flags)  # пишет только is_parsed=1 + build_cmd
 
     if not db.ast_param(projname, "strategy", "", module=module):
         db.ast_store_params(projname, module, {"strategy": ("standard", 0)},

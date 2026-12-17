@@ -64,9 +64,25 @@ class Engine:
         self.orig_root = ctx.root.resolve()
         self.projname = db.projpath_name_for(self.orig_root)
         self.module = ctx.project
-        print(f"[ast] DEBUG __init__: ctx.project={ctx.project}, self.module={self.module}", 
-              file=sys.stderr)
+        self._log(f"[ast] DEBUG __init__: ctx.project={ctx.project}, self.module={self.module}")
 
+        self._raw_seen: dict[str, int] = {}
+        CK = cindex.CursorKind
+        self._kind_name = {
+            CK.FUNCTION_DECL:   "fn",
+            CK.MACRO_DEFINITION: "macro",
+            CK.STRUCT_DECL:     "struct",
+            CK.UNION_DECL:      "union",
+            CK.ENUM_DECL:       "enum",
+            CK.TYPEDEF_DECL:    "typedef",
+            CK.VAR_DECL:        "var",
+        }
+        self._tag_kinds = {CK.STRUCT_DECL, CK.UNION_DECL, CK.ENUM_DECL}
+
+        self.load_external = str(db.ast_param(
+            self.projname, "loadexternal", "1", module=self.module)
+            ).strip().lower() not in ("0", "false", "no", "off")
+        
         build_cmd = db.ast_param(self.projname, "build_cmd",
                                      "", module=self.module)
         print(f"[ast] {self.module} build_cmd={build_cmd}", file=sys.stderr)
@@ -111,35 +127,45 @@ class Engine:
         if self.verbose:
             print(*args, file=sys.stderr, **kwargs)
 
-    _KINDS = None  # lazy: needs cindex at runtime
     def _kinds(self) -> tuple:
-        if self._KINDS is None:
+        cached = getattr(self, "_KINDS", None)
+        if cached is None:
             CK = self.cx.CursorKind
-            self._KINDS = (CK.FUNCTION_DECL, CK.MACRO_DEFINITION,
-                           CK.TYPEDEF_DECL, CK.STRUCT_DECL, CK.UNION_DECL,
-                           CK.ENUM_DECL, CK.VAR_DECL)
-        return self._KINDS
+            cached = (CK.FUNCTION_DECL, 
+                      CK.MACRO_DEFINITION, 
+                      CK.TYPEDEF_DECL,
+                      CK.STRUCT_DECL, 
+                      CK.UNION_DECL, 
+                      CK.ENUM_DECL, 
+                      CK.VAR_DECL)
+            self._KINDS = cached
+        return cached
 
     def _classify(self, c) -> tuple[str, bool]:
-        """(kind_tag, is_definition). A macro's body is its definition;
-        a function is a definition only when its body is present
-        (static inline in a header counts; a mere prototype does not)."""
-        CK = self.cx.CursorKind
-        if c.kind == CK.FUNCTION_DECL:
-            return ("fn_def" if c.is_definition() else "fn_decl",
-                    c.is_definition())
-        if c.kind == CK.MACRO_DEFINITION:
-            # Функциональные макросы (#define FOO(x) ...) проверяем как код (payload),
-            # а простые константы и include-guards (#define BAR 1) оставляем в API-блоке заголовка.
-            is_fn_macro = bool(getattr(c, "is_macro_function", lambda: False)())
-            return ("macro", is_fn_macro)
-        if c.kind in (CK.STRUCT_DECL, CK.UNION_DECL, CK.ENUM_DECL,
-                      CK.TYPEDEF_DECL):
-            return ("type", False)
-        if c.kind == CK.VAR_DECL:
-            return ("var", c.is_definition())
-        return ("other", False)
+        """(kind_tag, is_definition). A typedef wrapping a struct/union
+        carries the WHOLE declaration incl. the alias name — the inner
+        tag's extent does not. Review the typedef cursor, name the graph
+        after the tag. Bare prototypes are not units: they duplicate the
+        implementation's contract, which the slice already carries."""
 
+        CK = self.cx.CursorKind
+        name = self._kind_name.get(c.kind, "other")
+        if c.kind == CK.FUNCTION_DECL:
+            return (name, c.is_definition())        # static inline = True
+        if c.kind == CK.MACRO_DEFINITION:
+            return (name, bool(getattr(c, "is_macro_function",
+                                       lambda: False)()))
+        if c.kind == CK.TYPEDEF_DECL:
+            for ch in c.get_children():
+                if ch.kind in self._tag_kinds:
+                    return (self._kind_name[ch.kind], True)
+            return (name, False)                    # typedef unsigned long …
+        if c.kind in self._tag_kinds:
+            return (name, c.is_definition())        # forward decl -> False
+        if c.kind == CK.VAR_DECL:
+            return (name, c.is_definition())
+        return (name, False)
+    
     def _drop_inner_tag_decls(self, objs: list[_Obj]) -> list[_Obj]:
         """Убирает STRUCT/UNION/ENUM, объявленные прямо внутри TYPEDEF_DECL
         (например, `typedef struct fs2 { ... } fs2;`), оставляя сам TYPEDEF."""
@@ -192,7 +218,7 @@ class Engine:
                 self._decl_origin[usr] = self._origin(c)
                 if kind == "macro" and c.spelling:
                     self._macros_by_name[c.spelling] = usr
-            if kind == "fn_def":
+            if is_def and c.spelling:
                 self._names.add(c.spelling)
         return {f: self._drop_inner_tag_decls(objs) for f, objs in by_file.items()}
 
@@ -367,70 +393,81 @@ class Engine:
                 elif r.spelling in self._macros_by_name:
                     out.add(self._macros_by_name[r.spelling])
         return out
+    def _raw_stem(self, o: _Obj) -> str:
+        """Graph file and raw prompt share ONE stem: <kind>_<name>.
+        Collisions (two static fns of the same name in different files)
+        get a numeric suffix instead of overwriting each other."""
+        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", o.cursor.spelling or "unnamed")
+        base = f"{o.kind}_{safe}"
+        n = self._raw_seen.get(base, 0) + 1
+        self._raw_seen[base] = n
+        return base if n == 1 else f"{base}_{n}"
 
-    def _save_graph(self, obj_kind: str, name: str, header: str,
-                    tree_lines: list[str], usrs: set[str], target_block: str) -> None:
-        
-        gdir = (self.ctx.report_dir
-                or (self.ctx.out_root / self.ctx.project)) / "graphs" / str(self.runid)
+    def _save_graph(self, stem: str, header: str, tree_lines: list[str],
+                    usrs: set[str], target_block: str) -> None:
+        """A graph is a RESULT of the engine, not a log: written on EVERY
+        run regardless of ast.logging. Pairs with rawdata/<runid>/<stem>.raw.
+        report_dir already IS reports/<proj>/ast_libclang/ — no extra segment."""
+
+        base = self.ctx.report_dir or (self.ctx.out_root / self.ctx.project)
+        gdir = base / "graphs" / str(self.runid)
         gdir.mkdir(parents=True, exist_ok=True)
-        safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", name or "unnamed")
-        gfile = gdir / f"{obj_kind}_{safe_name}.graph"
-
         parts = [header]
         if tree_lines:
             parts.append("\n=== Dependency Tree ===\n" + "\n".join(tree_lines))
-        ctx_code = self._context(usrs)
-        if ctx_code:
-            parts.append("\n=== Slice Context ===\n" + ctx_code)
+        code = self._context(usrs)
+        if code:
+            parts.append("\n=== Slice Context ===\n" + code)
         parts.append("\n=== Target ===\n" + target_block)
+        (gdir / f"{stem}.graph").write_text("\n".join(parts), encoding="utf-8")
 
-        gfile.write_text("\n".join(parts), encoding="utf-8")
+    def _slice(self, o: _Obj) -> tuple[set[str], str, str]:
+        """Returns (slice USRs, payload block, raw/graph stem)."""
 
-    def _slice(self, fn) -> tuple[set[str], str]:
+        fn = o.cursor
         direct = self._refs(fn)
         usrs: set[str] = set()
         queue: list[tuple[str, int]] = [(u, 1) for u in sorted(direct)]
-        tree_lines: list[str] = []
-
+        tree: list[str] = []
         while queue:
             u, lvl = queue.pop(0)
             if u in usrs or u not in self._by_usr:
                 continue
             usrs.add(u)
             d = self._by_usr[u]
-            origin = self._decl_origin.get(u, "?")
-            tree_lines.append(f"{'  ' * lvl}L{lvl}: {d.spelling} ({d.kind.name}, {origin})")
+            tree.append(f"{'  ' * lvl}L{lvl}: {d.spelling} "
+                        f"({d.kind.name}, {self._decl_origin.get(u, '?')})")
             if self._expand(d):
-                for child_u in sorted(self._refs(d)):
-                    if child_u not in usrs:
-                        queue.append((child_u, lvl + 1))
-
+                for cu in sorted(self._refs(d)):
+                    if cu not in usrs:
+                        queue.append((cu, lvl + 1))
         own = fn.canonical
         if own is not None and not own.is_definition():
             usrs.add(own.get_usr())
-
-        tag = "macro" if fn.kind == self.cx.CursorKind.MACRO_DEFINITION else "fn"
-        canon_lbl = "decl" if own and not own.is_definition() else "self"
-        header = (f"{tag} {fn.spelling}: {len(direct)} direct refs, "
-                  f"{len(usrs)} in slice, canonical={canon_lbl}")
-
+        canon = "decl" if own and not own.is_definition() else "self"
+        header = (f"{o.kind} {fn.spelling}: {len(direct)} direct refs, "
+                  f"{len(usrs)} in slice, canonical={canon}")
         block = self._block(fn)
-
-        self._save_graph(tag, fn.spelling, header, tree_lines, usrs, block)
+        stem = self._raw_stem(o)
+        self._save_graph(stem, header, tree, usrs, block)   # ВСЕГДА
         self._log(f"[ast]   {header}")
-        return usrs, block
-
+        return usrs, block, stem
+    
     def _context(self, usrs: set[str]) -> str:
+        """Repo declarations always; external (libc/brew) only when
+        ast_projparams.loadexternal is on. Recursion stays repo-only
+        regardless (_expand) — otherwise FILE drags in half of stdio."""
         parts = []
         for u in sorted(usrs):
-            if self._decl_origin.get(u) != "repo":
+            origin = self._decl_origin.get(u)
+            if origin != "project" and not (self.load_external
+                                            and origin == "external"):
                 continue
             d = self._by_usr.get(u)
             if d is None:
                 continue
             if d.kind == self.cx.CursorKind.FUNCTION_DECL and d.is_definition():
-                d = d.canonical or d         # прототип, не тело
+                d = d.canonical or d
             parts.append(self._text(d))
         return "\n\n".join(parts)
 
@@ -551,18 +588,20 @@ class Engine:
     def _unit_for(self, o: _Obj, hint: str) -> base.Unit:
         """One definition -> one unit: its own text as payload, the
         transitive declaration slice as context."""
-        usrs, block = self._slice(o.cursor)
+
+        usrs, block, stem = self._slice(o)
         context = hint + self._context(usrs)
         self.stat["context_chars"] += len(context)
         self.stat["payload_chars"] += len(block)
         return base.Unit(uid=f"{o.file.name}:{o.cursor.spelling}",
-                         files=(o.file,), context=context, payload=block)
+                         files=(o.file,), context=context, payload=block,
+                         raw_name=stem)
 
     # ── orchestrator ────────────────────────────────────────────────
     def units(self, files: list[Path]) -> list[base.Unit]:
         paths = self._select(files)
         by_file, failed = self._parse_sources(paths, self._flags())
-        by_file = self._reviewed(by_file, set(paths))
+        by_file = {f: o for f, o in by_file.items() if f in set(paths)}
         hint = base.suppression_hint(self.ctx.project,
                                      enabled=self.ctx.carry_hint,
                                      lang=self.ctx.lang)
