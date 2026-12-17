@@ -149,7 +149,9 @@ class Engine:
         if tagged:
             digest = digest + "\n\n" + tagged if digest else tagged
         if digest and ctx.project:
-            dump = ctx.out_root / ctx.project / "_types.h"
+            dump = ctx.engine_root() / "_types.h"
+            dump.parent.mkdir(parents=True, exist_ok=True)
+            dump.write_text(digest + "\n", encoding="utf-8")
             dump.parent.mkdir(parents=True, exist_ok=True)
             dump.write_text(digest + "\n", encoding="utf-8")
         if not digest:

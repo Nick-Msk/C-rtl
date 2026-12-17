@@ -406,6 +406,7 @@ def _process_project(name,
         tag_chars=state["tag_chars"],
         full_headers=args.full_headers, 
         runid=runid,
+        engine=state["engine"],
         report_dir=ctx["sub"],
         carry_hint=not args.no_carry)
     eng = engines.create(state["engine"], rctx)

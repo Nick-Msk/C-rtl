@@ -78,11 +78,17 @@ class Engine:
             self.orig_root, self.projname, pinned=self._pinned(ctx))
         self.module_root = self.checkout / self.module
         self.ctx = base.RunContext(
-            project=ctx.project, lang=ctx.lang,
-            root=self.checkout, out_root=ctx.out_root,
-            budget=ctx.budget, tag_chars=ctx.tag_chars,
-            runid=ctx.runid, report_dir=ctx.report_dir,   # ← не терять
-            full_headers=ctx.full_headers, carry_hint=ctx.carry_hint)
+            project=ctx.project, 
+            lang=ctx.lang,
+            root=self.checkout, 
+            out_root=ctx.out_root,
+            budget=ctx.budget, 
+            tag_chars=ctx.tag_chars,
+            runid=ctx.runid, 
+            engine=ctx.engine,
+            report_dir=ctx.report_dir,
+            full_headers=ctx.full_headers, 
+            carry_hint=ctx.carry_hint)
 
         # cursor-kind registries
         CK = self.cx.CursorKind
@@ -113,7 +119,7 @@ class Engine:
                      "files_failed": 0, "diag_errors": 0,
                      "units_overflow": 0,
                      "context_chars": 0, "payload_chars": 0}
-
+        self._public_fn_names: set[str] = set()
 
     def _get_clang(self):
         """Load libclang and bind the one C function the Python bindings
@@ -478,8 +484,7 @@ class Engine:
         run regardless of ast.logging. Pairs with rawdata/<runid>/<stem>.raw.
         report_dir already IS reports/<proj>/ast_libclang/ — no extra segment."""
 
-        base = self.ctx.report_dir or (self.ctx.out_root / self.ctx.project)
-        gdir = base / "graphs" / str(self.runid)
+        gdir = self.ctx.engine_root() / "graphs" / str(self.runid)
         gdir.mkdir(parents=True, exist_ok=True)
         parts = [header]
         if tree_lines:
@@ -595,7 +600,7 @@ class Engine:
         failed=False -> <ts>_<name>.diag.txt  (parsed, clang complained)
         """
 
-        base = self.ctx.report_dir or (self.ctx.out_root / self.ctx.project)
+        base = self.ctx.engine_root()
         err_dir = base / "ast-error" / str(self.runid)
 
         err_dir.mkdir(parents=True, exist_ok=True)

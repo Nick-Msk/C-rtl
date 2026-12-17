@@ -53,7 +53,19 @@ class RunContext:
     full_headers: bool = False
     carry_hint: bool = True
     runid: int = 0
-    report_dir: Path | None = None   # reports/<proj>/<engine>/, задаёт check.py
+    engine: str = ""                     # engines.type: 'chunk' | 'ast_libclang' | …
+    report_dir: Path | None = None       # reports/<proj>/<engine>/, задаёт check.py
+
+    def engine_root(self) -> Path:
+        """reports/<module>/<engine>/ — ЕДИНЫЙ корень всех артефактов
+        движка: отчёт, rawdata, graphs, ast-error, _types.h, fix.
+        check.py задаёт его через report_dir; при запуске движка вне
+        оркестратора — фолбэк по имени движка."""
+        if self.report_dir is not None:
+            return self.report_dir
+        if self.engine:
+            return self.out_root / self.project / self.engine
+        return self.out_root / self.project
 
 
 ENGINE_DIR = AI_ROOT / "src" / "engines"
