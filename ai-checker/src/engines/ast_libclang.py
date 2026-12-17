@@ -200,7 +200,7 @@ class Engine:
         """Whether to walk INTO this declaration for more refs."""
         if self.strategy == "standard":
             return (d.kind != self.cx.CursorKind.FUNCTION_DECL
-                    and self._decl_origin.get(d.get_usr()) == "project")
+                    and self._decl_origin.get(d.get_usr()) == "repo")
         return False
 
     def _lib_info(self) -> str:
@@ -342,42 +342,6 @@ class Engine:
             print(f"[ast] {path.name}: unexpected error: {exc}", file=sys.stderr)
             return None
     
-    def _save_error(self, path: Path, flags: list[str],
-                    diagnostics, reason: str) -> Path:
-        
-        """Save diagnostic to reports/<project>/ast-error/<runid>/."""
-        err_dir = (self.ctx.out_root / self.ctx.project
-                / "ast-error" / str(self.runid))
-        err_dir.mkdir(parents=True, exist_ok=True)
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        
-        err_file = err_dir / f"{ts}_{path.name}.txt"
-        with open(err_file, "w", encoding="utf-8") as f:
-            f.write(f"File: {path}\n")
-            f.write(f"Reason: {reason}\n")
-            f.write(f"Runid: {self.runid}\n")
-            f.write(f"Command: {self._compile_cmd(path, flags)}\n")   # ← НОВАЯ СТРОКА
-            f.write(f"Flags: {' '.join(flags)}\n\n")
-            if diagnostics:
-                f.write("=== Diagnostics ===\n")
-                for d in diagnostics:
-                    sev = ("Ignored", "Note", "Warning", "Error", "Fatal")[d.severity]
-                    f.write(f"\n[{sev}] {d.spelling}\n")
-                    f.write(f"Location: {d.location.file}:{d.location.line}:"
-                            f"{d.location.column}\n")
-                    if d.children:
-                        f.writelines(f"  -> {child.spelling}\n"
-                                     for child in d.children)
-            else:
-                f.write(f"Error: {reason}\n")
-        print(f"[ast] {path.name}: FAILED ({reason}), saved to {err_file}",
-              file=sys.stderr)
-        return err_file
-
-    def _here(self, c, path: Path) -> bool:
-        return bool(c.location.file) and \
-            Path(c.location.file.name).resolve() == path
-
     def _origin(self, c) -> str:
         """'project' for anything inside the checkout, 'external' for
         libc / brew headers, 'builtin' when clang has no file for it."""
@@ -386,7 +350,7 @@ class Engine:
             return "builtin"
         try:
             Path(f.name).resolve().relative_to(self.checkout)
-            return "project"
+            return "repo"
         except ValueError:
             return "external"
 
@@ -404,12 +368,11 @@ class Engine:
                     out.add(self._macros_by_name[r.spelling])
         return out
 
-
-
     def _save_graph(self, obj_kind: str, name: str, header: str,
                     tree_lines: list[str], usrs: set[str], target_block: str) -> None:
-        base_dir = self.ctx.report_dir or (self.ctx.out_root / self.ctx.project)
-        gdir = base_dir / "ast_libclang" / "graphs" / str(self.runid)
+        
+        gdir = (self.ctx.report_dir
+                or (self.ctx.out_root / self.ctx.project)) / "graphs" / str(self.runid)
         gdir.mkdir(parents=True, exist_ok=True)
         safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", name or "unnamed")
         gfile = gdir / f"{obj_kind}_{safe_name}.graph"
@@ -453,27 +416,15 @@ class Engine:
                   f"{len(usrs)} in slice, canonical={canon_lbl}")
 
         block = self._block(fn)
-        self._save_graph(tag, fn.spelling, header, tree_lines, usrs, block)
-        return usrs, block
 
-    def _emit(self, units, f: Path,
-              hint: str, usrs: set[str], blocks: list[str]) -> None:
-        if not blocks:
-            return
-        context = hint + self._context(usrs)
-        payload = "\n\n".join(blocks)
-        units.append(base.Unit(uid=f"{f.name}#{len(units) + 1}", files=(f,),
-                               context=context, payload=payload))
-        self.stat["context_chars"] += len(context)
-        self.stat["payload_chars"] += len(payload)
-        self._log(f"[ast] emit {f.name}: {len(blocks)} block(s), "
-          f"{len(usrs)} decl(s) in context, "
-          f"payload={len(payload):,}, context={len(context):,}")
+        self._save_graph(tag, fn.spelling, header, tree_lines, usrs, block)
+        self._log(f"[ast]   {header}")
+        return usrs, block
 
     def _context(self, usrs: set[str]) -> str:
         parts = []
         for u in sorted(usrs):
-            if self._decl_origin.get(u) != "project":
+            if self._decl_origin.get(u) != "repo":
                 continue
             d = self._by_usr.get(u)
             if d is None:
@@ -499,8 +450,7 @@ class Engine:
         raw = db.ast_param(self.projname, "sources", module=self.module)
         self._log(f"[ast] DEBUG _built: projname={self.projname}, module={self.module}, sources={raw!r}")
         return {str(Path(s)) for s in
-                db.ast_param(self.projname, "sources",
-                             module=self.module).split()}
+                raw.split()}
 
     def _select(self, files: list[Path]) -> list[Path]:
         """Inventory paths -> checkout paths of the files this build owns:
@@ -531,94 +481,6 @@ class Engine:
         print(f"[ast] {self.module}: selected {len(keep)} file(s): "
               f"{', '.join(p.name for p in keep)}", file=sys.stderr)
         return keep
-
-    def _index(self, paths: list[Path], flags: list[str]
-               ) -> tuple[dict[Path, list], dict[Path, list[str]], list[Path]]:
-        """Parse each SOURCE file once; headers come through #include.
-        A header parsed in isolation misses transitive definitions
-        (fs2_internal_utils.h needs fs2.h's types, which it gets via
-        the .c that includes both). Index the WHOLE TU of each .c.
-        Returns (per_file, scope, failed)."""
-        per_file: dict[Path, list] = {}
-        scope: dict[Path, list[str]] = {}
-        failed: list[Path] = []
-        
-        # Parse only .c files; headers arrive through their #include
-        src_files = [f for f in paths if f.suffix.lower() not in HEADER_EXTS]
-        hdr_files = [f for f in paths if f.suffix.lower() in HEADER_EXTS]
-        
-        for f in src_files:
-            if not f.is_file():
-                print(f"[ast] {f.name}: missing in checkout", file=sys.stderr)
-                failed.append(f)
-                continue
-            tu = self._parse(f, flags)
-            if tu is None:
-                failed.append(f)
-                continue
-            self._decls(tu, f)
-            fns = self._functions(tu, f)
-            is_header = f.suffix.lower() in HEADER_EXTS
-            if not fns and not is_header:
-                failed.append(f)
-                continue
-            per_file[f] = fns
-            self.stat["files_parsed"] += 1
-            if not is_header:
-                scope[f] = self._file_scope(tu, f)
-        
-        # Headers: index them from the .c TU that includes them.
-        # If a header is not included by any .c in this build, parse
-        # it standalone (best-effort, may have errors).
-        parsed_hdrs: set[Path] = set()
-        for f in per_file:
-            tu = self._parse(f, flags)  # re-parse to get TU
-            if tu is None:
-                continue
-            for c in tu.cursor.walk_preorder():
-                if c.kind == self.cx.CursorKind.INCLUSION_DIRECTIVE:
-                    inc_path = Path(c.extent.start.file.name).resolve()
-                    if inc_path in hdr_files:
-                        parsed_hdrs.add(inc_path)
-                        self._decls(tu, inc_path)
-        
-        # Standalone parse for headers not included by any .c
-        for f in hdr_files:
-            if f in parsed_hdrs:
-                continue
-            if not f.is_file():
-                failed.append(f)
-                continue
-            tu = self._parse(f, flags)
-            if tu is None:
-                failed.append(f)
-                continue
-            self._decls(tu, f)
-            scope[f] = self._file_scope(tu, f)
-        
-        return per_file, scope, failed
-
-    # ── packing ─────────────────────────────────────────────────────
-    def _pack(self, per_file: dict[Path, list], hint: str) -> list[base.Unit]:
-        """Group functions of one file under the char budget; a group's
-        context is the UNION of their declaration slices."""
-        units: list[base.Unit] = []
-        for f, fns in per_file.items():
-            blocks: list[str] = []
-            usrs: set[str] = set()
-            size = len(hint)
-            for fn in fns:
-                refs, block = self._slice(fn)
-                add = len(block) + sum(len(self._decl_text.get(u, ""))
-                                       for u in refs - usrs)
-                if blocks and size + self.ctx.budget < size + add:
-                    self._emit(units, f, hint, usrs, blocks)
-                    blocks, usrs, size = [], set(), len(hint)
-                blocks.append(block)
-                usrs |= refs
-                size += add
-            self._emit(units, f, hint, usrs, blocks)
-        return units
 
     def _save_diag(self, path: Path, flags: list[str], diagnostics,
                    reason: str, *, failed: bool) -> Path:
@@ -651,84 +513,70 @@ class Engine:
               file=sys.stderr)
         return err_file
 
-    # ── orchestrator ────────────────────────────────────────────────
-    def units(self, files: list[Path]) -> list[base.Unit]:
-        ctx = self.ctx
-        flags = self._flags()
-        
-        # 1. Filter: only files this build compiles + module's own headers
-        paths = self._select(files)
-        wanted = set(paths)
-
-        # 2. Parse each .c file ONCE; headers arrive through #include
+    # ── parsing ─────────────────────────────────────────────────────
+    def _parse_sources(self, paths: list[Path], flags: list[str]
+                       ) -> tuple[dict[Path, list[_Obj]], list[Path]]:
+        """Parse each .c ONCE; headers arrive through its #include.
+        A header seen in several TUs contributes each symbol once.
+        Returns (objects_by_file, failed_paths)."""
         by_file: dict[Path, list[_Obj]] = {}
+        seen: set[str] = set()
         failed: list[Path] = []
-        src_paths = [p for p in paths if p.suffix.lower() not in HEADER_EXTS]
-
-        seen_hdr_usrs: set[str] = set()
-        for mapped in src_paths:
-            if not mapped.is_file():
-                print(f"[ast] {mapped.name}: missing in checkout", file=sys.stderr)
-                failed.append(mapped)
+        for p in [q for q in paths if q.suffix.lower() not in HEADER_EXTS]:
+            if not p.is_file():
+                print(f"[ast] {p.name}: missing in checkout", file=sys.stderr)
+                failed.append(p)
                 continue
-            tu = self._parse(mapped, flags)
+            tu = self._parse(p, flags)
             if tu is None:
-                failed.append(mapped)
+                failed.append(p)
                 continue
             for f, objs in self._enumerate(tu).items():
-                if f == mapped:
-                    by_file.setdefault(f, []).extend(objs)
-                else:
-                    # Заголовок: берём каждый символ только один раз, даже если #include в 6 .c-файлах
-                    for o in objs:
-                        key = o.usr or f"{f}:{o.text[:64]}"
-                        if key not in seen_hdr_usrs:
-                            seen_hdr_usrs.add(key)
-                            by_file.setdefault(f, []).append(o)
+                for o in objs:
+                    if f != p:            # header: dedup across TUs
+                        key = o.usr or f"{f}:{o.cursor.extent.start.offset}"
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                    by_file.setdefault(f, []).append(o)
             self.stat["files_parsed"] += 1
+        return by_file, failed
 
-        # 2. Drop objects from files we did NOT ask to review (libc,
-        #    brew headers, unrelated modules). They stay in _by_usr
-        #    for slice resolution — just not emitted as units.
-        for f in list(by_file):
-            if f not in wanted:
-                del by_file[f]
+    def _reviewed(self, by_file: dict[Path, list[_Obj]],
+                  wanted: set[Path]) -> dict[Path, list[_Obj]]:
+        """Keep only files this build owns. Objects of other files stay
+        in _by_usr for slice resolution — context, not payload."""
+        return {f: objs for f, objs in by_file.items() if f in wanted}
 
-        # 3. Plan: every definition (function body, macro body,
-        #    static inline) is a payload unit; every non-definition
-        #    in a module's header is the API unit of that header.
-        hint = base.suppression_hint(ctx.project, enabled=ctx.carry_hint,
-                                     lang=ctx.lang)
-        units: list[base.Unit] = []
-        for f, objs in by_file.items():
-            for o in objs:
-                if not o.is_definition:
-                    continue
-                usrs, block, raw_name = self._slice(o.cursor)
+    def _unit_for(self, o: _Obj, hint: str) -> base.Unit:
+        """One definition -> one unit: its own text as payload, the
+        transitive declaration slice as context."""
+        usrs, block = self._slice(o.cursor)
+        context = hint + self._context(usrs)
+        self.stat["context_chars"] += len(context)
+        self.stat["payload_chars"] += len(block)
+        return base.Unit(uid=f"{o.file.name}:{o.cursor.spelling}",
+                         files=(o.file,), context=context, payload=block)
 
-                # tech revire rejected ?
-                # raw_code = self._src[f][o.cursor.extent.start.offset:o.cursor.extent.end.offset].decode("utf-8", "replace")
-                # if len(raw_code.splitlines()) < 2:  # TODO: make a parameter!
-                #     continue
-
-                context = hint + self._context(usrs)
-                uid = f"{f.name}:{o.cursor.spelling}"
-                units.append(base.Unit(uid=uid, 
-                                       files=(f,),
-                                       context=context, payload=block,
-                                       raw_name=raw_name) )
-                self.stat["context_chars"] += len(context)
-                self.stat["payload_chars"] += len(block)
-
-        # 4. Failed files: no fallback — the user configured a strategy.
+    # ── orchestrator ────────────────────────────────────────────────
+    def units(self, files: list[Path]) -> list[base.Unit]:
+        paths = self._select(files)
+        by_file, failed = self._parse_sources(paths, self._flags())
+        by_file = self._reviewed(by_file, set(paths))
+        hint = base.suppression_hint(self.ctx.project,
+                                     enabled=self.ctx.carry_hint,
+                                     lang=self.ctx.lang)
+        units = [self._unit_for(o, hint)
+                 for objs in by_file.values()
+                 for o in objs if o.is_definition]
         if failed:
             self.stat["files_failed"] = len(failed)
-            print(f"[ast] {ctx.project}: {len(failed)}/{len(wanted)} "
-                  f"file(s) NOT parsed — see reports/{ctx.project}"
-                  f"/ast-error/{self.runid}/", file=sys.stderr)
+            print(f"[ast] {self.ctx.project}: {len(failed)}/{len(paths)} "
+                  f"file(s) NOT parsed — see ast-error/{self.runid}/",
+                  file=sys.stderr)
         self.stat["units_planned"] = len(units)
         return units
-
+    
     def prompt(self, unit: base.Unit) -> str:
         body = (unit.context + "\n" + unit.payload) if unit.context else unit.payload
         return db.load_prompt("ast", self.ctx.lang,
