@@ -167,29 +167,27 @@ class Engine:
         return cached
 
     def _classify(self, c) -> tuple[str, bool]:
-        """(kind_tag, is_definition). A typedef wrapping a struct/union
-        carries the WHOLE declaration incl. the alias name — the inner
-        tag's extent does not. Review the typedef cursor, name the graph
-        after the tag. Bare prototypes are not units: they duplicate the
-        implementation's contract, which the slice already carries."""
-
+        """(kind_tag, is_definition). kind_tag names the graph/raw file;
+        is_definition decides payload vs context. A typedef wrapping a
+        tag takes the TAG's name and the typedef's extent (it covers the
+        alias name too, the inner struct's extent does not)."""
         CK = self.cx.CursorKind
+        name = self._kind_name.get(c.kind, "other")
         if c.kind == CK.FUNCTION_DECL:
-            return ("fn_def" if c.is_definition() else "fn_decl",
-                    c.is_definition())
+            return (name, c.is_definition())        # static inline = True
         if c.kind == CK.MACRO_DEFINITION:
-            return ("macro",
-                    bool(getattr(c, "is_macro_function", lambda: False)()))
+            return (name, bool(getattr(c, "is_macro_function",
+                                       lambda: False)()))
         if c.kind == CK.TYPEDEF_DECL:
             for ch in c.get_children():
-                if ch.kind in self._tag:
-                    return (self._tag[ch.kind], True)
-            return ("typedef", False)      # typedef unsigned long fs2_size;
-        if c.kind in self._tag:
-            return (self._tag[c.kind], c.is_definition())  # forward decl -> False
+                if ch.kind in self._tag_kinds:
+                    return (self._kind_name[ch.kind], True)
+            return (name, False)                    # typedef unsigned long …
+        if c.kind in self._tag_kinds:
+            return (name, c.is_definition())        # forward decl -> False
         if c.kind == CK.VAR_DECL:
-            return ("var", c.is_definition())
-        return ("other", False)
+            return (name, c.is_definition())
+        return (name, False)
     
     def _drop_inner_tag_decls(self, objs: list[_Obj]) -> list[_Obj]:
         """Убирает STRUCT/UNION/ENUM, объявленные прямо внутри TYPEDEF_DECL
@@ -213,6 +211,20 @@ class Engine:
             out.append(o)
         return out
 
+    def _reviewable(self, o: _Obj) -> bool:
+        """Whether this object deserves its OWN LLM request.
+        Functions are ALWAYS sent (even one-liners); macros require
+        at least macro_min_lines lines of extent; other kinds are
+        filtered by review_kinds."""
+        if not o.is_definition or o.kind not in self.review_kinds:
+            return False
+        if o.kind == "fn":
+            return True  # functions always reviewed
+        if o.kind == "macro":
+            e = o.cursor.extent
+            return (e.end.line - e.start.line + 1) >= self.macro_min_lines
+        # struct/union/var/enum: always reviewed if in review_kinds
+        return True
 
     def _enumerate(self, tu) -> dict[Path, list[_Obj]]:
         """ONE pass over the TU. Returns {source_file: [objects]}.
