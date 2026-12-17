@@ -282,6 +282,26 @@ class Engine:
         # struct/union/var/enum: always reviewed if in review_kinds
         return True
 
+    def _is_module_header(self, f: Path) -> bool:
+        """Файл — заголовок текущего модуля (внутри module_root)."""
+        if f.suffix.lower() not in HEADER_EXTS:
+            return False
+        try:
+            f.resolve().relative_to(self.module_root)
+            return True
+        except ValueError:
+            return False
+
+    def _is_private_fn(self, fn) -> bool:
+        """True для статических функций и для не-статических без прототипа
+        в .h модуля. Пометка понадобится для исключения из контроля
+        инвариантов."""
+        if fn.kind != self.cx.CursorKind.FUNCTION_DECL:
+            return False
+        if fn.storage_class == self.cx.StorageClass.STATIC:
+            return True
+        return fn.spelling not in self._public_fn_names
+
     def _enumerate(self, tu) -> dict[Path, list[_Obj]]:
         """ONE pass over the TU. Returns {source_file: [objects]}.
         Every object carries its real origin file, so a header's
@@ -305,6 +325,12 @@ class Engine:
             obj = _Obj(cursor=c, kind=kind, is_definition=is_def,
                        file=f, usr=usr, text=text)
             by_file.setdefault(f, []).append(obj)
+
+            CK = self.cx.CursorKind
+            if (c.kind == CK.FUNCTION_DECL and not c.is_definition()
+                    and self._is_module_header(f)):
+                self._public_fn_names.add(c.spelling)
+
             if usr and usr not in self._by_usr:
                 self._by_usr[usr] = c
                 self._decl_text[usr] = text
@@ -518,8 +544,16 @@ class Engine:
         own = fn.canonical
         if own is not None and not own.is_definition():
             usrs.add(own.get_usr())
+            
+        CK = self.cx.CursorKind
+        if fn.kind == CK.MACRO_DEFINITION:
+            tag = "macro"
+        elif self._is_private_fn(fn):
+            tag = "priv_fn"
+        else:
+            tag = "fn"
         canon = "decl" if own and not own.is_definition() else "self"
-        header = (f"{o.kind} {fn.spelling}: {len(direct)} direct refs, "
+        header = (f"{tag} {fn.spelling}: {len(direct)} direct refs, "
                   f"{len(usrs)} in slice, canonical={canon}")
         block = self._block(fn)
         stem = self._raw_stem(o)
