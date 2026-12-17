@@ -410,5 +410,29 @@ CREATE TABLE IF NOT EXISTS ast_projparams (
     FOREIGN KEY (projname, module) REFERENCES projmodules(projname, name) ON DELETE CASCADE
 );
 
+-- AST strategies: per-module review policies.
+-- A module's ast_projparams.strategy FK -> ast_strategies(name).
+-- Strategy params live in ast_strategy_values, NOT in ast_projparams:
+-- they are review policy, not build configuration.
+CREATE TABLE IF NOT EXISTS ast_strategies (
+    name        TEXT PRIMARY KEY,
+    descr       TEXT NOT NULL DEFAULT '',
+    dt          TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS ast_strategy_params (
+    name        TEXT PRIMARY KEY,
+    descr       TEXT NOT NULL DEFAULT '',
+    dt          TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS ast_strategy_values (
+    strategyname TEXT NOT NULL REFERENCES ast_strategies(name) ON DELETE CASCADE,
+    paramname    TEXT NOT NULL REFERENCES ast_strategy_params(name) ON DELETE CASCADE,
+    value        TEXT NOT NULL DEFAULT '',
+    dt           TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (strategyname, paramname)
+);
+
 PRAGMA user_version = 21;
 

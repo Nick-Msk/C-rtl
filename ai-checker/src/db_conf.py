@@ -209,6 +209,12 @@ DATA_TRANSFER: list[tuple[str, str, str, str, str]] = [
      "workflow transitions enabled/disabled", "oneway"),
     ("data_transfer", "value,descr,direction,dt", "tname,colname",
      "data transfer policy rules", "oneway"),
+    ("ast_strategies", "descr", "name",
+     "AST review strategy dictionary", "oneway"),
+    ("ast_strategy_params", "descr", "name",
+     "AST strategy parameter dictionary", "oneway"),
+    ("ast_strategy_values", "value", "strategyname,paramname",
+     "per-strategy review policy: kinds, limits, packing", "oneway"),
 ]
 
 # ─── Prompt levels ───────────────────────────────────────────────────

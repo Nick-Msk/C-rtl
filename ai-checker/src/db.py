@@ -1004,6 +1004,7 @@ def _seed_all(con: sqlite3.Connection) -> None:
     _seed_projmodules_default(con)
     _seed_projfiletypes(con)
     _seed_projdefexclude(con)
+    seed_strategy_defaults(con)
     import db_status
     db_status.seed(con)
 
@@ -2397,3 +2398,38 @@ def project_engine(project: str) -> str:
             "ORDER BY i.runid DESC, i.id DESC LIMIT 1", (project,)).fetchone()
         return (r["engine"] or "") if r else ""
     
+
+def ast_strategy_values(strategy: str) -> dict[str, str]:
+    """ALL parameters of one strategy. {} = unknown or unseeded."""
+    with connect() as con:
+        return {r["paramname"]: r["value"] for r in con.execute(
+            "SELECT paramname, value FROM ast_strategy_values "
+            "WHERE strategyname = ?", (strategy,))}
+
+
+def seed_strategy_defaults(con: sqlite3.Connection) -> None:
+    """Idempotent seed of the 'standard' strategy bundle.
+    Runs in the caller's connection/transaction like every _seed_* helper.
+    Parents before children: ast_strategy_values has FKs to both
+    ast_strategies and ast_strategy_params."""
+    con.execute(
+        "INSERT OR IGNORE INTO ast_strategies (name, descr) "
+        "VALUES ('standard', 'one object per request, no packing')")
+    for name, descr in (
+        ("review_kinds",    "object kinds that get their own LLM request"),
+        ("macro_min_lines", "min extent lines for a macro (functions always sent)"),
+        ("packtype",        "unit | chunk"),
+        ("unitmaxsize",     "hard cap on context+payload of ONE unit"),
+        ("loadexternal",    "1 = put libc/brew declarations into slice context"),
+    ):
+        con.execute("INSERT OR IGNORE INTO ast_strategy_params (name, descr) "
+                    "VALUES (?, ?)", (name, descr))
+    for param, val in (("review_kinds", "fn,macro,struct,union"),
+                       ("macro_min_lines", "3"),
+                       ("packtype", "unit"),
+                       ("unitmaxsize", "25000"),
+                       ("loadexternal", "1")):
+        con.execute("INSERT OR IGNORE INTO ast_strategy_values "
+                    "(strategyname, paramname, value) VALUES ('standard', ?, ?)",
+                    (param, val))
+           

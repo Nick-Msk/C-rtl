@@ -33,8 +33,8 @@ PARAMS: dict[str, tuple[str, int, str]] = {
     "extra_flags":   ("",         1, "parse-relevant flags (-include/-nostdinc/…)"),
     "sources":       ("",         1, "source files this build compiles (-c args), module-relative"),
     "strategy":      ("standard", 0, "declaration-slice strategy (standard)"),
-    "loadexternal":  ("1",        0, "1 = put libc/brew declarations into slice context"),
 }
+
 DESCR = {k: v[2] for k, v in PARAMS.items()}   # для store_build_flags
 
 
@@ -207,10 +207,6 @@ def init_module(projname: str,
     seed_module_params(projname, module)        # до захвата: стратегия уже на месте
     flags = capture_build_flags(cmd, ROOT)
     store_build_flags(projname, module, flags)  # пишет только is_parsed=1 + build_cmd
-
-    if not db.ast_param(projname, "strategy", "", module=module):
-        db.ast_store_params(projname, module, {"strategy": ("standard", 0)},
-                            descrs=DESCR)
 
     srcs = flags.get("sources", "").split()
     hdrs = db.module_files(module, "include")

@@ -22,8 +22,6 @@ META = {"descr": "libclang AST: per-function units with a precise "
                  "declaration slice",
         "langs": ("c", "cpp")}
 
-_STRATEGIES = ("standard",)
-
 @dataclass
 class _Obj:
     """One top-level AST object. kind is a short tag for planning logic;
@@ -38,17 +36,18 @@ class _Obj:
     usr: str
     text: str
 
-class Engine:
-    rawlog_prefix = "ast"        # ast_1.raw, ast_2.raw, …
+class Engine:    
     def __init__(self, ctx: base.RunContext):
         try:
             from clang import cindex
         except ImportError as exc:
             raise ImportError("libclang missing: uv add libclang") from exc
 
+        # logging first: _log() is used below
         self.verbose = str(db.get_param("ast", "logging", "1")
-                            ).strip().lower() not in ("0", "false", "no", "off")
-        
+                           ).strip().lower() not in ("0", "false", "no", "off")
+
+        # library BEFORE Index.create()
         lib = str(db.get_param("ast", "libclang", "") or "").strip()
         if lib:
             if not Path(lib).is_file():
@@ -58,69 +57,95 @@ class Engine:
         self.idx = cindex.Index.create()
         print(f"[ast] libclang: {self._lib_info()}", file=sys.stderr)
 
-        self.runid = ctx.runid or 0
-
         # identity: inventory paths live under orig_root, module is a subdir
+        self.runid = ctx.runid or 0
         self.orig_root = ctx.root.resolve()
         self.projname = db.projpath_name_for(self.orig_root)
         self.module = ctx.project
-        self._log(f"[ast] DEBUG __init__: ctx.project={ctx.project}, self.module={self.module}")
 
-        self._raw_seen: dict[str, int] = {}
-        CK = cindex.CursorKind
-        self._kind_name = {
-            CK.FUNCTION_DECL:   "fn",
-            CK.MACRO_DEFINITION: "macro",
-            CK.STRUCT_DECL:     "struct",
-            CK.UNION_DECL:      "union",
-            CK.ENUM_DECL:       "enum",
-            CK.TYPEDEF_DECL:    "typedef",
-            CK.VAR_DECL:        "var",
-        }
-        self._tag_kinds = {CK.STRUCT_DECL, CK.UNION_DECL, CK.ENUM_DECL}
-
-        self.load_external = str(db.ast_param(
-            self.projname, "loadexternal", "1", module=self.module)
-            ).strip().lower() not in ("0", "false", "no", "off")
-        
-        build_cmd = db.ast_param(self.projname, "build_cmd",
-                                     "", module=self.module)
-        print(f"[ast] {self.module} build_cmd={build_cmd}", file=sys.stderr)
-
-        self.strategy = db.ast_param(self.projname, "strategy",
-                                     "standard", module=self.module)
-        if self.strategy not in _STRATEGIES:
-            sys.exit(f"ERROR: unknown ast strategy {self.strategy!r} for "
-                     f"{self.projname}.{self.module}; "
-                     f"known: {', '.join(_STRATEGIES)}")
-        print(f"[ast] {self.module} strategy={self.strategy}", file=sys.stderr)
+        # strategy: ONE source of truth; _load_strategy sets self.strategy
+        sp = self._load_strategy()
+        if sp["packtype"] != "unit":
+            sys.exit(f"ERROR: packtype={sp['packtype']!r} not implemented "
+                     f"(strategy {self.strategy!r})")
+        self.review_kinds = {s.strip() for s in sp["review_kinds"].split(",")
+                             if s.strip()}
+        self.load_external = sp["loadexternal"].strip().lower() not in (
+            "0", "false", "no", "off")
+        for attr, key in (("macro_min_lines", "macro_min_lines"),
+                          ("unit_max_size", "unitmaxsize")):
+            try:
+                setattr(self, attr, max(1, int(sp[key])))
+            except ValueError:
+                sys.exit(f"ERROR: strategy {self.strategy!r}: "
+                         f"{key}={sp[key]!r} is not an integer")
+        cmd = db.ast_param(self.projname, "build_cmd", "", module=self.module)
+        print(f"[ast] {self.module} strategy={self.strategy} "
+              f"packtype={sp['packtype']} build_cmd={cmd}", file=sys.stderr)
 
         # ONE checkout call, before anything derived from it
         self.checkout = gitutil.ensure_ast_checkout_updated(
-        self.orig_root, self.projname, pinned=self._pinned(ctx))
+            self.orig_root, self.projname, pinned=self._pinned(ctx))
         self.module_root = self.checkout / self.module
-        self._macros_by_name: dict[str, str] = {}
-
         self.ctx = base.RunContext(
             project=ctx.project, lang=ctx.lang,
             root=self.checkout, out_root=ctx.out_root,
             budget=ctx.budget, tag_chars=ctx.tag_chars,
-            runid=ctx.runid,
+            runid=ctx.runid, report_dir=ctx.report_dir,   # ← не терять
             full_headers=ctx.full_headers, carry_hint=ctx.carry_hint)
 
+        # cursor-kind registries
+        CK = cindex.CursorKind
+        self._kind_name = {
+            CK.FUNCTION_DECL:    "fn",
+            CK.MACRO_DEFINITION: "macro",
+            CK.STRUCT_DECL:      "struct",
+            CK.UNION_DECL:       "union",
+            CK.ENUM_DECL:        "enum",
+            CK.TYPEDEF_DECL:     "typedef",
+            CK.VAR_DECL:         "var",
+        }
+        self._tag_kinds = {CK.STRUCT_DECL, CK.UNION_DECL, CK.ENUM_DECL}
+        # cindex.py names 502 MACRO_INSTANTIATION; the C API calls it
+        # MacroExpansion. Support both spellings.
+        self._macro_ref = (getattr(CK, "MACRO_EXPANSION", None)
+                           or getattr(CK, "MACRO_INSTANTIATION", None))
+
+        # per-run state
         self._src: dict[Path, bytes] = {}
         self._names: set[str] = set()
         self._by_usr: dict = {}
         self._decl_text: dict[str, str] = {}
         self._decl_origin: dict[str, str] = {}
+        self._macros_by_name: dict[str, str] = {}
+        self._raw_seen: dict[str, int] = {}
         self.stat = {"units_planned": 0, "files_parsed": 0,
                      "files_failed": 0, "diag_errors": 0,
+                     "units_overflow": 0,
                      "context_chars": 0, "payload_chars": 0}
-        # cindex.py names 502 MACRO_INSTANTIATION; the C API calls it
-        # MacroExpansion. Support both spellings.
-        ck = cindex.CursorKind
-        self._macro_ref = (getattr(ck, "MACRO_EXPANSION", None)
-                           or getattr(ck, "MACRO_INSTANTIATION", None))
+
+    
+    _REQUIRED_PARAMS = ("review_kinds", "macro_min_lines", "packtype",
+                    "unitmaxsize", "loadexternal")
+
+    def _load_strategy(self) -> dict[str, str]:
+        """The module picks a strategy NAME; every knob comes from that
+        strategy's rows. No hardcoded fallbacks: a strategy without
+        parameters is not a strategy."""
+        name = db.ast_param(self.projname, "strategy", "", module=self.module)
+        if not name:
+            sys.exit(f"ERROR: {self.projname}.{self.module}: "
+                     f"ast_projparams.strategy is empty — run ai-ast-init")
+        sp = db.ast_strategy_values(name)
+        if not sp:
+            sys.exit(f"ERROR: unsupported strategy {name!r}, "
+                     f"no parameters provided")
+        missing = [k for k in self._REQUIRED_PARAMS if k not in sp]
+        if missing:
+            sys.exit(f"ERROR: strategy {name!r} missing parameter(s): "
+                     f"{', '.join(missing)}")
+        self.strategy = name
+        return sp
 
     def _log(self, *args, **kwargs) -> None:
         """Conditional stderr print, gated by ast.logging parameter."""
@@ -149,22 +174,22 @@ class Engine:
         implementation's contract, which the slice already carries."""
 
         CK = self.cx.CursorKind
-        name = self._kind_name.get(c.kind, "other")
         if c.kind == CK.FUNCTION_DECL:
-            return (name, c.is_definition())        # static inline = True
+            return ("fn_def" if c.is_definition() else "fn_decl",
+                    c.is_definition())
         if c.kind == CK.MACRO_DEFINITION:
-            return (name, bool(getattr(c, "is_macro_function",
-                                       lambda: False)()))
+            return ("macro",
+                    bool(getattr(c, "is_macro_function", lambda: False)()))
         if c.kind == CK.TYPEDEF_DECL:
             for ch in c.get_children():
-                if ch.kind in self._tag_kinds:
-                    return (self._kind_name[ch.kind], True)
-            return (name, False)                    # typedef unsigned long …
-        if c.kind in self._tag_kinds:
-            return (name, c.is_definition())        # forward decl -> False
+                if ch.kind in self._tag:
+                    return (self._tag[ch.kind], True)
+            return ("typedef", False)      # typedef unsigned long fs2_size;
+        if c.kind in self._tag:
+            return (self._tag[c.kind], c.is_definition())  # forward decl -> False
         if c.kind == CK.VAR_DECL:
-            return (name, c.is_definition())
-        return (name, False)
+            return ("var", c.is_definition())
+        return ("other", False)
     
     def _drop_inner_tag_decls(self, objs: list[_Obj]) -> list[_Obj]:
         """Убирает STRUCT/UNION/ENUM, объявленные прямо внутри TYPEDEF_DECL
@@ -393,11 +418,16 @@ class Engine:
                 elif r.spelling in self._macros_by_name:
                     out.add(self._macros_by_name[r.spelling])
         return out
+    
     def _raw_stem(self, o: _Obj) -> str:
         """Graph file and raw prompt share ONE stem: <kind>_<name>.
         Collisions (two static fns of the same name in different files)
         get a numeric suffix instead of overwriting each other."""
-        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", o.cursor.spelling or "unnamed")
+
+        name = o.cursor.spelling or ""
+        if not name or "unnamed at" in name:
+            name = f"{o.file.stem}_{o.cursor.extent.start.line}"
+        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", name)
         base = f"{o.kind}_{safe}"
         n = self._raw_seen.get(base, 0) + 1
         self._raw_seen[base] = n
@@ -585,12 +615,22 @@ class Engine:
         in _by_usr for slice resolution — context, not payload."""
         return {f: objs for f, objs in by_file.items() if f in wanted}
 
-    def _unit_for(self, o: _Obj, hint: str) -> base.Unit:
-        """One definition -> one unit: its own text as payload, the
-        transitive declaration slice as context."""
+    def _unit_for(self, o: _Obj, hint: str) -> base.Unit | None:
+        """One definition -> one unit. Over the cap there is nothing
+        sane to send: splitting a function destroys the slice, so the
+        unit is REFUSED loudly instead of silently truncated."""
 
         usrs, block, stem = self._slice(o)
         context = hint + self._context(usrs)
+        total = len(context) + len(block)
+        if total > self.unit_max_size:
+            self.stat["units_overflow"] += 1
+            print(f"ERROR: unit size overflow — {o.kind} {o.cursor.spelling} "
+                  f"({o.file.name}): {total:,} chars > unitmaxsize="
+                  f"{self.unit_max_size:,} "
+                  f"[context={len(context):,}, payload={len(block):,}]; "
+                  f"NOT sent to LLM", file=sys.stderr)
+            return None
         self.stat["context_chars"] += len(context)
         self.stat["payload_chars"] += len(block)
         return base.Unit(uid=f"{o.file.name}:{o.cursor.spelling}",
@@ -605,9 +645,10 @@ class Engine:
         hint = base.suppression_hint(self.ctx.project,
                                      enabled=self.ctx.carry_hint,
                                      lang=self.ctx.lang)
-        units = [self._unit_for(o, hint)
-                 for objs in by_file.values()
-                 for o in objs if o.is_definition]
+        units = [u for objs in by_file.values()
+                 for o in objs if self._reviewable(o)
+                 if (u := self._unit_for(o, hint)) is not None]
+        
         if failed:
             self.stat["files_failed"] = len(failed)
             print(f"[ast] {self.ctx.project}: {len(failed)}/{len(paths)} "
