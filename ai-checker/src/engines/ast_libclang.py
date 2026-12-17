@@ -370,14 +370,18 @@ class Engine:
         so the cache holds bytes and we decode AFTER slicing — slicing a
         str with byte offsets shifts every block past the first non-ASCII
         character (→, — in doxygen comments) and cuts tokens in half."""
+
         e = c.extent
         if not e.start.file:
             return ""
-        p = Path(e.start.file.name).resolve()
-        if p not in self._src:
-            self._src[p] = p.read_bytes()
-        body = self._src[p][e.start.offset:e.end.offset].decode(
-            "utf-8", errors="replace")
+        if c.kind == self.cx.CursorKind.MACRO_DEFINITION:
+            body = self._macro_full_text(c)           # с #define и всеми \-строками
+        else:
+            p = Path(e.start.file.name).resolve()
+            if p not in self._src:
+                self._src[p] = p.read_bytes()
+            body = self._src[p][e.start.offset:e.end.offset].decode(
+                "utf-8", errors="replace")
         doc = c.raw_comment or ""
         return (doc + "\n" + body) if doc else body
 
@@ -643,6 +647,29 @@ class Engine:
                     by_file.setdefault(f, []).append(o)
             self.stat["files_parsed"] += 1
         return by_file, failed
+
+    def _macro_full_text(self, c) -> str:
+        """MACRO_DEFINITION's extent starts AT THE MACRO NAME, not at the
+        '#define' directive, so slicing by extent loses the directive and
+        hands the model a syntactically invalid fragment. Read line-wise
+        from column 0 of the #define line to the last backslash-continued
+        line — that is the real, complete, valid definition."""
+
+        e = c.extent
+        if not e.start.file:
+            return ""
+        p = Path(e.start.file.name).resolve()
+        if p not in self._src:
+            self._src[p] = p.read_bytes()
+        lines = self._src[p].decode("utf-8", errors="replace").split("\n")
+        start = e.start.line - 1                      # libclang is 1-based
+        if start < 0 or start >= len(lines):
+            return ""
+        parts, i = [lines[start]], start              # column 0 -> ловит #define
+        while lines[i].rstrip().endswith("\\") and i + 1 < len(lines):
+            i += 1
+            parts.append(lines[i])
+        return "\n".join(parts)
 
     def _reviewed(self, by_file: dict[Path, list[_Obj]],
                   wanted: set[Path]) -> dict[Path, list[_Obj]]:
