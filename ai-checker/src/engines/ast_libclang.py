@@ -3,6 +3,7 @@ slice (only what the unit references), real C text as payload."""
 
 from __future__ import annotations
 
+import ctypes
 import re
 import sys
 from dataclasses import dataclass
@@ -38,27 +39,16 @@ class _Obj:
 
 class Engine:    
     def __init__(self, ctx: base.RunContext):
-        try:
-            from clang import cindex
-        except ImportError as exc:
-            raise ImportError("libclang missing: uv add libclang") from exc
-
         # logging first: _log() is used below
         self.verbose = str(db.get_param("ast", "logging", "1")
                            ).strip().lower() not in ("0", "false", "no", "off")
 
-        # library BEFORE Index.create()
-        lib = str(db.get_param("ast", "libclang", "") or "").strip()
-        if lib:
-            if not Path(lib).is_file():
-                sys.exit(f"ERROR: ast.libclang points to a missing file: {lib}")
-            cindex.Config.set_library_file(lib)
-        self.cx = cindex
-        self.idx = cindex.Index.create()
-        print(f"[ast] libclang: {self._lib_info()}", file=sys.stderr)
+        # system-dependent bootstrap: library load + native function binding
+        self.cx, self.idx, self._is_fn_macro = self._get_clang()
 
         # identity: inventory paths live under orig_root, module is a subdir
         self.runid = ctx.runid or 0
+
         self.orig_root = ctx.root.resolve()
         self.projname = db.projpath_name_for(self.orig_root)
         self.module = ctx.project
@@ -95,7 +85,7 @@ class Engine:
             full_headers=ctx.full_headers, carry_hint=ctx.carry_hint)
 
         # cursor-kind registries
-        CK = cindex.CursorKind
+        CK = self.cx.CursorKind
         self._kind_name = {
             CK.FUNCTION_DECL:    "fn",
             CK.MACRO_DEFINITION: "macro",
@@ -123,6 +113,65 @@ class Engine:
                      "files_failed": 0, "diag_errors": 0,
                      "units_overflow": 0,
                      "context_chars": 0, "payload_chars": 0}
+
+
+    def _get_clang(self):
+        """Load libclang and bind the one C function the Python bindings
+        never wrapped. Everything system-dependent lives HERE so __init__
+        stays pure context assembly and the failure point is single.
+        Returns (cindex, index, is_fn_macro_callable)."""
+        try:
+            from clang import cindex
+        except ImportError:
+            sys.exit("ERROR: libclang missing: uv add libclang")
+
+        # library BEFORE Index.create()
+        lib = str(db.get_param("ast", "libclang", "") or "").strip()
+        if lib:
+            if not Path(lib).is_file():
+                sys.exit(f"ERROR: ast.libclang points to a missing file: {lib}")
+            cindex.Config.set_library_file(lib)
+        idx = cindex.Index.create()
+
+        # clang_Cursor_isMacroFunctionLike: 0 occurrences in cindex.py,
+        # same as clang_getClangVersion. The library HAS it since clang
+        # 3.9 — ask it directly, do not guess via getattr fallbacks.
+        try:
+            fn = cindex.conf.lib.clang_Cursor_isMacroFunctionLike
+        except AttributeError:
+            sys.exit("ERROR: libclang lacks clang_Cursor_isMacroFunctionLike; "
+                     f"loaded: {self._lib_info(cindex)}")
+        fn.restype = ctypes.c_uint
+        fn.argtypes = [cindex.Cursor]      # CXCursor передаётся по значению
+
+        print(f"[ast] libclang: {self._lib_info(cindex)}", file=sys.stderr)
+        return cindex, idx, fn
+
+    def _lib_info(self, cx) -> str:
+        """Which libclang is ACTUALLY loaded: file + version + bindings.
+        cindex exposes no version accessor, so ask the library itself.
+        Every probe is guarded: a diagnostic must never kill a run."""
+        conf = cx.conf
+        try:
+            path = conf.get_filename()
+        except Exception as exc:  # noqa: BLE001
+            path = f"<unresolved: {exc}>"
+        try:
+            fn = conf.lib.clang_getClangVersion
+            fn.restype = cx._CXString
+            fn.argtypes = []
+            fn.errcheck = cx._CXString.from_result
+            raw = fn()
+            ver = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+        except Exception as exc:  # noqa: BLE001
+            ver = f"<unavailable: {exc}>"
+        try:
+            from importlib.metadata import version
+            binds = version("libclang")
+        except Exception:  # noqa: BLE001
+            binds = "?"
+        origin = "ast.libclang" if conf.library_file else "bundled/system"
+        return f"{path} | {ver} | bindings {binds} ({origin})"
 
     
     _REQUIRED_PARAMS = ("review_kinds", "macro_min_lines", "packtype",
@@ -171,13 +220,14 @@ class Engine:
         is_definition decides payload vs context. A typedef wrapping a
         tag takes the TAG's name and the typedef's extent (it covers the
         alias name too, the inner struct's extent does not)."""
+
         CK = self.cx.CursorKind
         name = self._kind_name.get(c.kind, "other")
         if c.kind == CK.FUNCTION_DECL:
             return (name, c.is_definition())        # static inline = True
         if c.kind == CK.MACRO_DEFINITION:
-            return (name, bool(getattr(c, "is_macro_function",
-                                       lambda: False)()))
+            return (name, bool(self._is_fn_macro(c)))
+        
         if c.kind == CK.TYPEDEF_DECL:
             for ch in c.get_children():
                 if ch.kind in self._tag_kinds:
@@ -265,33 +315,6 @@ class Engine:
             return (d.kind != self.cx.CursorKind.FUNCTION_DECL
                     and self._decl_origin.get(d.get_usr()) == "repo")
         return False
-
-    def _lib_info(self) -> str:
-        """Which libclang is ACTUALLY loaded: file + version + bindings.
-        cindex exposes no version accessor, so ask the library itself.
-        Every probe is guarded: a diagnostic must never kill a run."""
-
-        conf = self.cx.conf
-        try:
-            path = conf.get_filename()
-        except Exception as exc:  # noqa: BLE001
-            path = f"<unresolved: {exc}>"
-        try:
-            fn = conf.lib.clang_getClangVersion
-            fn.restype = self.cx._CXString
-            fn.argtypes = []
-            fn.errcheck = self.cx._CXString.from_result
-            raw = fn()
-            ver = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
-        except Exception as exc:  # noqa: BLE001
-            ver = f"<unavailable: {exc}>"
-        try:
-            from importlib.metadata import version
-            binds = version("libclang")
-        except Exception:  # noqa: BLE001
-            binds = "?"
-        origin = "ast.libclang" if conf.library_file else "bundled/system"
-        return f"{path} | {ver} | bindings {binds} ({origin})"
 
     def _pinned(self, ctx: base.RunContext) -> str | None:
         """This run's baseline sha, if already pinned. check.py pins it
