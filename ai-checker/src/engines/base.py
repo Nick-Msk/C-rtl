@@ -36,6 +36,10 @@ class Unit:
     files: tuple[Path, ...]
     context: str      # shared prepended block: types digest / AST slice
     payload: str      # what is reviewed in this call
+    raw_name: str = ""  # name of raw-file (w/o .raw); default -> '<prefix>_<i>'
+
+    def get_raw_stem(self, prefix: str, idx: int) -> str:
+        return self.raw_name or f"{prefix}_{idx}"
 
 
 @dataclass

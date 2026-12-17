@@ -704,16 +704,19 @@ class Engine:
             for o in objs:
                 if not o.is_definition:
                     continue
-                usrs, block = self._slice(o.cursor)
+                usrs, block, raw_name = self._slice(o.cursor)
 
-                raw_code = self._src[f][o.cursor.extent.start.offset:o.cursor.extent.end.offset].decode("utf-8", "replace")
-                if len(raw_code.splitlines()) < 2:  # TODO: make a parameter!
-                    continue
+                # tech revire rejected ?
+                # raw_code = self._src[f][o.cursor.extent.start.offset:o.cursor.extent.end.offset].decode("utf-8", "replace")
+                # if len(raw_code.splitlines()) < 2:  # TODO: make a parameter!
+                #     continue
 
                 context = hint + self._context(usrs)
                 uid = f"{f.name}:{o.cursor.spelling}"
-                units.append(base.Unit(uid=uid, files=(f,),
-                                       context=context, payload=block))
+                units.append(base.Unit(uid=uid, 
+                                       files=(f,),
+                                       context=context, payload=block,
+                                       raw_name=raw_name) )
                 self.stat["context_chars"] += len(context)
                 self.stat["payload_chars"] += len(block)
 

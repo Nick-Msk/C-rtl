@@ -249,7 +249,8 @@ def _stream_unit(args, unit, i: int,
     # Dump raw prompt BEFORE the network call so a crash still leaves it on disk
     user = ctx["engine"].prompt(unit)
     if ctx.get("raw_dir") is not None:
-        fileutils.rawlog_write(ctx["raw_dir"], ctx["rawlog_prefix"], i, user)
+        stem = unit.get_raw_stem(ctx["rawlog_prefix"], i)
+        (ctx["raw_dir"] / f"{stem}.raw").write_text(user, encoding="utf-8")
 
     chars, lines = measure(state["system_prompt"], user)
     ctx["usage"]["chars"] += chars
