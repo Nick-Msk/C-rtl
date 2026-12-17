@@ -229,7 +229,12 @@ def _carry_rule_tables(s, con, rules: list[dict],
         table = rule["tname"]
         cols = [c.strip() for c in rule["colname"].split(",") if c.strip()]
         key = [k.strip() for k in rule["value"].split(",") if k.strip()]
-        if not cols or not key or table not in have:
+        if not cols or not key:
+            print(f"[carry] config: {table} SKIPPED — empty rule "
+                  f"(cols={cols}, key={key})")
+            continue
+        if table not in have:
+            print(f"[carry] config: {table} SKIPPED — absent in source")
             continue
         tgt_cols = {r[1] for r in con.execute(f'PRAGMA table_info("{table}")')}
         extra = [] if "descr" in cols else ["descr"]
