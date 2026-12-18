@@ -55,7 +55,7 @@ def _ask_doxy(label: str, system: str, user: str,
             usage["chars"] += c
             usage["lines"] += l
         chunk_usage: dict = {}
-        timeout = db.get_param("doxy", "timeout")
+        timeout = db.get_param("doxy", "timeout", 120)
         try:
             raw = llm.chat_once(base_url, 
                                 model, 
@@ -337,18 +337,25 @@ def process(project: str,
             doxy_by_file.setdefault(f, []).append(comment)
             created += not had
             recreated += had
-            print(f"[doxy]   {f.name}: {o.kind} {o.cursor.spelling} "
-                  f"{'regen' if had else 'new'}", file=sys.stderr)
+            print(f"[doxy]{'regen' if had else 'new'}", file=sys.stderr)
 
         # ── @file: один проход, ПОСЛЕ основного цикла ─────────────
         for f in files_need:
-            _has_file = bool(re.search(r"@file\b|\\file\b",
+            has_file = bool(re.search(r"@file\b|\\file\b",
                                       f.read_text(encoding="utf-8")))
+            if not doxy_by_file.get(f):
+                print(f"[doxy]   {f.name}: @file skipped (no doxygens)",
+                      file=sys.stderr, flush=True)
+                continue
             fc = _gen_file_comment(f, doxy_by_file.get(f, []),
                                    model, base_url, file_system, usage=usage)
             if fc:
                 _insert_file_header(f, fc)
                 changed += 1
+                print(f"[doxy]   {f.name}: @file "
+                      f"{'regen' if has_file else 'new'}",
+                      file=sys.stderr, 
+                      flush=True)
 
         changed += created + recreated
         if changed == 0:
