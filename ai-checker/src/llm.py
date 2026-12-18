@@ -139,12 +139,6 @@ def _auth_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"} if key else {}
 
 
-def _url(base_url: str, path_param: str) -> str:
-    """base + api_prefix + endpoint — единственное место склейки."""
-    prefix = str(db.param("llm", "api_prefix")).rstrip("/")
-    return f"{base_url.rstrip('/')}{prefix}{db.param('llm', path_param)}"
-
-
 def resolve_model(base_url: str, explicit: str = "") -> str:
     if explicit:
         return explicit
