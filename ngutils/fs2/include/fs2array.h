@@ -12,6 +12,12 @@
 #include "fs2.h"
 #include "fs2_internal_utils.h"
 
+/**
+ * @brief A growable heap-allocated array of @ref fs2 values.
+ *
+ * Tracks the current number of valid elements and the allocated capacity.
+ * The underlying storage is heap-allocated and never uses BODYALLOC.
+ */
 typedef struct fs2array {
     fs2         *arr;   // heap array of fs2 values (never BODYALLOC inside)
     size_t       hwm;   // high position
@@ -48,6 +54,8 @@ fs2arr_set_hole(fs2 *slot) {
 
 /* Content-of-slot truncation uses FS2_TECH_PRINT_COUNT (same as fs2_techfprint).
  * Number of slots shown in array dump: FS2ARR_TECH_PRINT_COUNT. */
+
+/** @brief Number of printing technology entries in the technology array. */
 enum { FS2ARR_TECH_PRINT_COUNT = 8 };
 
 /**

@@ -46,6 +46,7 @@
 #define FS2_STRINGIFY_(x) #x
 #define FS2_STRINGIFY(x)  FS2_STRINGIFY_(x)
 
+/** @brief Expands to the library version as a string literal in "MAJOR.MINOR.PATCH" format. */
 #define FS2_VERSION \
     FS2_STRINGIFY(FS2_VERSION_MAJOR) "." \
     FS2_STRINGIFY(FS2_VERSION_MINOR) "." \
@@ -68,13 +69,22 @@ extern const char           *fs2_version(void);
  */
 extern const char    *const *fs2_versions(void);
 
+/** @brief Minimum allocation size in bytes for the filesystem (FS2). */
 static const size_t             FS2_MIN_ALLOC           = 16;
+
+/** @brief Maximum number of entries that can be stored in the FS2 technology print buffer. */
 static const size_t             FS2_TECH_PRINT_COUNT    = 100; // symplos to tech print
 
 /* ─────────────────────────────────────────────────────────────────────────
  * Flags
  * ───────────────────────────────────────────────────────────────────────── */
 
+/**
+ * @brief Bitmask flags describing the memory ownership and mutability of an fs2 value.
+ *
+ * Each flag indicates how the associated value is stored, who owns the underlying
+ * buffer, and whether the buffer may be resized or freed.
+ */
 typedef enum {
     FS2_CONST               = 0x01,   /**< Reserved.                              */
     FS2_STATIC              = 0x02,   /**< v is external, read-only; not owned, not freed, not growable. */
@@ -113,6 +123,7 @@ fs2_flag_name(fs2_flags fl) {
  * Struct
  * ───────────────────────────────────────────────────────────────────────── */
 
+/** @brief A growable, NUL-terminated string buffer with an associated capacity and state. */
 typedef struct fs2 {
     size_t      len;        /**< Logical length, excluding NUL.             */
     size_t      sz;         /**< Capacity in bytes, including NUL.          */
@@ -852,6 +863,7 @@ fs2_adopt(char **str) {
  * fs2_free (which frees the buffer, the struct, or both, per flags).
  * ───────────────────────────────────────────────────────────────────────── */
 
+/** @brief Returns a pointer to the global filesystem state, without raising on failure. */
 extern fs2 *
 fs2_heap_noraise(void);
 

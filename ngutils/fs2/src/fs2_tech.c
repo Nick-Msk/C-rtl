@@ -1,9 +1,18 @@
+/**
+ * @file fs2_tech.c
+ * @brief Technical diagnostics and I/O utilities for fs2 string objects,
+ *        providing dumping (to file or stream), comparison, validation,
+ *        and formatted printing of internal state including length, capacity,
+ *        flags, and raw content.
+ */
+
 #include <stdio.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "fs2.h"
 
+/** @brief Maximum size (in bytes) of a file that can be dumped. */
 enum { FS2_DUMP_FILE_MAX_SIZE = 8192 };
 
 /* ─────────────────────────────────────────────────────────────────────────

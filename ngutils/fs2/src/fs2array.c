@@ -1,3 +1,10 @@
+/**
+ * @file fs2array.c
+ * @brief Implementation of the fs2array data structure — a fixed-capacity,
+ *        hole-aware array of fs2 (fixed-size string) elements with support
+ *        for attach, detach, compaction, cloning, validation, and
+ *        linear-search operations.
+ */
 
 #include "fs2.h"
 #include "fs2array.h"
@@ -471,6 +478,20 @@ fs2arr_validate(FILE *restrict out, const fs2array *restrict a)
     return true;
 }
 
+/**
+ * @brief Linear-searches an fs2array for a key and returns its index.
+ *
+ * Iterates over all non-hole slots in the array, comparing each element
+ * against @a key using the supplied comparator. An empty (canonical) key
+ * is normalised to the shared @c fs2_empty_const before comparison.
+ *
+ * @param a   Pointer to the fs2array to search; must not be NULL.
+ * @param key Pointer to the fs2 key to locate; must not be NULL.
+ * @param cmp Comparator that returns 0 when two fs2 values are equal;
+ *            must not be NULL.
+ * @return The index of the matching element, or -1 if the array is empty
+ *         or the key is not found.
+ */
 ptrdiff_t
 fs2arr_find(const fs2array *restrict a,
             const fs2 *restrict key,
@@ -495,6 +516,14 @@ fs2arr_find(const fs2array *restrict a,
     return -1;
 }
 
+/** @brief Counts the number of entries in an fs2array whose key matches the given key.
+ *  @param a    The fs2array to search (must not be NULL).
+ *  @param key  The key to match against (must not be NULL).
+ *  @param cmp  Comparator function returning zero on match (must not be NULL).
+ *  @return The number of matching entries, or 0 if the array is empty or uninitialized.
+ *  @warning All pointer arguments must be non-NULL; invocation with a NULL pointer triggers @ref invfatal.
+ *  @note An empty key is normalized to @c fs2_empty_const before comparison.
+ */
 size_t
 fs2arr_count(const fs2array *restrict a,
              const fs2 *restrict key,

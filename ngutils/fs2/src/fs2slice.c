@@ -1,3 +1,10 @@
+/**
+ * @file fs2slice.c
+ * @brief Implementation of the fs2 slice and array-slice subsystem, providing
+ * character-search within slice windows, invariant validation, technical
+ * diagnostic printing, and thread-safe global borrow-count tracking for
+ * managing slice lifetimes and parent references.
+ */
 
 #include "fs2slice.h"
 #include <stdatomic.h>
@@ -10,6 +17,8 @@
  *
  * Thread-safety: atomic — safe to call from any thread.
  */
+
+/** @brief Global atomic counter tracking the aggregate borrow amount. */
 static atomic_long g_borrow_sum = 0;
 
 /**
@@ -58,6 +67,7 @@ fs2slice_sum(void) {
  * Internal — shared between slice and arrslice
  * ========================================================================= */
 
+/** @brief Preview slice type identifier with value 40. */
 enum { FS2SLICE_PREVIEW = 40 };     /* max content bytes shown in a preview line */
 
 /**

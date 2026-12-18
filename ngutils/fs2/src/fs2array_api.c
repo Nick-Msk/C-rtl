@@ -1,3 +1,12 @@
+/**
+ * @file fs2array_api.c
+ * @brief Implementation of the fs2array API, providing operations for managing
+ *        dynamic arrays of fs2 string values, including construction (move,
+ *        clone, C-string array), element access, concatenation, splitting,
+ *        joining, sorting, binary search, merging, deduplication, and in-place
+ *        transformation utilities.
+ */
+
 #include "fs2array_api.h"
 #include "fs2_api.h"
 
