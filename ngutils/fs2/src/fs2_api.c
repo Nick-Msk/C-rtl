@@ -1189,6 +1189,15 @@ fs2_tryparse_ushort(const fs2 *restrict s, unsigned short *restrict out, bool st
  * ───────────────────────────────────────────────────────────────── */
 /* Search function type: haystack -> position of first occurrence of needle,
  * or NULL if not found. Exactly like strstr/strcasestr. */
+
+/**
+ * @brief Function pointer type for searching a substring within a string,
+ *        returning a pointer to the first occurrence of the substring.
+ * @param haystack The string in which to search.
+ * @param needle   The substring to locate within @a haystack.
+ * @return A pointer to the first occurrence of @a needle within @a haystack,
+ *         or NULL if @a needle is not found.
+ */
 typedef char *(*fs2_findfn_t)(const char *haystack,
                                     const char *needle);
 

@@ -15,6 +15,7 @@ const fs2   fs2_empty_const = FS2EMPTY;   // thread-safe
  * Version
  * ───────────────────────────────────────────────────────────────────────── */
 
+/** @brief Array of version strings terminated by a NULL sentinel. */
 static const char *const        versions[] = { 
     FS2_VERSION, 
     NULL 
@@ -38,9 +39,17 @@ const char *const              *fs2_versions(void) { return versions; }
 const char                     *fs2_version (void) { return versions[0]; }
 
 // mem leak checking
+
+/** @brief Global atomic counter tracking the number of allocations. */
 static atomic_int               g_alloc_cnt             = 0;
+
+/** @brief Global atomic counter tracking the number of free resources (e.g., objects or slots) available in the system. */
 static atomic_int               g_free_cnt              = 0;
+
+/** @brief Atomic counter tracking the number of allocated body structures. */
 static atomic_int               g_alloc_body_cnt        = 0;
+
+/** @brief Atomic counter tracking the number of currently free (unallocated) body objects. */
 static atomic_int               g_free_body_cnt         = 0;
 
 // ------------------------------ Utilities --------------------------------
