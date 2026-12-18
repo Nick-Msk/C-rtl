@@ -54,12 +54,14 @@ def chat(base_url: str,
          temperature: float = 0.2, 
          stream: bool = False,
          json_mode: bool = False,
-         usage_out: dict | None = None):
+         usage_out: dict | None = None,
+         timeout: int | None = None):
     """POST completions.
 
     Streaming: yields str pieces; final SSE event may carry `usage`.
     Non-stream: yields exactly one str (the full response).
     """
+
     url = _url(base_url, "chat_path")
     payload = {
         "model": model,
@@ -76,7 +78,8 @@ def chat(base_url: str,
         json=payload,
         headers=_auth_headers(),
         stream=stream,
-        timeout=int(db.param("llm", "timeout")),
+        timeout=timeout if timeout is not None 
+                            else int(db.param("llm", "timeout")),
     )
 
     r.raise_for_status()
@@ -116,8 +119,10 @@ def chat_once(base_url: str,
               *, 
               temperature: float = 0.2,
               json_mode: bool = False,
-              usage_out: dict | None = None) -> str:
+              usage_out: dict | None = None,
+              timeout: int | None = None) -> str:
     """Non-streaming convenience: return the full response string."""
+
     out = ""
     for piece in chat(base_url, 
                       model, 
@@ -125,7 +130,8 @@ def chat_once(base_url: str,
                       temperature=temperature, 
                       stream=False,
                       json_mode=json_mode,
-                      usage_out=usage_out):
+                      usage_out=usage_out,
+                      timeout=timeout):
         out = piece
     return out
 

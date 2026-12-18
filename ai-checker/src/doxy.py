@@ -48,8 +48,16 @@ def _gen_comment(o, model, base_url, system, usage=None) -> str | None:
                 {"role": "user", "content": o.text}]
     for attempt in (1, 2):
         chunk_usage: dict = {}
-        raw = llm.chat_once(base_url, model, messages,
-                            temperature=0.2, usage_out=chunk_usage)
+        try:
+            raw = llm.chat_once(base_url, 
+                                model, 
+                                messages,
+                                temperature=0.2, 
+                                usage_out=chunk_usage)
+        except llm.RequestException as exc:          # Timeout сюда входит
+            print(f"[doxy]   WARN {o.cursor.spelling}: LLM: {exc}",
+                file=sys.stderr, flush=True)
+            return None
         
         if usage is not None:
             add_chunk_usage(usage, chunk_usage)
@@ -182,10 +190,16 @@ def _gen_file_comment(file,
         usage["chars"] += c
         usage["lines"] += l
 
-    raw = llm.chat_once(base_url, model,
-                        [{"role": "system", "content": system},
-                         {"role": "user", "content": user}],
-                        temperature=0.2, usage_out=chunk_usage)
+    try:
+        raw = llm.chat_once(base_url, model,
+                            [{"role": "system", "content": system},
+                            {"role": "user", "content": user}],
+                            temperature=0.2, usage_out=chunk_usage)
+    except llm.RequestException as exc:          # Timeout сюда входит
+        print(f"[doxy]   WARN {system}: LLM: {exc}",
+              file=sys.stderr, flush=True)
+        return None
+    
     if usage is not None:
         add_chunk_usage(usage, chunk_usage)
     m = _DOXY_BLOCK_RE.search(raw)

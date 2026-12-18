@@ -123,6 +123,7 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("doxy", "verify_targets")      : "test-{project}",
     ("doxy", "macro_min_lines")     : 2,
     ("doxy", "engine")              : "ast_libclang",
+    ("doxy", "timeout")             : 120,
 }
 
 MODULES: dict[str, str] = {
