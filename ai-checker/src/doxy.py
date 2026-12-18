@@ -28,7 +28,7 @@ from common import (
     gather_files,
     release_lock,
 )
-from report import add_chunk_usage, fmt_dur, new_usage, usage_line
+from report import add_chunk_usage, fmt_dur, measure, new_usage, usage_line
 
 _DOXY_BLOCK_RE = re.compile(r"/\*\*[!]?.*?\*/", re.DOTALL)   # /** и /*!
 
@@ -170,6 +170,12 @@ def _gen_file_comment(file,
         return None
     user = f"File: {file.name}\n\n" + "\n\n".join(doxy_list)
     chunk_usage: dict = {}
+
+    c, l = measure(system, user)
+    if usage is not None:
+        usage["chars"] += c
+        usage["lines"] += l
+        
     raw = llm.chat_once(base_url, model,
                         [{"role": "system", "content": system},
                          {"role": "user", "content": user}],
