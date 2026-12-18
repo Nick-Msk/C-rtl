@@ -49,9 +49,9 @@ def _gen_comment(o, model, base_url, system, usage=None) -> str | None:
     for attempt in (1, 2):
         raw = llm.chat_once(base_url, model, messages,
                             temperature=0.2, usage_out=usage)
-        m = _extract_doxy(raw)
-        if m:
-            return m.group(0)
+        comment = _extract_doxy(raw)
+        if comment:
+            return comment
         if attempt == 1:
             # второй шанс с жёстким напоминанием формата
             messages = messages + [
@@ -66,6 +66,8 @@ def _gen_comment(o, model, base_url, system, usage=None) -> str | None:
 
 
 def _extract_doxy(raw: str) -> str | None:
+    """Блок /** … */ (или /*! … */), иначе строки ///.
+    Возвращает ТЕКСТ комментария, не match-объект."""
     m = _DOXY_BLOCK_RE.search(raw)
     if m:
         return m.group(0)
