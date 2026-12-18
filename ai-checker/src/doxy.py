@@ -153,7 +153,7 @@ def _verify(project: str, workdir: Path) -> bool:
     return True
 
 
-def _git(workdir: Path, *args) -> None:
+def _git(*args, workdir: Path) -> None:
     subprocess.run(["git", *args], cwd=workdir, check=True,
                    capture_output=True, text=True)
 
