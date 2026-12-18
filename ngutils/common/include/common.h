@@ -238,9 +238,34 @@ skip_spaces(const char *str) {
  * Leading whitespace (as defined by isspace) is skipped before parsing.
  * ------------------------------------------------------------------------- */
 
+/** @brief Attempts to parse a string as a base-10 integer, storing the result via an output pointer.
+ *  @param str   NUL-terminated input string to be parsed.
+ *  @param res   Pointer to an int in which the parsed value is stored on success.
+ *  @return      @c true if the entire string was successfully consumed as a valid integer, @c false otherwise.
+ */
 bool try_parse_int   (const char *restrict str, int          *restrict res);
+
+/** @brief Attempts to parse a string as a long integer, storing the result if successful.
+ *  @param str  The input string to parse (must not be NULL).
+ *  @param res  Pointer to a long where the parsed value is stored on success (must not be NULL).
+ *  @return @c true if the entire string was successfully parsed as a long, @c false otherwise.
+ */
 bool try_parse_long  (const char *restrict str, long         *restrict res);
+
+/**
+ * @brief Attempts to parse the string pointed to by @p str as an unsigned long value.
+ *
+ * @param str  The input string to parse; must not be NULL.
+ * @param res  On success, pointer to a location where the parsed unsigned long value is stored; must not be NULL.
+ * @return     @c true if the entire string was successfully parsed as an unsigned long, @c false otherwise.
+ */
 bool try_parse_ulong (const char *restrict str, unsigned long*restrict res);
+
+/** @brief Attempts to parse a string as a double-precision floating-point value.
+ *  @param str  NUL-terminated input string to be converted.
+ *  @param res  Pointer to a double where the parsed result is stored on success.
+ *  @return @c true if the entire string was successfully parsed as a double, @c false otherwise.
+ */
 bool try_parse_double(const char *restrict str, double       *restrict res);
 
 /* -------------------------------------------------------------------------
