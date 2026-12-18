@@ -162,6 +162,10 @@ def cmd_list(project: str | None,
 
     if project:
         _print_engine(project)
+        rid = db.latest_runid_by_project().get(project)
+        if rid:
+            print(f"runid = {rid}")
+
     _print_rows(rows)
     if project:
         _print_tokens(project)
