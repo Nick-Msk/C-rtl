@@ -1,3 +1,10 @@
+/**
+ * @file checker.h
+ * @brief Provides utilities for checking invariants on values of various types,
+ *        including argument-count validation, type-generic equality comparison,
+ *        boolean invariant checking, and version reporting.
+ */
+
 #ifndef CHECKER_H
 #define CHECKER_H
 // ---------------------------------------------------------------------------------
@@ -78,20 +85,71 @@ int inv_fprintf_int(FILE *restrict out, const char *restrict expr,
  */
 bool inv_char_bool(FILE *out, char res, char val);
 
+/** @brief Inverts a boolean result, returning true when the integer result is non-zero. */
 bool inv_int_bool(FILE *out, int res, int val);
 
+/**
+ * @brief Inverts a boolean condition on an unsigned value and writes the result to a file.
+ *
+ * @param out  Output stream to which the result is written.
+ * @param res  The unsigned value to be tested or used as the condition operand.
+ * @param val  The unsigned value to compare against or use as the second operand.
+ * @return     @c true if the inversion operation succeeded, @c false otherwise.
+ */
 bool inv_uint_bool(FILE *out, unsigned res, unsigned val);
 
+/** @brief Inverts a boolean value stored as a long integer.
+ *  @param out File stream to write the result to.
+ *  @param res The result value (unused).
+ *  @param val The boolean value to invert.
+ *  @return The inverted boolean value as a long.
+ */
 bool inv_long_bool(FILE *out, long res, long val);
 
+/** @brief Inverts a boolean result derived from an unsigned long comparison.
+ *  @param out   Output stream for reporting the result.
+ *  @param res   The result value to compare.
+ *  @param val   The reference value to compare against.
+ *  @return      @c true if the inversion holds, @c false otherwise.
+ */
 bool inv_ulong_bool(FILE *out, unsigned long res, unsigned long val);
 
+/**
+ * @brief Inverts a boolean result for an unsigned long long value, writing the outcome to the specified output stream.
+ *
+ * @param out   File stream to which the result is written.
+ * @param res   The current result value (unsigned long long).
+ * @param val   The value to invert against.
+ * @return      @c true if the inversion succeeded, @c false otherwise.
+ */
 bool inv_ulonglong_bool(FILE *out, unsigned long long res, unsigned long long val);
 
+/**
+ * @brief Inverts a boolean result stored as a double.
+ *
+ * Writes the inverted value to @p out and returns the new boolean state.
+ *
+ * @param out  File stream to which the result is written.
+ * @param res  Current result value to be inverted.
+ * @param val  Value used in the inversion operation.
+ * @return     The inverted boolean result.
+ */
 bool inv_double_bool(FILE *out, double res, double val);
 
+/** @brief Writes a boolean value as a string to the specified output stream.
+ *  @param out   Pointer to the FILE stream to write the result into.
+ *  @param res   String representing the boolean result (e.g. "true"/"false").
+ *  @param val   String value to compare or use for the boolean output.
+ *  @return      true on success, false on failure.
+ */
 bool inv_str_bool(FILE *out, const char *res, const char *val);
 
+/** @brief Compares a pointer stored in a result against an expected value, returning whether they match.
+ *  @param out   Output stream for diagnostic messages, or NULL to suppress them.
+ *  @param res   Pointer to the stored result value to compare.
+ *  @param val   Pointer to the expected value to compare against.
+ *  @return      @c true if the pointers are equal, @c false otherwise.
+ */
 bool inv_ptr_bool(FILE *out, const void *res, const void *val);
 
 /**
