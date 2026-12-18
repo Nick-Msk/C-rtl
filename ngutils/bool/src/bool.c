@@ -6,6 +6,7 @@
 #include "bool.h"
 #include <stddef.h>
 
+/** @brief Array of version strings indexed by component, terminated with a NULL sentinel. */
 static const char *const versions[] = {
     BOOL_VERSION,
     "0.1.0",
