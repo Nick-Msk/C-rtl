@@ -38,44 +38,66 @@ def _load_prompt(lang: str) -> str:
     return p.read_text(encoding="utf-8")
 
 
+_FORMAT_NUDGE = ("Return ONLY one /** ... */ Doxygen block for this "
+                 "declaration. No prose, no code fence.")
+
+
+def _ask_doxy(label: str, system: str, user: str,
+              model: str, base_url: str,
+              usage: dict | None = None, *, retries: int = 1) -> str | None:
+    """Единственное место, где doxy говорит с LLM: объём, токены,
+    сеть, извлечение блока, одна повторная попытка по формату."""
+    messages = [{"role": "system", "content": system},
+                {"role": "user", "content": user}]
+    for attempt in range(retries + 1):
+        c, l = measure(*(m["content"] for m in messages))
+        if usage is not None:
+            usage["chars"] += c
+            usage["lines"] += l
+        chunk_usage: dict = {}
+        timeout = db.get_param("doxy", "timeout")
+        try:
+            raw = llm.chat_once(base_url, 
+                                model, 
+                                messages,
+                                temperature=0.2, 
+                                usage_out=chunk_usage,
+                                timeout = timeout)
+        except llm.RequestException as exc:
+            print(f"[doxy]   WARN {label}: LLM: {exc}",
+                  file=sys.stderr, flush=True)
+            return None                      # сеть — БЕЗ retry
+        if usage is not None:
+            add_chunk_usage(usage, chunk_usage)
+        comment = _extract_doxy(raw)
+        if comment:
+            return comment
+        if attempt < retries:
+            messages = messages + [
+                {"role": "assistant", "content": raw},
+                {"role": "user", "content": _FORMAT_NUDGE}]
+            continue
+        print(f"[doxy]   WARN {label}: no Doxygen block in reply; "
+              f"raw head: {raw[:200]!r}", file=sys.stderr, flush=True)
+    return None
+
+
 def _has_doxy(o) -> bool:
     rc = (o.cursor.raw_comment or "").lstrip()
     return rc.startswith(("/**", "//!"))
 
 
 def _gen_comment(o, model, base_url, system, usage=None) -> str | None:
-    messages = [{"role": "system", "content": system},
-                {"role": "user", "content": o.text}]
-    for attempt in (1, 2):
-        chunk_usage: dict = {}
-        try:
-            raw = llm.chat_once(base_url, 
-                                model, 
-                                messages,
-                                temperature=0.2, 
-                                usage_out=chunk_usage)
-        except llm.RequestException as exc:          # Timeout сюда входит
-            print(f"[doxy]   WARN {o.cursor.spelling}: LLM: {exc}",
-                file=sys.stderr, flush=True)
-            return None
-        
-        if usage is not None:
-            add_chunk_usage(usage, chunk_usage)
+    return _ask_doxy(o.cursor.spelling or "<anon>", system, o.text,
+                     model, base_url, usage)
 
-        comment = _extract_doxy(raw)
-        if comment:
-            return comment
-        if attempt == 1:
-            # второй шанс с жёстким напоминанием формата
-            messages = messages + [
-                {"role": "assistant", "content": raw},
-                {"role": "user",
-                 "content": "Return ONLY one /** ... */ Doxygen block for this "
-                            "declaration. No prose, no code fence."}]
-            continue
-        print(f"[doxy]   WARN {o.cursor.spelling}: no /**…*/ in reply; "
-              f"raw head: {raw[:200]!r}", file=sys.stderr)
-    return None
+
+def _gen_file_comment(file, doxy_list, model, base_url, system,
+                      usage=None) -> str | None:
+    if not doxy_list:
+        return None
+    user = f"File: {file.name}\n\n" + "\n\n".join(doxy_list)
+    return _ask_doxy(file.name, system, user, model, base_url, usage)
 
 
 def _extract_doxy(raw: str) -> str | None:
@@ -172,38 +194,6 @@ def _load_file_prompt(lang: str) -> str:
     if not p.is_file():
         sys.exit(f"ERROR: doxy file prompt missing: {p}")
     return p.read_text(encoding="utf-8")
-
-
-def _gen_file_comment(file, 
-                      doxy_list, 
-                      model, 
-                      base_url, 
-                      system,
-                      usage=None) -> str | None:
-    if not doxy_list:
-        return None
-    user = f"File: {file.name}\n\n" + "\n\n".join(doxy_list)
-    chunk_usage: dict = {}
-
-    c, l = measure(system, user)
-    if usage is not None:
-        usage["chars"] += c
-        usage["lines"] += l
-
-    try:
-        raw = llm.chat_once(base_url, model,
-                            [{"role": "system", "content": system},
-                            {"role": "user", "content": user}],
-                            temperature=0.2, usage_out=chunk_usage)
-    except llm.RequestException as exc:          # Timeout сюда входит
-        print(f"[doxy]   WARN {system}: LLM: {exc}",
-              file=sys.stderr, flush=True)
-        return None
-    
-    if usage is not None:
-        add_chunk_usage(usage, chunk_usage)
-    m = _DOXY_BLOCK_RE.search(raw)
-    return m.group(0) if m else None
 
 
 def _file_comment_span(lines: list[str]) -> tuple[int, int] | None:
