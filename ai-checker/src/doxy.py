@@ -11,6 +11,7 @@ import argparse
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import db
@@ -25,6 +26,7 @@ from common import (
     gather_files,
     release_lock,
 )
+from report import add_chunk_usage, fmt_dur, new_usage, usage_line
 
 _DOXY_BLOCK_RE = re.compile(r"/\*\*.*?\*/", re.DOTALL)
 
@@ -41,10 +43,18 @@ def _has_doxy(o) -> bool:
     return rc.startswith(("/**", "//!"))
 
 
-def _gen_comment(o, model: str, base_url: str, system: str) -> str | None:
+def _gen_comment(o, model: str, base_url: str, system: str,
+                 usage: dict | None = None) -> str | None:
     messages = [{"role": "system", "content": system},
                 {"role": "user", "content": o.text}]
-    raw = llm.chat_once(base_url, model, messages, temperature=0.2)
+    chunk_usage: dict = {}
+    t0 = time.perf_counter()
+    raw = llm.chat_once(base_url, model, messages,
+                        temperature=0.2, usage_out=chunk_usage)
+    dt = time.perf_counter() - t0
+    if usage is not None:
+        add_chunk_usage(usage, chunk_usage)
+        usage.setdefault("durs", []).append(dt)
     m = _DOXY_BLOCK_RE.search(raw)
     return m.group(0) if m else None
 
@@ -83,6 +93,15 @@ def _git(workdir: Path, *args) -> None:
                    capture_output=True, text=True)
 
 
+def print_stats(project: str, processed: int, created: int, recreated: int,
+                usage: dict | None = None, total_dur: float = 0.0) -> None:
+    dur_part = f" [{fmt_dur(total_dur)}]" if total_dur > 0 else ""
+    print(f"[doxy] {project}: processed objects {processed}, "
+          f"created doxygens {created}, recreated {recreated}{dur_part}",
+          file=sys.stderr)
+    if usage and usage.get("requests"):
+        print(usage_line(f"doxy:{project}", usage), file=sys.stderr)
+
 
 def process(project: str, force: bool, model: str, base_url: str,
             lang: str) -> None:
@@ -96,42 +115,55 @@ def process(project: str, force: bool, model: str, base_url: str,
     eng = engines.create("ast_libclang", rctx)
     system = _load_prompt(lang)
     changed = 0
+    processed = 0
+    created = 0
+    recreated = 0
+    usage = new_usage()
     workdir = eng.checkout
     try:
-        by_file, _failed, _paths = eng.objects(files)
-        for f, objs in by_file.items():
-            for o in sorted(objs, key=lambda x: x.cursor.extent.start.line,
-                            reverse=True):
-                if _has_doxy(o) and not force:
-                    continue
-                comment = _gen_comment(o, model, base_url, system)
-                if not comment:
-                    print(f"[doxy]   skip {o.cursor.spelling}: "
-                          f"no comment produced", file=sys.stderr)
-                    continue
-                _insert(f, o, comment)
-                changed += 1
-                print(f"[doxy]   {f.name}: {o.kind} {o.cursor.spelling} "
-                      f"{'regen' if force else 'new'}", file=sys.stderr)
-    finally:
-        eng.close()
+        try:
+            by_file, _failed, _paths = eng.objects(files)
+            for f, objs in by_file.items():
+                for o in sorted(objs, key=lambda x: x.cursor.extent.start.line,
+                                reverse=True):
+                    processed += 1
+                    had = _has_doxy(o)
+                    if had and not force:
+                        continue
+                    comment = _gen_comment(o, model, base_url, system, usage=usage)
+                    if not comment:
+                        print(f"[doxy]   skip {o.cursor.spelling}: "
+                              f"no comment produced", file=sys.stderr)
+                        continue
+                    _insert(f, o, comment)
+                    if had:
+                        recreated += 1
+                    else:
+                        created += 1
+                    print(f"[doxy]   {f.name}: {o.kind} {o.cursor.spelling} "
+                          f"{'regen' if had else 'new'}", file=sys.stderr)
+        finally:
+            eng.close()
 
-    if changed == 0:
-        print(f"[doxy] {project}: nothing to do", file=sys.stderr)
-        return
+        changed = created + recreated
+        if changed == 0:
+            print(f"[doxy] {project}: nothing to do", file=sys.stderr)
+            return
 
-    if not _verify(project, workdir):
-        print(f"[doxy] {project}: verify FAILED — inspect {workdir}",
+        if not _verify(project, workdir):
+            print(f"[doxy] {project}: verify FAILED — inspect {workdir}",
+                  file=sys.stderr)
+            return
+
+        branch = f"ai-doxy-{project}"
+        _git(workdir, "checkout", "-B", branch)
+        _git(workdir, "add", "-A")
+        _git(workdir, "commit", "-m", f"doxy: generate Doxygen comments for {project}")
+        _git(workdir, "checkout", "--detach")
+        print(f"[doxy] {project}: verified & committed {changed} comment(s) on {branch}",
               file=sys.stderr)
-        return
-
-    branch = f"ai-doxy-{project}"
-    _git(workdir, "checkout", "-B", branch)
-    _git(workdir, "add", "-A")
-    _git(workdir, "commit", "-m", f"doxy: generate Doxygen comments for {project}")
-    _git(workdir, "checkout", "--detach")
-    print(f"[doxy] {project}: verified & committed {changed} comment(s) on {branch}",
-          file=sys.stderr)
+    finally:
+        print_stats(project, processed, created, recreated, usage)
 
 
 
