@@ -41,6 +41,9 @@ class Unit:
     def get_raw_stem(self, prefix: str, idx: int) -> str:
         return self.raw_name or f"{prefix}_{idx}"
 
+    def get_issue_name(self, chunk_id: int, local_id: int) -> str:
+        """'2/1 - fn_fs2_get' — ключ находки этого юнита для статуса/фиксера."""
+        return format_issue_key(chunk_id, local_id, self.raw_name)
 
 @dataclass
 class RunContext:
@@ -134,3 +137,8 @@ def suppression_hint(project: str, *, enabled: bool, lang: str) -> str:
               f"hint skipped", file=sys.stderr)
         return ""
 
+def format_issue_key(chunk_id: int, local_id: int, unit_name: str = "") -> str:
+    """Единый отображаемый ключ находки. С именем юнита/графа (АЅТ):
+    '2/1 - fn_fs2_get'; без него (чанки): '2/1'. Имя урезается до 20 символов."""
+    key = f"{chunk_id}/{local_id}"
+    return f"{key} - {unit_name[:20]}" if unit_name else key

@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS issue (
     report_id       INTEGER NOT NULL REFERENCES report(id) ON DELETE CASCADE,
     finding_id      TEXT NOT NULL,
     chunk_id        INTEGER NOT NULL,
+    graph_name      TEXT,
     local_id        INTEGER NOT NULL,
     section         TEXT NOT NULL,
     title           TEXT NOT NULL,
@@ -98,7 +99,7 @@ CREATE TABLE IF NOT EXISTS issue (
     merge_commit    TEXT,
     merged_dt       TEXT,
     engine          TEXT REFERENCES engines(type),   -- NULL = legacy chunk
-    symbol          TEXT,                            -- AST-якорь: 'fs2_replace'
+    symbol          TEXT,
     dt              TEXT NOT NULL,
     UNIQUE (report_id, chunk_id, local_id)
 );

@@ -10,7 +10,7 @@ import db_conf
 import gitutil
 import tracker_common
 from common import OUT_ROOT, ROOT, rel_display
-from report import fmt_dur
+from report import fmt_dur, issue_display_key
 
 
 def _print_engine(project: str) -> None:
@@ -103,8 +103,11 @@ def _print_rows(rows: list[dict]) -> None:
         sha = r.get("fix_commit")
         if st in ("fixed", "merged") and sha:
             st = f"{st}({sha})"
-        print(f"{r['project']:<6} {r['key']:<14} "
+        dkey = issue_display_key(r["chunk_id"], r["local_id"],
+                                 r.get("graph_name") or "")
+        print(f"{r['project']:<6} {dkey:<28}  "
               f"{r['section']:<10} {st:<22} {r['title'][:60]}")
+        
         if r["status"] == db.STATUS_FIXED and r.get("fix_branch"):
             if r["fix_branch"] in alive:
                 print(f"      {r['fix_branch']}  {r['fix_commit']}")

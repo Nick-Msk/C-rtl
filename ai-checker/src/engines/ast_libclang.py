@@ -121,6 +121,7 @@ class Engine:
                      "context_chars": 0, "payload_chars": 0}
         self._public_fn_names: set[str] = set()
         self._unit_graph: dict[int, str] = {}   # ordinal (== '## Part i') -> graph stem
+        self._units: list[base.Unit] = []
 
     def _get_clang(self):
         """Load libclang and bind the one C function the Python bindings
@@ -659,6 +660,14 @@ class Engine:
               file=sys.stderr)
         return err_file
 
+    def parse(self, body: str) -> list[dict]:
+        fs = base.parse_markdown(body)
+        for f in fs:
+            idx = f.get("chunk", 1) - 1
+            if 0 <= idx < len(self._units):
+                f["graph_name"] = self._units[idx].raw_name
+        return fs
+
     # ── parsing ─────────────────────────────────────────────────────
     def _parse_sources(self, paths: list[Path], flags: list[str]
                        ) -> tuple[dict[Path, list[_Obj]], list[Path]]:
@@ -759,6 +768,7 @@ class Engine:
                   f"file(s) NOT parsed — see ast-error/{self.runid}/",
                   file=sys.stderr)
         self.stat["units_planned"] = len(units)
+        self._units = units
         return units
     
     def prompt(self, unit: base.Unit) -> str:
@@ -768,14 +778,6 @@ class Engine:
 
     def render(self, unit: base.Unit, response: str) -> str:
         return response
-
-    def parse(self, body: str) -> list[dict]:
-        fs = base.parse_markdown(body)
-        for f in fs:
-            m = re.search(r"`([A-Za-z_]\w*)`", f["text"].splitlines()[0])
-            if m and m.group(1) in self._names:
-                f["symbol"] = m.group(1)
-        return fs
 
     def getstat(self) -> dict:
         return dict(self.stat)

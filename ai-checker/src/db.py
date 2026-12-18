@@ -462,11 +462,11 @@ def _insert_issues(con, report_id: int,
             con.execute(
                 "INSERT INTO issue "
                 "(report_id, runid, finding_id, chunk_id, local_id, "
-                " section, title, text, status, engine, symbol, dt) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " section, title, text, status, engine, symbol, graph_name, dt) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (report_id, runid or 0, fid, chunk_id, local_id,
                  f["section"], title, f["text"], STATUS_ADDED,
-                 engine, f.get("symbol"), now))
+                 engine, f.get("symbol"), f.get("graph_name"), now))
             inserted += 1
         except sqlite3.IntegrityError:
             skipped += 1
@@ -1268,7 +1268,7 @@ def list_issues(project: str | None = None,
     """
     q = ("SELECT r.project, r.id AS report_id, i.id, "
          "r.started AS report_started, i.runid AS check_runid, "
-         "i.chunk_id, i.local_id, i.section, i.finding_id, i.status, "
+         "i.chunk_id, i.local_id, i.graph_name, i.section, i.finding_id, i.status, "
          "i.title, i.text, i.fix_branch, i.fix_commit, i.fix_subject, "
          "i.reason, i.merge_commit, i.merged_dt, "
          "r.path AS report_rel, i.dt, "
