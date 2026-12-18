@@ -27,6 +27,7 @@ from common import (
     gather_files,
     release_lock,
 )
+from gitutil import cleanup_doxy_branches
 from report import add_chunk_usage, fmt_dur, measure, new_usage, usage_line
 
 _DOXY_BLOCK_RE = re.compile(r"/\*\*[!]?.*?\*/", re.DOTALL)   # /** и /*!
@@ -226,21 +227,6 @@ def _insert_file_header(file: Path, comment: str) -> None:
     file.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _cleanup_module_branches(module: str, workdir: Path = ROOT,
-                             keep: str | None = None) -> int:
-    r = subprocess.run(["git", "for-each-ref", "--format=%(refname:short)",
-                        f"refs/heads/ai-doxy-{module}-d*"],
-                       cwd=workdir, check=False,
-                       capture_output=True, text=True)
-    n = 0
-    for b in r.stdout.split():
-        if b and b != keep:
-            subprocess.run(["git", "branch", "-D", b], cwd=workdir,
-                           check=False, capture_output=True, text=True)
-            n += 1
-    return n
-
-
 def _ensure_run(state, base_url, model) -> int:
     if state["runid"] is None:
         state["runid"] = db.llmrun_start(kind="doxy", url=base_url, name=model)
@@ -372,7 +358,7 @@ def process(project: str,
         _git("add", "-A", workdir=workdir)
         _git("commit", "-m", f"doxy: generate Doxygen comments for {project}",
              workdir=workdir)
-        removed = _cleanup_module_branches(project, workdir=workdir, keep=branch)
+        removed = cleanup_doxy_branches(eng.projname, project, keep=branch)
         print(f"[doxy] {project}: {branch} (+{changed}), "
               f"removed {removed} old branch(es)", file=sys.stderr)
     finally:
@@ -395,6 +381,7 @@ def main() -> int:
     ap.add_argument("--lang", default="")
     args = ap.parse_args()
 
+    import db
     db.seed_defaults()
     args.base_url = llm.resolve_url(args.base_url)
     llm.check_health(args.base_url)
@@ -410,10 +397,12 @@ def main() -> int:
         projects = [args.project]
 
     if args.cleanup:
-            for p in projects:
-                n = _cleanup_module_branches(p)
-                print(f"[doxy] {p}: removed {n} branch(es)", file=sys.stderr)
-            return 0
+        
+        projname = db.projpath_name_for(ROOT)
+        for p in projects:
+            n = cleanup_doxy_branches(projname, p)
+            print(f"[doxy] {p}: removed {n} branch(es)", file=sys.stderr)
+        return 0
     
     lang = args.lang or str(db.get_param("doxy", "lang", "en"))
 

@@ -17,6 +17,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import db
 from common import OUT_ROOT, ROOT, rel_display
 
 MERGE_AREA = Path(os.environ.get("AI_CHECKER_MERGEAREA")
@@ -979,6 +980,46 @@ def remove_ast_checkout(orig_root: Path, projname: str) -> None:
         git_in(orig_root, "worktree", "prune", check=False)
     if checkout.exists():
         shutil.rmtree(checkout, ignore_errors=True)
+
+
+def get_checkout_path(module: str) -> Path:
+    """Вычислить путь к checkout для модуля без создания движка.
+    Ищет репозиторий, содержащий этот модуль, и возвращает корень checkout."""
+    paths = db.get_project_paths()
+    for p in paths:
+        repo_root = Path(p)
+        if (repo_root / module).is_dir():
+            projname = db.projpath_name_for(repo_root)
+            return ast_checkout_path(projname)
+    # Fallback: использовать ROOT
+    projname = db.projpath_name_for(ROOT)
+    return ast_checkout_path(projname)
+
+
+def cleanup_doxy_branches(projname: str, module: str, keep: str | None = None) -> int:
+    """Delete old ai-doxy-<module>-d* branches in the AST checkout.
+    Works in runsdata/ast-checkout/<projname>/, NOT in ROOT.
+    
+    projname: repository name (e.g. 'ngutils')
+    module: module name for the branch prefix (e.g. 'checker', 'common')
+    keep: branch to preserve (typically the just-created one)
+    """
+    checkout = ast_checkout_path(projname)
+    if not _is_git_repo(checkout):
+        return 0
+    prefix = f"ai-doxy-{module}-d"
+    r = git_in(checkout, "for-each-ref", "--format=%(refname:short)",
+               f"refs/heads/{prefix}*", check=False)
+    if r.returncode != 0:
+        return 0
+    n = 0
+    for b in r.stdout.splitlines():
+        b = b.strip()
+        if not b.startswith(prefix) or b == keep:
+            continue
+        git_in(checkout, "branch", "-D", b, check=False)
+        n += 1
+    return n
 
 
 def main() -> int:
