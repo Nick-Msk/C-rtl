@@ -221,7 +221,7 @@ def _insert_file_header(file: Path, comment: str) -> None:
     file.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _cleanup_module_branches(module: str, workdir: Path,
+def _cleanup_module_branches(module: str, workdir: Path = ROOT,
                              keep: str | None = None) -> int:
     r = subprocess.run(["git", "for-each-ref", "--format=%(refname:short)",
                         f"refs/heads/ai-doxy-{module}-d*"],
