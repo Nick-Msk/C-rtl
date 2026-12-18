@@ -291,11 +291,12 @@ ai-ast-show:   ## show captured per-project AST params (MODULE=".")
 
 ai-doxy-update:  ## generate Doxygen comments, all projects (FORCE=true regenerates)
 	@$(AI_RUN) src/doxy.py $(if $(filter true,$(FORCE)),--force,) \
-		$(if $(MODEL),--model $(MODEL),)
+		$(if $(MODEL),--model $(MODEL),) $(if $(LANG),--lang $(LANG),)
 
 ai-doxy-update-%:  ## generate Doxygen comments, one project
 	@$(AI_RUN) src/doxy.py --project $* $(if $(filter true,$(FORCE)),--force,) \
-		$(if $(MODEL),--model $(MODEL),)
+		$(if $(MODEL),--model $(MODEL),) $(if $(LANG),--lang $(LANG),)
+
 
 install-completion:  ## install shell completion (auto-detects zsh/bash)
 	$(if $(SHELL_KIND),--shell=$(SHELL_KIND),)

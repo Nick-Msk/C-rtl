@@ -60,16 +60,16 @@ def _insert(file: Path, o, comment: str) -> None:
     file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def _verify(project: str) -> bool:
+def _verify(project: str, workdir: Path) -> bool:
     targets = [t.strip().replace("{project}", project)
                for t in str(db.get_param("doxy", "verify_targets",
                                          "test-{project}")).split(",")
                if t.strip()]
     for t in targets:
-        r = subprocess.run(["make", t], 
-                           cwd=ROOT, 
+        r = subprocess.run(["make", t],
+                           cwd=workdir,
                            check=False,
-                           capture_output=True, 
+                           capture_output=True,
                            text=True)
         if r.returncode != 0:
             print(f"[doxy] VERIFY FAILED: make {t}\n"
@@ -78,9 +78,10 @@ def _verify(project: str) -> bool:
     return True
 
 
-def _git(*args) -> None:
-    subprocess.run(["git", *args], cwd=ROOT, check=True,
+def _git(workdir: Path, *args) -> None:
+    subprocess.run(["git", *args], cwd=workdir, check=True,
                    capture_output=True, text=True)
+
 
 
 def process(project: str, force: bool, model: str, base_url: str,
@@ -95,6 +96,7 @@ def process(project: str, force: bool, model: str, base_url: str,
     eng = engines.create("ast_libclang", rctx)
     system = _load_prompt(lang)
     changed = 0
+    workdir = eng.checkout
     try:
         by_file, _failed, _paths = eng.objects(files)
         for f, objs in by_file.items():
@@ -118,18 +120,19 @@ def process(project: str, force: bool, model: str, base_url: str,
         print(f"[doxy] {project}: nothing to do", file=sys.stderr)
         return
 
+    if not _verify(project, workdir):
+        print(f"[doxy] {project}: verify FAILED — inspect {workdir}",
+              file=sys.stderr)
+        return
+
     branch = f"ai-doxy-{project}"
-    _git("checkout", "-b", branch)
-    _git("add", "-A")
-    _git("commit", "-m", f"doxy: generate Doxygen comments for {project}")
-    print(f"[doxy] {project}: committed {changed} comment(s) on {branch}",
+    _git(workdir, "checkout", "-B", branch)
+    _git(workdir, "add", "-A")
+    _git(workdir, "commit", "-m", f"doxy: generate Doxygen comments for {project}")
+    _git(workdir, "checkout", "--detach")
+    print(f"[doxy] {project}: verified & committed {changed} comment(s) on {branch}",
           file=sys.stderr)
 
-    if _verify(project):
-        print(f"[doxy] {project}: verify OK", file=sys.stderr)
-    else:
-        print(f"[doxy] {project}: verify FAILED — inspect {branch}",
-              file=sys.stderr)
 
 
 def main() -> int:
@@ -139,16 +142,18 @@ def main() -> int:
                     help="regenerate ALL comments (default: only missing)")
     ap.add_argument("--model", default="")
     ap.add_argument("--base-url", default="")
+
+    ap.add_argument("--lang", default="")
     args = ap.parse_args()
 
     db.seed_defaults()
-    lang = str(db.get_param("check", "prompt_lang", "ru"))
     args.base_url = llm.resolve_url(args.base_url)
     llm.check_health(args.base_url)
     model = llm.resolve_model(args.base_url, args.model)
     print(f"[doxy] endpoint={args.base_url} model={model} force={args.force}",
           file=sys.stderr)
 
+    lang = args.lang or str(db.get_param("check", "prompt_lang", "ru"))
     projects = [p.name for p in discover_projects()]
     if args.project:
         if args.project not in projects:
