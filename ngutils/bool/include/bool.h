@@ -15,6 +15,12 @@
   }
 #else
   #include <strings.h>
+
+  /** @brief Compare two strings for equality, ignoring case differences.
+   *  @param a  First null-terminated string to compare.
+   *  @param b  Second null-terminated string to compare.
+   *  @return 0 if the strings are equal ignoring case, non-zero otherwise.
+   */
   static inline int bool_streq_ci(const char *a, const char *b) {
       return strcasecmp(a, b);
   }
@@ -27,6 +33,7 @@
 #define BOOL_STRINGIFY_(x) #x
 #define BOOL_STRINGIFY(x)  BOOL_STRINGIFY_(x)
 
+/** @brief Expands to the library version as a string literal in "MAJOR.MINOR.PATCH" format, composed from the BOOL_VERSION_MAJOR, BOOL_VERSION_MINOR, and BOOL_VERSION_PATCH macros. */
 #define BOOL_VERSION \
     BOOL_STRINGIFY(BOOL_VERSION_MAJOR) "." \
     BOOL_STRINGIFY(BOOL_VERSION_MINOR) "." \
