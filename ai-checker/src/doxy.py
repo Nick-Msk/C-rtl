@@ -112,8 +112,9 @@ def process(project: str, force: bool, model: str, base_url: str,
     rctx = engines.RunContext(project=project, lang=lang, root=ROOT,
                               out_root=OUT_ROOT, budget=0, tag_chars=0,
                               runid=0, engine="ast_libclang")
-    eng = engines.create("ast_libclang", rctx)
+    eng = engines.create(db.get_param("doxy", "engine", "ast_libclang"), rctx)
     system = _load_prompt(lang)
+    macro_min_lines = db.get_param("doxy", "macro_min_lines", 2)
     changed = 0
     processed = 0
     created = 0
@@ -126,6 +127,10 @@ def process(project: str, force: bool, model: str, base_url: str,
             for f, objs in by_file.items():
                 for o in sorted(objs, key=lambda x: x.cursor.extent.start.line,
                                 reverse=True):
+                    if o.kind == "macro":
+                        e = o.cursor.extent
+                        if (e.end.line - e.start.line + 1) < macro_min_lines:
+                            continue
                     processed += 1
                     had = _has_doxy(o)
                     if had and not force:

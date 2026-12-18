@@ -121,6 +121,8 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("ast", "libclang")             : "/opt/homebrew/opt/llvm/lib/libclang.dylib",   # empty  = bundled pip wheel; otherwise dylib path
     ("ast", "logging")              : "1",   # verbose per-function/per-emit lines
     ("doxy", "verify_targets")      : "test-{project}",
+    ("doxy", "macro_min_lines")     : 2,
+    ("doxy", "engine")              : "ast_libclang",
 }
 
 MODULES: dict[str, str] = {
