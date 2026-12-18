@@ -11,6 +11,7 @@ import argparse
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -243,18 +244,36 @@ def _ensure_run(state, base_url, model) -> int:
     return state["runid"]
 
 
-def print_stats(project: str, processed: int, created: int, recreated: int,
-                usage: dict | None = None, total_dur: float = 0.0) -> None:
+def print_stats(project: str, 
+                processed: int, 
+                created: int, 
+                recreated: int,
+                usage: dict | None = None, 
+                total_dur: float = 0.0,
+                branch: str | None = None) -> None:
+    if branch:
+        print(f"[doxy] {project}: ready branch -> {branch}", file=sys.stderr)
+
     dur_part = f" [{fmt_dur(total_dur)}]" if total_dur > 0 else ""
     print(f"[doxy] {project}: processed objects {processed}, "
           f"created doxygens {created}, recreated {recreated}{dur_part}",
           file=sys.stderr)
+
     if usage and usage.get("requests"):
-        print(usage_line(f"doxy:{project}", usage), file=sys.stderr)
+        out_tok = usage.get("out_tokens", 0) or usage.get("completion_tokens", 0)
+        in_tok = usage.get("in_tokens", 0) or usage.get("prompt_tokens", 0)
+        spd = (f" · avg {out_tok / total_dur:.1f} out tok/s "
+               f"({(in_tok + out_tok) / total_dur:.1f} total tok/s)"
+               if total_dur > 0 else "")
+        print(f"{usage_line(f'doxy:{project}', usage)}{spd}", file=sys.stderr)
 
 
-def process(project: str, force: bool, model: str, base_url: str,
-            lang: str, state: dict) -> None:
+def process(project: str, 
+            force: bool, 
+            model: str, 
+            base_url: str,
+            lang: str, 
+            state: dict) -> None:
     files = gather_files(ROOT / project)
     if not files:
         print(f"[doxy] {project}: no files", file=sys.stderr)
@@ -269,6 +288,9 @@ def process(project: str, force: bool, model: str, base_url: str,
     workdir = eng.checkout
     processed = created = recreated = changed = 0
     usage = state["usage"]
+    t_start = time.perf_counter()
+    branch: str | None = None
+    
     try:
         by_file, _failed, _paths = eng.objects(files)
 
@@ -301,10 +323,11 @@ def process(project: str, force: bool, model: str, base_url: str,
         # ── генерация объектных комментариев ──────────────────────
         for f, o in work:
             had = _has_doxy(o)
+            print(f"[doxy]   {f.name}: {o.kind} {o.cursor.spelling} ",
+                  end="", file=sys.stderr, flush=True)
             comment = _gen_comment(o, model, base_url, system, usage=usage)
             if not comment:
-                print(f"[doxy]   skip {o.cursor.spelling}: no comment produced",
-                      file=sys.stderr)
+                print("[doxy] SKIP (no doxygen block)", file=sys.stderr, flush=True)
                 continue
             _insert(f, o, comment)
             doxy_by_file.setdefault(f, []).append(comment)
@@ -338,12 +361,14 @@ def process(project: str, force: bool, model: str, base_url: str,
         _git("add", "-A", workdir=workdir)
         _git("commit", "-m", f"doxy: generate Doxygen comments for {project}",
              workdir=workdir)
-        removed = _cleanup_module_branches(project, keep=branch)
+        removed = _cleanup_module_branches(project, workdir=workdir, keep=branch)
         print(f"[doxy] {project}: {branch} (+{changed}), "
               f"removed {removed} old branch(es)", file=sys.stderr)
     finally:
         eng.close()
-        print_stats(project, processed, created, recreated, usage)
+        total_dur = time.perf_counter() - t_start
+        print_stats(project, processed, created, recreated, usage,
+                    total_dur=total_dur, branch=branch)
         
 
 def main() -> int:
