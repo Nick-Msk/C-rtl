@@ -418,7 +418,7 @@ def main() -> int:
                 print(f"[doxy] {p}: removed {n} branch(es)", file=sys.stderr)
             return 0
     
-    lang = args.lang or str(db.get_param("check", "prompt_lang", "ru"))
+    lang = args.lang or str(db.get_param("doxy", "lang", "en"))
 
     lock = acquire_lock()
     try:

@@ -124,6 +124,7 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("doxy", "macro_min_lines")     : 2,
     ("doxy", "engine")              : "ast_libclang",
     ("doxy", "timeout")             : 120,
+    ("doxy", "lang")                : "en",
 }
 
 MODULES: dict[str, str] = {
