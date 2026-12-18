@@ -14,6 +14,7 @@
  * Version
  * ───────────────────────────────────────────────────────────────────────── */
 
+/** @brief Array of version strings, terminated by a NULL sentinel. */
 static const char *const versions[] = {
     COMMON_VERSION,   /* current — always computed from macros */
     NULL
@@ -88,6 +89,12 @@ reverse(char *s, int len)
  * All use strtoX with full input consumption validation.
  * ------------------------------------------------------------------------- */
 
+/** @brief Attempts to parse a string as a base-10 integer and stores the result if valid.
+ *  @param str  The null-terminated input string to parse; must not be NULL.
+ *  @param res  Pointer to an int in which the parsed value is stored on success; must not be NULL.
+ *  @return @c true if the entire string was successfully parsed as a valid @c int, @c false otherwise
+ *          (e.g., NULL arguments, empty string, non-numeric content, trailing characters, or overflow).
+ */
 bool
 try_parse_int(const char *restrict str, int *restrict res)
 {
@@ -107,6 +114,13 @@ try_parse_int(const char *restrict str, int *restrict res)
     return true;
 }
 
+/** @brief Parses a string as a base-10 long integer, storing the result on success.
+ *  @param str  The NUL-terminated input string to parse; must not be NULL.
+ *  @param res  Pointer to a long where the parsed value is stored on success; must not be NULL.
+ *  @return @c true if the entire string was consumed as a valid base-10 long, @c false otherwise.
+ *  @note Sets @c errno to 0 before calling @c strtol; a non-zero @c errno after the call
+ *        (e.g. overflow) causes the function to return @c false.
+ */
 bool
 try_parse_long(const char *restrict str, long *restrict res)
 {
@@ -124,6 +138,13 @@ try_parse_long(const char *restrict str, long *restrict res)
     return true;
 }
 
+/** @brief Strictly parses a string as a base-10 unsigned long, rejecting leading whitespace, negative signs, and trailing characters.
+ *
+ * @param str  The NUL-terminated input string to parse; must not be NULL.
+ * @param res  On success, receives the parsed value; must not be NULL.
+ * @retval true  The entire string was consumed as a valid non-negative unsigned long.
+ * @retval false The input was NULL, empty, contained a leading minus sign, or had trailing characters after the numeric portion.
+ */
 bool
 try_parse_ulong(const char *restrict str, unsigned long *restrict res)
 {
@@ -150,6 +171,17 @@ try_parse_ulong(const char *restrict str, unsigned long *restrict res)
     return true;
 }
 
+/**
+ * @brief Attempts to parse a string as a double-precision floating-point number.
+ *
+ * Uses @c strtod internally and requires that the entire input string
+ * (after leading whitespace) is consumed as a valid numeric representation.
+ *
+ * @param[in]  str  NUL-terminated string to parse; must not be NULL.
+ * @param[out] res  On success, receives the parsed value; must not be NULL.
+ * @retval true  The string was successfully parsed and stored in @p res.
+ * @retval false @p str or @p res is NULL, the string is empty, or parsing failed.
+ */
 bool
 try_parse_double(const char *restrict str, double *restrict res)
 {
