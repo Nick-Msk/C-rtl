@@ -66,6 +66,8 @@ def _insert(file: Path, o, comment: str) -> None:
         return
     indent = " " * (len(lines[idx]) - len(lines[idx].lstrip()))
     block = [indent + ln for ln in comment.splitlines()]
+    if idx > 0 and lines[idx - 1].strip():      # не прилеплять к предыдущему
+        block = [""] + block
     lines[idx:idx] = block
     file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -91,6 +93,34 @@ def _verify(project: str, workdir: Path) -> bool:
 def _git(workdir: Path, *args) -> None:
     subprocess.run(["git", *args], cwd=workdir, check=True,
                    capture_output=True, text=True)
+
+
+def _load_file_prompt(lang: str) -> str:
+    p = AI_ROOT / "prompts" / "doxy" / f"file.{lang}"
+    if not p.is_file():
+        sys.exit(f"ERROR: doxy file prompt missing: {p}")
+    return p.read_text(encoding="utf-8")
+
+
+def _gen_file_comment(file, doxy_list, model, base_url, system) -> str | None:
+    if not doxy_list:
+        return None
+    user = f"File: {file.name}\n\n" + "\n\n".join(doxy_list)
+    raw = llm.chat_once(base_url, model,
+                        [{"role": "system", "content": system},
+                         {"role": "user", "content": user}],
+                        temperature=0.2)
+    m = _DOXY_BLOCK_RE.search(raw)
+    return m.group(0) if m else None
+
+
+def _insert_file_header(file: Path, comment: str) -> None:
+    lines = file.read_text(encoding="utf-8").splitlines()
+    block = comment.splitlines()
+    if lines and lines[0].strip():
+        block = block + [""]              # пустая строка после блока
+    lines[0:0] = block
+    file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def print_stats(project: str, processed: int, created: int, recreated: int,
@@ -124,6 +154,7 @@ def process(project: str, force: bool, model: str, base_url: str,
     try:
         try:
             by_file, _failed, _paths = eng.objects(files)
+            doxy_by_file: dict[Path, list[str]] = {}
             for f, objs in by_file.items():
                 for o in sorted(objs, key=lambda x: x.cursor.extent.start.line,
                                 reverse=True):
@@ -134,6 +165,8 @@ def process(project: str, force: bool, model: str, base_url: str,
                     processed += 1
                     had = _has_doxy(o)
                     if had and not force:
+                        doxy_by_file.setdefault(f, []).append(
+                            (o.cursor.raw_comment or "").strip())
                         continue
                     comment = _gen_comment(o, model, base_url, system, usage=usage)
                     if not comment:
@@ -141,12 +174,21 @@ def process(project: str, force: bool, model: str, base_url: str,
                               f"no comment produced", file=sys.stderr)
                         continue
                     _insert(f, o, comment)
+                    doxy_by_file.setdefault(f, []).append(comment)
                     if had:
                         recreated += 1
                     else:
                         created += 1
                     print(f"[doxy]   {f.name}: {o.kind} {o.cursor.spelling} "
                           f"{'regen' if had else 'new'}", file=sys.stderr)
+            file_system = _load_file_prompt(lang)
+            for f, doxy_list in doxy_by_file.items():
+                if re.search(r"@file\b|\\file\b", f.read_text(encoding="utf-8")):
+                    continue                      # уже есть @file — не трогаем
+                fc = _gen_file_comment(f, doxy_list, model, base_url, file_system)
+                if fc:
+                    _insert_file_header(f, fc)
+                    changed += 1
         finally:
             eng.close()
 
