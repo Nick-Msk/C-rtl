@@ -11,7 +11,6 @@ import argparse
 import re
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -175,7 +174,7 @@ def _gen_file_comment(file,
     if usage is not None:
         usage["chars"] += c
         usage["lines"] += l
-        
+
     raw = llm.chat_once(base_url, model,
                         [{"role": "system", "content": system},
                          {"role": "user", "content": user}],
