@@ -16,7 +16,6 @@ from typing import Any
 
 import db
 import engines
-import gitutil
 import llm
 from common import (
     AI_ROOT,
@@ -47,8 +46,13 @@ def _gen_comment(o, model, base_url, system, usage=None) -> str | None:
     messages = [{"role": "system", "content": system},
                 {"role": "user", "content": o.text}]
     for attempt in (1, 2):
+        chunk_usage: dict = {}
         raw = llm.chat_once(base_url, model, messages,
-                            temperature=0.2, usage_out=usage)
+                            temperature=0.2, usage_out=chunk_usage)
+        
+        if usage is not None:
+            add_chunk_usage(usage, chunk_usage)
+
         comment = _extract_doxy(raw)
         if comment:
             return comment
@@ -217,13 +221,17 @@ def _insert_file_header(file: Path, comment: str) -> None:
     file.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _cleanup_module_branches(module: str, keep: str | None = None) -> int:
-    r = gitutil.git("for-each-ref", "--format=%(refname:short)",
-                    f"refs/heads/ai-doxy-{module}-d*", check=False)
+def _cleanup_module_branches(module: str, workdir: Path,
+                             keep: str | None = None) -> int:
+    r = subprocess.run(["git", "for-each-ref", "--format=%(refname:short)",
+                        f"refs/heads/ai-doxy-{module}-d*"],
+                       cwd=workdir, check=False,
+                       capture_output=True, text=True)
     n = 0
     for b in r.stdout.split():
         if b and b != keep:
-            gitutil.delete_branch(b, force=True)
+            subprocess.run(["git", "branch", "-D", b], cwd=workdir,
+                           check=False, capture_output=True, text=True)
             n += 1
     return n
 
@@ -307,12 +315,12 @@ def process(project: str, force: bool, model: str, base_url: str,
 
         # ── @file: один проход, ПОСЛЕ основного цикла ─────────────
         for f in files_need:
-            has_file = bool(re.search(r"@file\b|\\file\b",
+            _has_file = bool(re.search(r"@file\b|\\file\b",
                                       f.read_text(encoding="utf-8")))
             fc = _gen_file_comment(f, doxy_by_file.get(f, []),
                                    model, base_url, file_system, usage=usage)
             if fc:
-                _insert_file_header(f, fc, replace=has_file)
+                _insert_file_header(f, fc)
                 changed += 1
 
         changed += created + recreated
@@ -326,9 +334,10 @@ def process(project: str, force: bool, model: str, base_url: str,
             return
 
         branch = f"ai-doxy-{project}-d{runid}"
-        _git("checkout", "-b", branch)
-        _git("add", "-A")
-        _git("commit", "-m", f"doxy: generate Doxygen comments for {project}")
+        _git("checkout", "-b", branch, workdir=workdir)
+        _git("add", "-A", workdir=workdir)
+        _git("commit", "-m", f"doxy: generate Doxygen comments for {project}",
+             workdir=workdir)
         removed = _cleanup_module_branches(project, keep=branch)
         print(f"[doxy] {project}: {branch} (+{changed}), "
               f"removed {removed} old branch(es)", file=sys.stderr)
