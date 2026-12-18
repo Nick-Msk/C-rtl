@@ -42,14 +42,14 @@ CREATE TABLE IF NOT EXISTS actors (
 
 CREATE TABLE IF NOT EXISTS llmruns (
     runid           INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind            TEXT NOT NULL CHECK (kind IN ('check','fix')),
+    kind            TEXT NOT NULL CHECK (kind IN ('check', 'fix', 'doxy')),
     actor           TEXT REFERENCES actors(name),  -- NULL = check run, no actor
     url             TEXT NOT NULL,
     name            TEXT,
     start_time      TEXT NOT NULL,
     end_time        TEXT,
     status          TEXT NOT NULL DEFAULT 'running'
-                    CHECK (status IN ('running','ok','failed')),
+                    CHECK (status IN ('running', 'ok', 'failed')),
     in_tokens       INTEGER NOT NULL DEFAULT 0,
     out_tokens      INTEGER NOT NULL DEFAULT 0,
     requests        INTEGER NOT NULL DEFAULT 0,
@@ -436,5 +436,5 @@ CREATE TABLE IF NOT EXISTS ast_strategy_values (
     PRIMARY KEY (strategyname, paramname)
 );
 
-PRAGMA user_version = 21;
+PRAGMA user_version = 22;
 
