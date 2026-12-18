@@ -13,9 +13,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import db
 import engines
+import gitutil
 import llm
 from common import (
     AI_ROOT,
@@ -28,8 +30,7 @@ from common import (
 )
 from report import add_chunk_usage, fmt_dur, new_usage, usage_line
 
-_DOXY_BLOCK_RE = re.compile(r"/\*\*.*?\*/", re.DOTALL)
-
+_DOXY_BLOCK_RE = re.compile(r"/\*\*[!]?.*?\*/", re.DOTALL)   # /** и /*!
 
 def _load_prompt(lang: str) -> str:
     p = AI_ROOT / "prompts" / "doxy" / f"prompt.{lang}"
@@ -43,26 +44,41 @@ def _has_doxy(o) -> bool:
     return rc.startswith(("/**", "//!"))
 
 
-def _gen_comment(o, model: str, base_url: str, system: str,
-                 usage: dict | None = None) -> str | None:
+def _gen_comment(o, model, base_url, system, usage=None) -> str | None:
     messages = [{"role": "system", "content": system},
                 {"role": "user", "content": o.text}]
-    chunk_usage: dict = {}
-    t0 = time.perf_counter()
-    raw = llm.chat_once(base_url, model, messages,
-                        temperature=0.2, usage_out=chunk_usage)
-    dt = time.perf_counter() - t0
-    if usage is not None:
-        add_chunk_usage(usage, chunk_usage)
-        usage.setdefault("durs", []).append(dt)
+    for attempt in (1, 2):
+        raw = llm.chat_once(base_url, model, messages,
+                            temperature=0.2, usage_out=usage)
+        m = _extract_doxy(raw)
+        if m:
+            return m.group(0)
+        if attempt == 1:
+            # второй шанс с жёстким напоминанием формата
+            messages = messages + [
+                {"role": "assistant", "content": raw},
+                {"role": "user",
+                 "content": "Return ONLY one /** ... */ Doxygen block for this "
+                            "declaration. No prose, no code fence."}]
+            continue
+        print(f"[doxy]   WARN {o.cursor.spelling}: no /**…*/ in reply; "
+              f"raw head: {raw[:200]!r}", file=sys.stderr)
+    return None
+
+
+def _extract_doxy(raw: str) -> str | None:
     m = _DOXY_BLOCK_RE.search(raw)
-    return m.group(0) if m else None
+    if m:
+        return m.group(0)
+    lines = [ln for ln in raw.splitlines() if ln.strip().startswith("///")]
+    return "\n".join(lines) if lines else None
 
 
 def _comment_span_above(lines: list[str], decl: int) -> tuple[int, int] | None:
     """[cs, ce) всех комментариев, прилегающих к объявлению сверху.
     Потребляет и стек из нескольких блоков (старый+новый через пустую
     строку), останавливается на первой строке КОДА предыдущего объявления."""
+
     j, cs, ce = decl - 1, None, None
     while j >= 0:
         s = lines[j].strip()
@@ -75,6 +91,9 @@ def _comment_span_above(lines: list[str], decl: int) -> tuple[int, int] | None:
                 k -= 1
             if k < 0:
                 break
+            start = lines[k].strip()
+            if not start.startswith(("/**", "/*!")):
+                break                      # обычный комментарий — оставить
             ce = j + 1 if ce is None else ce
             cs = k
             j = k - 1
@@ -141,44 +160,72 @@ def _load_file_prompt(lang: str) -> str:
     return p.read_text(encoding="utf-8")
 
 
-def _gen_file_comment(file, doxy_list, model, base_url, system) -> str | None:
+def _gen_file_comment(file, 
+                      doxy_list, 
+                      model, 
+                      base_url, 
+                      system,
+                      usage=None) -> str | None:
     if not doxy_list:
         return None
     user = f"File: {file.name}\n\n" + "\n\n".join(doxy_list)
+    chunk_usage: dict = {}
     raw = llm.chat_once(base_url, model,
                         [{"role": "system", "content": system},
                          {"role": "user", "content": user}],
-                        temperature=0.2)
+                        temperature=0.2, usage_out=chunk_usage)
+    if usage is not None:
+        add_chunk_usage(usage, chunk_usage)
     m = _DOXY_BLOCK_RE.search(raw)
     return m.group(0) if m else None
 
 
-def _top_comment_span(lines: list[str]) -> tuple[int, int] | None:
-    i = 0
-    while i < len(lines) and not lines[i].strip():
+def _file_comment_span(lines: list[str]) -> tuple[int, int] | None:
+    i, n = 0, len(lines)
+    while i < n:
+        if lines[i].strip().startswith(("/**", "/*!")):
+            j = i
+            while j < n and not lines[j].strip().endswith("*/"):
+                j += 1
+            if j < n:
+                if re.search(r"@file\b|\\file\b", "\n".join(lines[i:j + 1])):
+                    return (i, j + 1)
+                i = j + 1
+                continue
         i += 1
-    if i >= len(lines) or not lines[i].strip().startswith("/*"):
-        return None
-    j = i
-    while j < len(lines) and not lines[j].strip().endswith("*/"):
-        j += 1
-    return (i, j + 1) if j < len(lines) else None
+    return None
 
 
-def _insert_file_header(file: Path, comment: str, replace: bool) -> None:
+def _insert_file_header(file: Path, comment: str) -> None:
     lines = file.read_text(encoding="utf-8").split("\n")
-    if replace:
-        span = _top_comment_span(lines)
-        if span:
-            cs, ce = span
-            lines[cs:ce] = comment.splitlines()
-            file.write_text("\n".join(lines), encoding="utf-8")
-            return
-    block = comment.splitlines()
-    if lines and lines[0].strip():
-        block += [""]
-    lines[0:0] = block
+    span = _file_comment_span(lines)
+    if span:
+        cs, ce = span
+        lines[cs:ce] = comment.splitlines()
+    else:
+        block = comment.splitlines()
+        if lines and lines[0].strip():
+            block += [""]
+        lines[0:0] = block
     file.write_text("\n".join(lines), encoding="utf-8")
+
+
+def _cleanup_module_branches(module: str, keep: str | None = None) -> int:
+    r = gitutil.git("for-each-ref", "--format=%(refname:short)",
+                    f"refs/heads/ai-doxy-{module}-d*", check=False)
+    n = 0
+    for b in r.stdout.split():
+        if b and b != keep:
+            gitutil.delete_branch(b, force=True)
+            n += 1
+    return n
+
+
+def _ensure_run(state, base_url, model) -> int:
+    if state["runid"] is None:
+        state["runid"] = db.llmrun_start(kind="doxy", url=base_url, name=model)
+        print(f"[doxy] runid={state['runid']}", file=sys.stderr)
+    return state["runid"]
 
 
 def print_stats(project: str, processed: int, created: int, recreated: int,
@@ -192,7 +239,7 @@ def print_stats(project: str, processed: int, created: int, recreated: int,
 
 
 def process(project: str, force: bool, model: str, base_url: str,
-            lang: str) -> None:
+            lang: str, state: dict) -> None:
     files = gather_files(ROOT / project)
     if not files:
         print(f"[doxy] {project}: no files", file=sys.stderr)
@@ -202,57 +249,66 @@ def process(project: str, force: bool, model: str, base_url: str,
                               runid=0, engine="ast_libclang")
     eng = engines.create(db.get_param("doxy", "engine", "ast_libclang"), rctx)
     system = _load_prompt(lang)
+    file_system = _load_file_prompt(lang)
     macro_min_lines = db.get_param("doxy", "macro_min_lines", 2)
-    changed = 0
-    processed = 0
-    created = 0
-    recreated = 0
-    usage = new_usage()
     workdir = eng.checkout
+    processed = created = recreated = changed = 0
+    usage = state["usage"]
     try:
-        try:
-            by_file, _failed, _paths = eng.objects(files)
-            doxy_by_file: dict[Path, list[str]] = {}
-            for f, objs in by_file.items():
-                for o in sorted(objs, key=lambda x: x.cursor.extent.start.line,
-                                reverse=True):
-                    if o.kind == "macro":
-                        e = o.cursor.extent
-                        if (e.end.line - e.start.line + 1) < macro_min_lines:
-                            continue
-                    processed += 1
-                    had = _has_doxy(o)
-                    if had and not force:
-                        doxy_by_file.setdefault(f, []).append(
-                            (o.cursor.raw_comment or "").strip())
-                        continue
-                    comment = _gen_comment(o, model, base_url, system, usage=usage)
-                    if not comment:
-                        print(f"[doxy]   skip {o.cursor.spelling}: "
-                              f"no comment produced", file=sys.stderr)
-                        continue
-                    _insert(f, o, comment)
-                    doxy_by_file.setdefault(f, []).append(comment)
-                    if had:
-                        recreated += 1
-                    else:
-                        created += 1
-                    print(f"[doxy]   {f.name}: {o.kind} {o.cursor.spelling} "
-                          f"{'regen' if had else 'new'}", file=sys.stderr)
-                file_system = _load_file_prompt(lang)
-                for f, doxy_list in doxy_by_file.items():
-                    has_file = bool(re.search(r"@file\b|\\file\b",
-                                            f.read_text(encoding="utf-8")))
-                    if has_file and not force:
-                        continue                      # не FORCE и уже есть — не трогаем
-                    fc = _gen_file_comment(f, doxy_list, model, base_url, file_system)
-                    if fc:
-                        _insert_file_header(f, fc, replace=has_file)
-                        changed += 1
-        finally:
-            eng.close()
+        by_file, _failed, _paths = eng.objects(files)
 
-        changed = created + recreated
+        # ── ПЛАН: что реально требует ЛЛМ ─────────────────────────
+        work: list[tuple[Path, Any]] = []
+        doxy_by_file: dict[Path, list[str]] = {}
+        for f, objs in by_file.items():
+            for o in sorted(objs, key=lambda x: x.cursor.extent.start.line,
+                            reverse=True):
+                if o.kind == "macro":
+                    e = o.cursor.extent
+                    if (e.end.line - e.start.line + 1) < macro_min_lines:
+                        continue
+                processed += 1
+                if _has_doxy(o) and not force:
+                    doxy_by_file.setdefault(f, []).append(
+                        (o.cursor.raw_comment or "").strip())
+                    continue
+                work.append((f, o))
+        files_need = [
+            f for f in by_file
+            if force or not re.search(r"@file\b|\\file\b",
+                                      f.read_text(encoding="utf-8"))]
+        if not work and not files_need:
+            print(f"[doxy] {project}: nothing to do", file=sys.stderr)
+            return                      # ЛЛМ не трогали, run не создаём
+
+        runid = _ensure_run(state, base_url, model)   # печатает runid один раз
+
+        # ── генерация объектных комментариев ──────────────────────
+        for f, o in work:
+            had = _has_doxy(o)
+            comment = _gen_comment(o, model, base_url, system, usage=usage)
+            if not comment:
+                print(f"[doxy]   skip {o.cursor.spelling}: no comment produced",
+                      file=sys.stderr)
+                continue
+            _insert(f, o, comment)
+            doxy_by_file.setdefault(f, []).append(comment)
+            created += not had
+            recreated += had
+            print(f"[doxy]   {f.name}: {o.kind} {o.cursor.spelling} "
+                  f"{'regen' if had else 'new'}", file=sys.stderr)
+
+        # ── @file: один проход, ПОСЛЕ основного цикла ─────────────
+        for f in files_need:
+            has_file = bool(re.search(r"@file\b|\\file\b",
+                                      f.read_text(encoding="utf-8")))
+            fc = _gen_file_comment(f, doxy_by_file.get(f, []),
+                                   model, base_url, file_system, usage=usage)
+            if fc:
+                _insert_file_header(f, fc, replace=has_file)
+                changed += 1
+
+        changed += created + recreated
         if changed == 0:
             print(f"[doxy] {project}: nothing to do", file=sys.stderr)
             return
@@ -262,17 +318,17 @@ def process(project: str, force: bool, model: str, base_url: str,
                   file=sys.stderr)
             return
 
-        branch = f"ai-doxy-{project}"
-        _git(workdir, "checkout", "-B", branch)
-        _git(workdir, "add", "-A")
-        _git(workdir, "commit", "-m", f"doxy: generate Doxygen comments for {project}")
-        _git(workdir, "checkout", "--detach")
-        print(f"[doxy] {project}: verified & committed {changed} comment(s) on {branch}",
-              file=sys.stderr)
+        branch = f"ai-doxy-{project}-d{runid}"
+        _git("checkout", "-b", branch)
+        _git("add", "-A")
+        _git("commit", "-m", f"doxy: generate Doxygen comments for {project}")
+        removed = _cleanup_module_branches(project, keep=branch)
+        print(f"[doxy] {project}: {branch} (+{changed}), "
+              f"removed {removed} old branch(es)", file=sys.stderr)
     finally:
+        eng.close()
         print_stats(project, processed, created, recreated, usage)
-
-
+        
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Generate Doxygen comments.")
@@ -281,7 +337,9 @@ def main() -> int:
                     help="regenerate ALL comments (default: only missing)")
     ap.add_argument("--model", default="")
     ap.add_argument("--base-url", default="")
-
+    ap.add_argument("--cleanup", action="store_true",
+                    help="delete ai-doxy-<module>-d* branches and exit")
+    
     ap.add_argument("--lang", default="")
     args = ap.parse_args()
 
@@ -292,17 +350,31 @@ def main() -> int:
     print(f"[doxy] endpoint={args.base_url} model={model} force={args.force}",
           file=sys.stderr)
 
-    lang = args.lang or str(db.get_param("check", "prompt_lang", "ru"))
+    
     projects = [p.name for p in discover_projects()]
     if args.project:
         if args.project not in projects:
             sys.exit(f"ERROR: unknown project '{args.project}'")
         projects = [args.project]
 
+    if args.cleanup:
+            for p in projects:
+                n = _cleanup_module_branches(p)
+                print(f"[doxy] {p}: removed {n} branch(es)", file=sys.stderr)
+            return 0
+    
+    lang = args.lang or str(db.get_param("check", "prompt_lang", "ru"))
+
     lock = acquire_lock()
     try:
+        state = {"runid": None, "usage": new_usage()}
         for p in projects:
-            process(p, args.force, model, args.base_url, lang)
+            process(p, args.force, model, args.base_url, lang, state)
+        if state["runid"] is not None:
+            db.llmrun_finish(state["runid"], status="ok",
+                            in_tokens=state["usage"]["prompt_tokens"],
+                            out_tokens=state["usage"]["completion_tokens"],
+                            requests=state["usage"]["requests"])
     finally:
         release_lock(lock)
     return 0

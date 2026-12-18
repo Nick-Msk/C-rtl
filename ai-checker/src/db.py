@@ -1311,7 +1311,7 @@ def llmrun_start(kind: str,
                  name: str = "",
                  actor: str | None = None) -> int:
     """Insert a new 'running' row, return runid."""
-    if kind not in ("check", "fix"):
+    if kind not in ("check", "fix", "doxy"):
         raise ValueError(f"unknown kind {kind!r}")
     with connect() as con:
         cur = con.execute(

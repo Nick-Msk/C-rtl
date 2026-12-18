@@ -299,7 +299,11 @@ ai-doxy-update-%:  ## generate Doxygen comments, one project
 	@$(AI_RUN) src/doxy.py --project $* $(if $(filter true,$(FORCE)),--force,) \
 		$(if $(MODEL),--model $(MODEL),) $(if $(DOXYLANG),--lang $(DOXYLANG),)
 
+ai-doxy-cleanup:  ## delete ai-doxy-<*>-d* branches
+	@$(AI_RUN) src/doxy.py --cleanup
 
+ai-doxy-cleanup-%:  ## delete ai-doxy-<module>-d* branches
+	@$(AI_RUN) src/doxy.py --project $* --cleanup
 
 install-completion:  ## install shell completion (auto-detects zsh/bash)
 	$(if $(SHELL_KIND),--shell=$(SHELL_KIND),)
