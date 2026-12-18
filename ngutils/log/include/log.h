@@ -100,6 +100,7 @@ typedef enum {
   , LOG_NONEWLINE			= 0x40	/**< Do not print trailing newline. */
 } LogAction;
 
+/** @brief Enumeration defining the available log message formatting styles. */
 typedef enum {
 	LOG_FORMAT_EMPTY		= 0			/**< Nothing — just the message. */
   , LOG_FORMAT_ALL						/**< File + func + line. */

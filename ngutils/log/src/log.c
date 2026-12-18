@@ -52,13 +52,18 @@ enum { LOG_TIME_SZ = 100 };
 
 /** Spaces added per indent level. */
 static			const int		OFFSET_INC			= 4;
+
+/** @brief Maximum offset value used for log-related calculations or limits. */
 static			const int		LOG_MAX_OFFSET		= 1024;
+
+/** @brief Maximum number of modules allowed in the system. */
 static 			const int 		LOG_MAXMODS 		= 4096;
 
 // ── File registry (prevents same-inode double-open across threads) ──────────
 
 #define LOG_MAX_REGISTRY 64
 
+/** @brief Tracks a single log file, recording its device, inode, file descriptor, and path for identification and lifecycle management. */
 typedef struct {
     dev_t   st_dev;
     ino_t   st_ino;
@@ -66,8 +71,13 @@ typedef struct {
     char    path[LOG_MAX_SZ];
 } LogFileEntry;
 
+/** @brief Global registry array storing log file entries. */
 static LogFileEntry       g_file_registry[LOG_MAX_REGISTRY];
+
+/** @brief Tracks the number of currently registered file objects. */
 static int                g_file_registry_count = 0;
+
+/** @brief Mutex protecting the file registry. */
 static pthread_mutex_t    g_file_registry_mtx = PTHREAD_MUTEX_INITIALIZER;
 
 /**
@@ -160,6 +170,7 @@ static			__thread LogFormat		g_format_schema		= LOG_FORMAT_ALL; // preambule for
  * Version
  * ───────────────────────────────────────────────────────────────────────── */
 
+/** @brief Array of historical version strings, with the current version (computed from macros) at index 0 and a NULL terminator. */
 static const char *const versions[] = {
 	LOG_VERSION,   /* current — always computed from macros */
 	"0.1.0",
@@ -182,6 +193,11 @@ const char *log_version(void) {
  */
 static __thread time_t g_cached_time = 0;
 
+/** @brief Returns the current local time as a static "HH:MM:SS" string, caching repeated calls within the same second.
+ *
+ * @return A pointer to a static buffer containing the formatted local time,
+ *         or "--:--:--" if the time could not be determined.
+ */
 static inline const char *
 print_time(void)
 {
