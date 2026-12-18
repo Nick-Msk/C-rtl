@@ -59,17 +59,56 @@ def _gen_comment(o, model: str, base_url: str, system: str,
     return m.group(0) if m else None
 
 
+def _comment_span_above(lines: list[str], decl: int) -> tuple[int, int] | None:
+    """[cs, ce) всех комментариев, прилегающих к объявлению сверху.
+    Потребляет и стек из нескольких блоков (старый+новый через пустую
+    строку), останавливается на первой строке КОДА предыдущего объявления."""
+    j, cs, ce = decl - 1, None, None
+    while j >= 0:
+        s = lines[j].strip()
+        if not s:
+            j -= 1
+            continue
+        if s.endswith("*/"):
+            k = j
+            while k >= 0 and not lines[k].strip().startswith("/*"):
+                k -= 1
+            if k < 0:
+                break
+            ce = j + 1 if ce is None else ce
+            cs = k
+            j = k - 1
+            continue
+        if s.startswith(("///", "//!")):
+            k = j
+            while k >= 0 and lines[k].strip().startswith(("///", "//!")):
+                k -= 1
+            ce = j + 1 if ce is None else ce
+            cs = k + 1
+            j = k
+            continue
+        break
+    return (cs, ce) if cs is not None else None
+
+
 def _insert(file: Path, o, comment: str) -> None:
-    lines = file.read_text(encoding="utf-8").splitlines()
-    idx = o.cursor.extent.start.line - 1
-    if idx < 0 or idx >= len(lines):
+    lines = file.read_text(encoding="utf-8").split("\n")
+    decl = o.cursor.extent.start.line - 1
+    if decl < 0 or decl >= len(lines):
         return
-    indent = " " * (len(lines[idx]) - len(lines[idx].lstrip()))
+    indent = " " * (len(lines[decl]) - len(lines[decl].lstrip()))
     block = [indent + ln for ln in comment.splitlines()]
-    if idx > 0 and lines[idx - 1].strip():      # не прилеплять к предыдущему
-        block = [""] + block
-    lines[idx:idx] = block
-    file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    span = _comment_span_above(lines, decl)
+    if span:
+        cs, ce = span
+        lines[cs:ce] = block          # ЗАМЕНА старого(их) блока
+        pos = cs
+    else:
+        pos = decl
+        lines[pos:pos] = block
+    if pos > 0 and lines[pos - 1].strip():
+        lines[pos:pos] = [""]         # пустая строка ДО комментария
+    file.write_text("\n".join(lines), encoding="utf-8")
 
 
 def _verify(project: str, workdir: Path) -> bool:
@@ -114,13 +153,32 @@ def _gen_file_comment(file, doxy_list, model, base_url, system) -> str | None:
     return m.group(0) if m else None
 
 
-def _insert_file_header(file: Path, comment: str) -> None:
-    lines = file.read_text(encoding="utf-8").splitlines()
+def _top_comment_span(lines: list[str]) -> tuple[int, int] | None:
+    i = 0
+    while i < len(lines) and not lines[i].strip():
+        i += 1
+    if i >= len(lines) or not lines[i].strip().startswith("/*"):
+        return None
+    j = i
+    while j < len(lines) and not lines[j].strip().endswith("*/"):
+        j += 1
+    return (i, j + 1) if j < len(lines) else None
+
+
+def _insert_file_header(file: Path, comment: str, replace: bool) -> None:
+    lines = file.read_text(encoding="utf-8").split("\n")
+    if replace:
+        span = _top_comment_span(lines)
+        if span:
+            cs, ce = span
+            lines[cs:ce] = comment.splitlines()
+            file.write_text("\n".join(lines), encoding="utf-8")
+            return
     block = comment.splitlines()
     if lines and lines[0].strip():
-        block = block + [""]              # пустая строка после блока
+        block += [""]
     lines[0:0] = block
-    file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    file.write_text("\n".join(lines), encoding="utf-8")
 
 
 def print_stats(project: str, processed: int, created: int, recreated: int,
@@ -181,14 +239,16 @@ def process(project: str, force: bool, model: str, base_url: str,
                         created += 1
                     print(f"[doxy]   {f.name}: {o.kind} {o.cursor.spelling} "
                           f"{'regen' if had else 'new'}", file=sys.stderr)
-            file_system = _load_file_prompt(lang)
-            for f, doxy_list in doxy_by_file.items():
-                if re.search(r"@file\b|\\file\b", f.read_text(encoding="utf-8")):
-                    continue                      # уже есть @file — не трогаем
-                fc = _gen_file_comment(f, doxy_list, model, base_url, file_system)
-                if fc:
-                    _insert_file_header(f, fc)
-                    changed += 1
+                file_system = _load_file_prompt(lang)
+                for f, doxy_list in doxy_by_file.items():
+                    has_file = bool(re.search(r"@file\b|\\file\b",
+                                            f.read_text(encoding="utf-8")))
+                    if has_file and not force:
+                        continue                      # не FORCE и уже есть — не трогаем
+                    fc = _gen_file_comment(f, doxy_list, model, base_url, file_system)
+                    if fc:
+                        _insert_file_header(f, fc, replace=has_file)
+                        changed += 1
         finally:
             eng.close()
 
