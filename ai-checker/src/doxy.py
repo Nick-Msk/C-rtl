@@ -1,0 +1,168 @@
+"""Doxygen comment generator. Reuses ast_libclang parsing.
+
+FORCE=false  add only MISSING Doxygen comments
+FORCE=true   regenerate ALL comments
+Afterwards runs the check target from params:doxy.verify_targets
+(default test-<project>).
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import db
+import engines
+import llm
+from common import (
+    AI_ROOT,
+    OUT_ROOT,
+    ROOT,
+    acquire_lock,
+    discover_projects,
+    gather_files,
+    release_lock,
+)
+
+_DOXY_BLOCK_RE = re.compile(r"/\*\*.*?\*/", re.DOTALL)
+
+
+def _load_prompt(lang: str) -> str:
+    p = AI_ROOT / "prompts" / "doxy" / f"prompt.{lang}"
+    if not p.is_file():
+        sys.exit(f"ERROR: doxy prompt missing: {p}")
+    return p.read_text(encoding="utf-8")
+
+
+def _has_doxy(o) -> bool:
+    rc = (o.cursor.raw_comment or "").lstrip()
+    return rc.startswith(("/**", "//!"))
+
+
+def _gen_comment(o, model: str, base_url: str, system: str) -> str | None:
+    messages = [{"role": "system", "content": system},
+                {"role": "user", "content": o.text}]
+    raw = llm.chat_once(base_url, model, messages, temperature=0.2)
+    m = _DOXY_BLOCK_RE.search(raw)
+    return m.group(0) if m else None
+
+
+def _insert(file: Path, o, comment: str) -> None:
+    lines = file.read_text(encoding="utf-8").splitlines()
+    idx = o.cursor.extent.start.line - 1
+    if idx < 0 or idx >= len(lines):
+        return
+    indent = " " * (len(lines[idx]) - len(lines[idx].lstrip()))
+    block = [indent + ln for ln in comment.splitlines()]
+    lines[idx:idx] = block
+    file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _verify(project: str) -> bool:
+    targets = [t.strip().replace("{project}", project)
+               for t in str(db.get_param("doxy", "verify_targets",
+                                         "test-{project}")).split(",")
+               if t.strip()]
+    for t in targets:
+        r = subprocess.run(["make", t], 
+                           cwd=ROOT, 
+                           check=False,
+                           capture_output=True, 
+                           text=True)
+        if r.returncode != 0:
+            print(f"[doxy] VERIFY FAILED: make {t}\n"
+                  f"{r.stdout[-2000:]}\n{r.stderr[-1000:]}", file=sys.stderr)
+            return False
+    return True
+
+
+def _git(*args) -> None:
+    subprocess.run(["git", *args], cwd=ROOT, check=True,
+                   capture_output=True, text=True)
+
+
+def process(project: str, force: bool, model: str, base_url: str,
+            lang: str) -> None:
+    files = gather_files(ROOT / project)
+    if not files:
+        print(f"[doxy] {project}: no files", file=sys.stderr)
+        return
+    rctx = engines.RunContext(project=project, lang=lang, root=ROOT,
+                              out_root=OUT_ROOT, budget=0, tag_chars=0,
+                              runid=0, engine="ast_libclang")
+    eng = engines.create("ast_libclang", rctx)
+    system = _load_prompt(lang)
+    changed = 0
+    try:
+        by_file, _failed, _paths = eng.objects(files)
+        for f, objs in by_file.items():
+            for o in sorted(objs, key=lambda x: x.cursor.extent.start.line,
+                            reverse=True):
+                if _has_doxy(o) and not force:
+                    continue
+                comment = _gen_comment(o, model, base_url, system)
+                if not comment:
+                    print(f"[doxy]   skip {o.cursor.spelling}: "
+                          f"no comment produced", file=sys.stderr)
+                    continue
+                _insert(f, o, comment)
+                changed += 1
+                print(f"[doxy]   {f.name}: {o.kind} {o.cursor.spelling} "
+                      f"{'regen' if force else 'new'}", file=sys.stderr)
+    finally:
+        eng.close()
+
+    if changed == 0:
+        print(f"[doxy] {project}: nothing to do", file=sys.stderr)
+        return
+
+    branch = f"ai-doxy-{project}"
+    _git("checkout", "-b", branch)
+    _git("add", "-A")
+    _git("commit", "-m", f"doxy: generate Doxygen comments for {project}")
+    print(f"[doxy] {project}: committed {changed} comment(s) on {branch}",
+          file=sys.stderr)
+
+    if _verify(project):
+        print(f"[doxy] {project}: verify OK", file=sys.stderr)
+    else:
+        print(f"[doxy] {project}: verify FAILED — inspect {branch}",
+              file=sys.stderr)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Generate Doxygen comments.")
+    ap.add_argument("--project")
+    ap.add_argument("--force", action="store_true",
+                    help="regenerate ALL comments (default: only missing)")
+    ap.add_argument("--model", default="")
+    ap.add_argument("--base-url", default="")
+    args = ap.parse_args()
+
+    db.seed_defaults()
+    lang = str(db.get_param("check", "prompt_lang", "ru"))
+    args.base_url = llm.resolve_url(args.base_url)
+    llm.check_health(args.base_url)
+    model = llm.resolve_model(args.base_url, args.model)
+    print(f"[doxy] endpoint={args.base_url} model={model} force={args.force}",
+          file=sys.stderr)
+
+    projects = [p.name for p in discover_projects()]
+    if args.project:
+        if args.project not in projects:
+            sys.exit(f"ERROR: unknown project '{args.project}'")
+        projects = [args.project]
+
+    lock = acquire_lock()
+    try:
+        for p in projects:
+            process(p, args.force, model, args.base_url, lang)
+    finally:
+        release_lock(lock)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

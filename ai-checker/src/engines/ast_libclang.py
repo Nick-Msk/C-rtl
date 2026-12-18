@@ -748,11 +748,20 @@ class Engine:
                          files=(o.file,), context=context, payload=block,
                          raw_name=stem)
 
-    # ── orchestrator ────────────────────────────────────────────────
-    def units(self, files: list[Path]) -> list[base.Unit]:
+    def objects(self, files: list[Path]
+                ) -> tuple[dict[Path, list[_Obj]], list[Path], list[Path]]:
+        """Parse and return (objects_by_file, failed, selected_paths).
+        Shared by units() (review) and the doxy generator, so the
+        parse pipeline lives in ONE place."""
         paths = self._select(files)
         by_file, failed = self._parse_sources(paths, self._flags())
         by_file = {f: o for f, o in by_file.items() if f in set(paths)}
+        return by_file, failed, paths
+
+    # ── orchestrator ────────────────────────────────────────────────
+    def units(self, files: list[Path]) -> list[base.Unit]:
+        
+        by_file, failed, paths = self.objects(files)
         hint = base.suppression_hint(self.ctx.project,
                                      enabled=self.ctx.carry_hint,
                                      lang=self.ctx.lang)

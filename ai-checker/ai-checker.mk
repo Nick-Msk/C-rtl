@@ -289,6 +289,14 @@ ai-ast-init:   ## capture compile flags from a build command (AST_CMD="make test
 ai-ast-show:   ## show captured per-project AST params (MODULE=".")
 	@$(AI_RUN) src/astcfg.py show $(if $(MODULE),--module $(MODULE),)
 
+ai-doxy-update:  ## generate Doxygen comments, all projects (FORCE=true regenerates)
+	@$(AI_RUN) src/doxy.py $(if $(filter true,$(FORCE)),--force,) \
+		$(if $(MODEL),--model $(MODEL),)
+
+ai-doxy-update-%:  ## generate Doxygen comments, one project
+	@$(AI_RUN) src/doxy.py --project $* $(if $(filter true,$(FORCE)),--force,) \
+		$(if $(MODEL),--model $(MODEL),)
+
 install-completion:  ## install shell completion (auto-detects zsh/bash)
 	$(if $(SHELL_KIND),--shell=$(SHELL_KIND),)
 	@bash scripts/install-completion.sh

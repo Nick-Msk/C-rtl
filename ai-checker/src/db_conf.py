@@ -120,6 +120,7 @@ DEFAULTS: dict[tuple[str, str], int | float | bool | str] = {
     ("ast", "branch")               : "",     # empty = defined from origin/HEAD
     ("ast", "libclang")             : "/opt/homebrew/opt/llvm/lib/libclang.dylib",   # empty  = bundled pip wheel; otherwise dylib path
     ("ast", "logging")              : "1",   # verbose per-function/per-emit lines
+    ("doxy", "verify_targets")      : "test-{project}",
 }
 
 MODULES: dict[str, str] = {
@@ -132,7 +133,8 @@ MODULES: dict[str, str] = {
     "track"     : "Tracker related params",
     "stats"     : "Common statistics info",
     "test"      : "Self-test machine: isolation paths (templates, {run} substituted)",
-    "ast"       : "AST-tree parser"
+    "ast"       : "AST-tree parser",
+    "doxy"      : "Automatic doxygen generator"
 }
 
 # ─── Statuses ────────────────────────────────────────────────────────
