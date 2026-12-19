@@ -4,9 +4,14 @@ beyond standard library. db.py imports these and provides the logic.
 """
 
 # ─── Schema ──────────────────────────────────────────────────────────
+import re
+
 SCHEMA_VERSION = 23
 TABLE_LOCAL_BASE = 1000
 CONFIG_TABLES = ("statuses", "params", "transition_status")
+
+_CODE_SPAN_RE = re.compile(r"`([^`]+)`")
+_IDENT_RE = re.compile(r"[A-Za-z_]\w*")
 
 # ─── SQL fragments ───────────────────────────────────────────────────
 _RESOLVED_SQL = "status IN (SELECT name FROM statuses WHERE resolved = 1)"
