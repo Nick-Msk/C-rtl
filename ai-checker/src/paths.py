@@ -1,7 +1,10 @@
-"""Единственный источник правды о путях. Соглашение: global_* не зависит
-от проекта; прочее выводится из name (+ module/engine/runid).
-Не импортирует common/db: лежит ниже их в графе зависимостей.
-Путей в БД больше нет — всё выводимо отсюда."""
+"""Единственный источник правды о путях ai-checker.
+
+Соглашение: global_* — инфраструктура, от проекта не зависит;
+прочее — проектное, выводится из name (+ module/engine/runid).
+Модуль не импортирует common/db: он ниже их в графе зависимостей.
+Арифметики путей снаружи быть не должно — ни RUNS / "lock.current."+name,
+ни OUT_ROOT / project / engine."""
 from __future__ import annotations
 
 import sys
@@ -10,77 +13,88 @@ from datetime import datetime
 from pathlib import Path
 from typing import ClassVar
 
-AI_ROOT = Path(__file__).resolve().parent.parent
-RUNS = AI_ROOT / "runsdata"
-MERGE = AI_ROOT / "mergearea"
-_LOCK, _LOCK_CUR = "lock.", "lock.current."
-
 
 @dataclass(frozen=True)
 class ProjectPaths:
-    name: str                  # 'ngutils'
-    targetrepo_path: Path      # 1.
+    name: str                  # 'ngutils' — имя репозитория
+    targetrepo_path: Path      # 1. код на ФС, может лежать вне home
 
-    global_initdb_path:      ClassVar[Path] = RUNS / "check.db"
-    global_migration_path:   ClassVar[Path] = AI_ROOT / "migration"
-    global_prompt_path:      ClassVar[Path] = AI_ROOT / "prompts"
-    global_test_path:        ClassVar[Path] = AI_ROOT / "tests"
-    global_reports_root:     ClassVar[Path] = AI_ROOT / "reports"
-    global_mergearea_root:   ClassVar[Path] = MERGE
-    global_astcheckout_root: ClassVar[Path] = MERGE / "ast-checkout"
+    # ── global: инфраструктура инструмента ──────────────────────
+    global_home_path:           ClassVar[Path] = _find_home()
+    global_runs_path:           ClassVar[Path] = global_home_path / "runsdata"
+    global_reports_root:        ClassVar[Path] = global_home_path / "reports"
+    global_mergearea_root:      ClassVar[Path] = global_home_path / "mergearea"
+    global_astcheckout_root:    ClassVar[Path] = global_mergearea_root / "ast-checkout"
+    global_migration_path:      ClassVar[Path] = global_home_path / "migration"
+    global_prompt_path:         ClassVar[Path] = global_home_path / "prompts"
+    global_test_path:           ClassVar[Path] = global_home_path / "tests"
+    global_initdb_path:         ClassVar[Path] = global_runs_path / "check.db"
+    global_db_backup_root:      ClassVar[Path] = global_runs_path / "check_db_bkps"
+    global_lock_prefix:         ClassVar[str] = "lock."
+    global_lock_current_prefix: ClassVar[str] = "lock.current."
 
+    # 0. lock
     @property
     def lockfile_path(self) -> Path:
-        return RUNS / f"{_LOCK}{self.name}"
+        return self.global_runs_path / f"{self.global_lock_prefix}{self.name}"
 
     @property
     def current_lockfile_path(self) -> Path:
-        return RUNS / f"{_LOCK_CUR}{self.name}"
+        return (self.global_runs_path
+                / f"{self.global_lock_current_prefix}{self.name}")
 
+    # 2. рабочая область результата
     @property
-    def report_path(self) -> Path:                      # 2
+    def report_path(self) -> Path:
         return self.global_reports_root / self.name
 
+    # 3. БД проекта + бэкапы
     @property
-    def db_path(self) -> Path:                          # 3
-        return RUNS / f"check-{self.name}.db"
+    def db_path(self) -> Path:
+        return self.global_runs_path / f"check-{self.name}.db"
 
     @property
-    def backup_path(self) -> Path:                      # 3.1
-        return RUNS / "check_db_bkps" / self.name
+    def backup_path(self) -> Path:
+        return self.global_db_backup_root / self.name
+
+    # 4/6. всё гитовое — в mergearea
+    @property
+    def mergearea_path(self) -> Path:
+        return self.global_mergearea_root / self.name
 
     @property
-    def mergearea_path(self) -> Path:                   # 6
-        return MERGE / self.name
-
-    @property
-    def astcheckout_path(self) -> Path:                 # 4
+    def astcheckout_path(self) -> Path:
         return self.global_astcheckout_root / self.name
 
-    def baseline_container(self, runid: int) -> Path:
+    def baseline_container(self, runid: int | str) -> Path:
         return self.mergearea_path / str(runid)
 
+    # 5.1
     @property
-    def migration_backup_path(self) -> Path:            # 5.1
+    def migration_backup_path(self) -> Path:
         return self.global_migration_path / "backups" / self.name
 
-    def engine_path(self, module: str, engine: str) -> Path:        # 9
+    # 9. движок
+    def engine_path(self, module: str, engine: str) -> Path:
         return self.report_path / module / engine
 
-    def engine_graph_path(self, module: str, engine: str, runid: int) -> Path:
+    def engine_graph_path(self, module: str, engine: str,
+                          runid: int | str) -> Path:
         return self.engine_path(module, engine) / "graphs" / str(runid)
 
-    def engine_raw_path(self, module: str, engine: str, runid: int) -> Path:
+    def engine_raw_path(self, module: str, engine: str,
+                        runid: int | str) -> Path:
         return self.engine_path(module, engine) / "rawdata" / str(runid)
 
     def engine_hist_path(self, module: str, engine: str) -> Path:
         return self.engine_path(module, engine) / "hist"
 
+    # 10. fix — пока проектный, разбивка по движкам позже
     @property
-    def fix_path(self) -> Path:                         # 10 (пока проектный)
+    def fix_path(self) -> Path:
         return self.report_path / "fix"
 
-    # ── отчёт: имя детерминировано, путь выводим без БД ────────
+    # отчёт: имя детерминировано, путь выводим без БД
     def report_file(self, module: str, engine: str, runid: int,
                     started: datetime) -> Path:
         ts = started.strftime("%Y-%m-%d_%H-%M-%S")
@@ -101,10 +115,52 @@ class ProjectPaths:
                   self.global_astcheckout_root):
             d.mkdir(parents=True, exist_ok=True)
 
+    # ── отладка: полная карта путей ─────────────────────────────
+    def selfprint(self, out=sys.stdout, *, module: str = "{module}",
+                  engine: str = "{engine}", runid: str = "{runid}") -> None:
+        """Печатает ВСЕ пути. Раз ничего вне класса путей не считает,
+        это исчерпывающая карта. Флаг существования сразу показывает
+        отсутствующий каталог. Без module/engine — шаблоны."""
+        rows: list[tuple[str, Path]] = [
+            ("global_home_path",           self.global_home_path),
+            ("global_runs_path",           self.global_runs_path),
+            ("global_reports_root",        self.global_reports_root),
+            ("global_mergearea_root",      self.global_mergearea_root),
+            ("global_astcheckout_root",    self.global_astcheckout_root),
+            ("global_migration_path",      self.global_migration_path),
+            ("global_prompt_path",         self.global_prompt_path),
+            ("global_test_path",           self.global_test_path),
+            ("global_initdb_path",         self.global_initdb_path),
+            ("global_db_backup_root",      self.global_db_backup_root),
+            ("lockfile_path",              self.lockfile_path),
+            ("current_lockfile_path",      self.current_lockfile_path),
+            ("targetrepo_path",            self.targetrepo_path),
+            ("report_path",                self.report_path),
+            ("db_path",                    self.db_path),
+            ("backup_path",                self.backup_path),
+            ("mergearea_path",             self.mergearea_path),
+            ("astcheckout_path",           self.astcheckout_path),
+            ("migration_backup_path",      self.migration_backup_path),
+            ("fix_path",                   self.fix_path),
+            ("engine_path",                self.engine_path(module, engine)),
+            ("engine_graph_path",
+             self.engine_graph_path(module, engine, runid)),
+            ("engine_raw_path",
+             self.engine_raw_path(module, engine, runid)),
+            ("engine_hist_path",           self.engine_hist_path(module, engine)),
+            ("baseline_container",         self.baseline_container(runid)),
+        ]
+        w = max(len(k) for k, _ in rows)
+        print(f"project: {self.name}", file=out)
+        for k, p in rows:
+            print(f"  {k:<{w}}  {'ok' if p.exists() else '--'}  {p}", file=out)
+
+    # ── конструирование ─────────────────────────────────────────
     @classmethod
-    def from_lock(cls, lock: Path) -> "ProjectPaths":
-        n = lock.name
-        name = n[len(_LOCK_CUR):] if n.startswith(_LOCK_CUR) else n[len(_LOCK):]
+    def from_lock(cls, lock: Path) -> ProjectPaths:
+        n, cur = lock.name, cls.global_lock_current_prefix
+        name = (n[len(cur):] if n.startswith(cur)
+                else n[len(cls.global_lock_prefix):])
         raw = lock.read_text(encoding="utf-8").strip()
         p = Path(raw)
         if not p.is_absolute() or not p.is_dir():
@@ -112,20 +168,20 @@ class ProjectPaths:
         return cls(name=name, targetrepo_path=p.resolve())
 
     @classmethod
-    def all(cls) -> list["ProjectPaths"]:
+    def all(cls) -> list[ProjectPaths]:
         seen: dict[str, ProjectPaths] = {}
-        for lf in sorted(RUNS.glob(f"{_LOCK}*")):
+        for lf in sorted(cls.global_runs_path.glob(f"{cls.global_lock_prefix}*")):
             if lf.is_file():
                 pp = cls.from_lock(lf)
                 seen.setdefault(pp.name, pp)
         return list(seen.values())
 
     @classmethod
-    def current(cls) -> "ProjectPaths":
+    def current(cls) -> ProjectPaths:
         cur = [p for p in cls.all() if p.current_lockfile_path.exists()]
         if len(cur) != 1:
-            sys.exit("ERROR: expected exactly one lock.current.*; "
-                     f"found {len(cur)} — make ai-proj-use PROJNAME=<proj>")
+            sys.exit(f"ERROR: expected exactly one current project, found "
+                     f"{len(cur)}; make ai-proj-use PROJNAME=<proj>")
         return cur[0]
 
     @classmethod
