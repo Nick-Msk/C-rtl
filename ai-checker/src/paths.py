@@ -14,6 +14,17 @@ from pathlib import Path
 from typing import ClassVar
 
 
+def _find_home() -> Path:
+    """Корень ai-checker = ближайший предок с маркерами инструмента.
+    НЕ фиксированное число .parent: файл может переехать, ai-checker
+    станет отдельной репой — глубина не должна иметь значения."""
+    markers = ("ai-checker.mk", "config/check.sql")
+    for p in Path(__file__).resolve().parents:
+        if all((p / m).exists() for m in markers):
+            return p
+    sys.exit(f"ERROR: ai-checker home not found above {__file__}; "
+             f"need an ancestor with {' + '.join(markers)}")
+
 @dataclass(frozen=True)
 class ProjectPaths:
     name: str                  # 'ngutils' — имя репозитория
