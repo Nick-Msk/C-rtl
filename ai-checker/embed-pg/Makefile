@@ -36,7 +36,7 @@ db-install:  ## clone, build, run make check, install minimal dist/, remove tmp/
 	@cd "$(PG_TMP)/src" && meson setup "$(PG_TMP)/build" \
 		--prefix="$(PG_PREFIX)" \
 		-Dicu=disabled \
-		-Dreadline=disabled \
+		-Dreadline=enabled \
 		-Dzlib=disabled \
 		-Dldap=disabled \
 		-Dpam=disabled \
