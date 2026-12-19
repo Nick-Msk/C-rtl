@@ -5,6 +5,7 @@ description = "AI code review for ngutils via LM Studio (OpenAI-compatible API)"
 requires-python = ">=3.10"
 dependencies = [
     "libclang>=18.1.1",
+    "psycopg>=3.3.10",
     "requests>=2.31",
 ]
 
