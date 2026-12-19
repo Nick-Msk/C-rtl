@@ -19,9 +19,9 @@ from pathlib import Path
 
 import db
 from common import OUT_ROOT, ROOT, rel_display
+from paths import ProjectPaths
 
-MERGE_AREA = Path(os.environ.get("AI_CHECKER_MERGEAREA")
-                  or (OUT_ROOT.parent / "mergearea"))
+MERGE_AREA = ProjectPaths.global_mergearea_path
 
 FIX_LOG_SUBDIR = Path("logs") / "result"
 
@@ -69,8 +69,8 @@ def quarantine_fix_worktree(wt: Path, branch: str, sha: str) -> Path:
 def baseline_branch_name(project: str, runid: int) -> str:
     return f"ai-baseline/{project}-c{runid}"      # НЕ 'ai-checker-...'
 
-def mergearea_path(project: str, runid: int) -> Path:
-    return MERGE_AREA / f"{project}-{runid}"
+def mergearea_path(module: str, runid: int) -> Path:
+    return ProjectPaths.baseline_container(module, runid)
 
 def git_in(cwd: Path, *args: str, input: str | None = None,
            check: bool = True) -> subprocess.CompletedProcess:
@@ -98,11 +98,9 @@ def head_sha() -> str:
     return r.stdout.strip()
 
 
-
-
 def fix_logs_dir(project: str) -> Path:
     """Surviving logs live on the tool side, next to the reports."""
-    return OUT_ROOT / project / "fix-logs"
+    return ProjectPaths.fix_logs_path
 
 
 def parse_fix_worktree(wt: Path) -> tuple[str, int, int, int] | None:
@@ -607,9 +605,9 @@ def cleanup_project_baselines(project: str, keep_runid: int) -> None:
                 git("branch", "-D", br, check=False)
 
     # На случай осиротевших папок в mergearea/<project>-<N> без ветки
-    if MERGE_AREA.is_dir():
+    if ProjectPaths.mergearea_path.is_dir():
         dir_prefix = f"{project}-"
-        for p in MERGE_AREA.iterdir():
+        for p in ProjectPaths.mergearea_path.iterdir():
             if not p.is_dir() or not p.name.startswith(dir_prefix):
                 continue
             tail = p.name[len(dir_prefix):]
@@ -619,25 +617,25 @@ def cleanup_project_baselines(project: str, keep_runid: int) -> None:
                     shutil.rmtree(p, ignore_errors=True)
         git("worktree", "prune", check=False)
 
-def project_worktree_dirs(project: str) -> list[Path]:
+def project_worktree_dirs(module: str) -> list[Path]:
     """mergearea/<project>-<runid> containers of this project."""
-    if not MERGE_AREA.is_dir():
+    if not ProjectPaths.mergearea_path.is_dir():
         return []
-    prefix = f"{project}-"
-    return [p for p in sorted(MERGE_AREA.iterdir())
+    prefix = f"{module}-" 
+    return [p for p in sorted( ProjectPaths.mergearea_path.iterdir())
             if p.is_dir() and p.name.startswith(prefix)
             and p.name[len(prefix):].isdigit()]
 
 
-def project_branches(project: str) -> tuple[list[str], list[str]]:
+def project_branches(module: str) -> tuple[list[str], list[str]]:
     """(fix branches, baseline branches) of one project."""
     r = git("for-each-ref", "--format=%(refname:short)",
             "refs/heads/", check=False)
     if r.returncode != 0:
         return [], []
     names = [b.strip() for b in r.stdout.splitlines() if b.strip()]
-    return ([b for b in names if b.startswith(f"ai-checker-{project}-")],
-            [b for b in names if b.startswith(f"ai-baseline/{project}-c")])
+    return ([b for b in names if b.startswith(f"ai-checker-{module}-")],
+            [b for b in names if b.startswith(f"ai-baseline/{module}-c")])
 
 
 def clean_project(project: str, *, dry_run: bool = False) -> dict:
@@ -884,8 +882,7 @@ def merge_info(fix_commit: str, ref: str) -> tuple[str, str]:
 def ast_checkout_path(projname: str) -> Path:
     """runsdata/ast-checkout/<projname>/ — имя РЕПОЗИТОРИЯ (ngutils),
     не модуля (checker): модуль лежит внутри как подкаталог."""
-    from common import AI_ROOT
-    return AI_ROOT / "runsdata" / "ast-checkout" / projname
+    return ProjectPaths.by_name(projname).astcheckout_path
 
 
 
@@ -982,20 +979,6 @@ def remove_ast_checkout(orig_root: Path, projname: str) -> None:
         shutil.rmtree(checkout, ignore_errors=True)
 
 
-def get_checkout_path(module: str) -> Path:
-    """Вычислить путь к checkout для модуля без создания движка.
-    Ищет репозиторий, содержащий этот модуль, и возвращает корень checkout."""
-    paths = db.get_project_paths()
-    for p in paths:
-        repo_root = Path(p)
-        if (repo_root / module).is_dir():
-            projname = db.projpath_name_for(repo_root)
-            return ast_checkout_path(projname)
-    # Fallback: использовать ROOT
-    projname = db.projpath_name_for(ROOT)
-    return ast_checkout_path(projname)
-
-
 def cleanup_doxy_branches(projname: str, module: str, keep: str | None = None) -> int:
     """Delete old ai-doxy-<module>-d* branches in the AST checkout.
     Works in runsdata/ast-checkout/<projname>/, NOT in ROOT.
@@ -1004,7 +987,7 @@ def cleanup_doxy_branches(projname: str, module: str, keep: str | None = None) -
     module: module name for the branch prefix (e.g. 'checker', 'common')
     keep: branch to preserve (typically the just-created one)
     """
-    checkout = ast_checkout_path(projname)
+    checkout = ProjectPaths.by_name(projname).astcheckout_path
     if not _is_git_repo(checkout):
         return 0
     prefix = f"ai-doxy-{module}-d"

@@ -77,9 +77,6 @@ class ProjectPaths:
     def astcheckout_path(self) -> Path:
         return self.global_astcheckout_root / self.name
 
-    def baseline_container(self, runid: int | str) -> Path:
-        return self.mergearea_path / str(runid)
-
     # 5.1
     @property
     def migration_backup_path(self) -> Path:
@@ -202,4 +199,44 @@ class ProjectPaths:
                 return pp
         sys.exit(f"ERROR: project {name!r} not attached; "
                  f"make ai-global-attach PROJPATH=<dir> PROJNAME={name}")
-        
+
+    MODULE_ROOT: ClassVar[str] = "." # type: ignore
+    global_lock_path: ClassVar[Path] = global_runs_path / "ai-checker.lock" # type: ignore
+
+    def module_root(self, module: str) -> Path:
+        """Код модуля в ЦЕЛЕВОМ репозитории."""
+        return (self.targetrepo_path if module == self.MODULE_ROOT
+                else self.targetrepo_path / module)
+
+    def module_root_rel(self, relpath: str) -> Path:
+        """То же по projmodules.relativepath (он может отличаться от name)."""
+        return (self.targetrepo_path if relpath == self.MODULE_ROOT
+                else self.targetrepo_path / relpath)
+
+    def checkout_module_root(self, module: str) -> Path:
+        return (self.astcheckout_path if module == self.MODULE_ROOT
+                else self.astcheckout_path / module)
+
+    def baseline_container(self, module: str, runid: int | str) -> Path:
+        return self.mergearea_path / f"{module}-{runid}"
+
+    @property
+    def fix_logs_path(self) -> Path:
+        return self.fix_path / "logs"
+
+    @classmethod
+    def name_from_lock(cls, lock: Path) -> str:
+        """Чистый разбор имени, без I/O — общий для common и from_lock."""
+        n = lock.name
+        return (n[len(cls.global_lock_current_prefix):]
+                if n.startswith(cls.global_lock_current_prefix)
+                else n[len(cls.global_lock_prefix):])
+
+    @classmethod
+    def current_or_none(cls) -> ProjectPaths | None:
+        cur = [p for p in cls.all() if p.current_lockfile_path.exists()]
+        if len(cur) > 1:
+            sys.exit("ERROR: several current locks: "
+                     + ", ".join(p.name for p in cur))
+        return cur[0] if cur else None
+    

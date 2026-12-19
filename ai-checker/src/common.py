@@ -11,32 +11,37 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
+from paths import ProjectPaths
+
 # ── Paths ────────────────────────────────────────────────────────────
-AI_ROOT = Path(__file__).resolve().parent.parent
-_TESTING = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
+AI_ROOT   = ProjectPaths.global_home_path      # алиас, не второй владелец
+RUNS_ROOT = ProjectPaths.global_runs_path
+OUT_ROOT  = ProjectPaths.global_reports_root
+LOCK_PATH = ProjectPaths.global_lock_path
 
-# Lock registry lives HERE (pure filesystem). db imports common, so
-# common must never call db at module-execution time.
-RUNS_ROOT = AI_ROOT / "runsdata"
-_LOCK_CUR = "lock.current."
-
+_TESTING = os.environ.get("TESTING", "").strip().lower() in ("1","true","yes","on")
+if _TESTING:
+    _r = os.environ.get("AI_CHECKER_ROOT", "").strip()
+    if not _r:
+        sys.exit("ERROR: TESTING=1 without AI_CHECKER_ROOT")
+    ROOT = Path(_r).resolve()
+    OUT_ROOT = Path(os.environ.get("AI_CHECKER_OUT") or ROOT / "reports")
+else:
+    _pp = ProjectPaths.current_or_none()
+    ROOT = _pp.targetrepo_path if _pp else Path.cwd()
 
 def attachments() -> list[Path]:
-    """Every attached project: runsdata/lock.* (current included)."""
-    return sorted(p for p in RUNS_ROOT.glob("lock.*") if p.is_file())
-
+    return sorted(p for p in RUNS_ROOT.glob(
+        f"{ProjectPaths.global_lock_prefix}*") if p.is_file())
 
 def lock_project(p: Path) -> str:
-    n = p.name
-    return n[len(_LOCK_CUR):] if n.startswith(_LOCK_CUR) else n[len("lock."):]
-
+    return ProjectPaths.name_from_lock(p)
 
 def current_lock() -> Path | None:
-    cur = [p for p in attachments() if p.name.startswith(_LOCK_CUR)]
+    cur = [p for p in attachments()
+           if p.name.startswith(ProjectPaths.global_lock_current_prefix)]
     if len(cur) > 1:
-        sys.exit("ERROR: several current locks: "
-                 + ", ".join(p.name for p in cur)
-                 + "; keep one (make ai-proj-use NAME=...)")
+        sys.exit("ERROR: several current locks: " + ", ".join(p.name for p in cur))
     return cur[0] if cur else None
 
 
@@ -206,16 +211,12 @@ def discover_projects() -> list[Path]:
     if _TESTING:
         return sorted(p for p in ROOT.iterdir()
                       if p.is_dir() and (p / "src").is_dir())
-    import db  # lazy: db imports common at module level
-    if db.get_current_project():
-        mods = [m for m in db.proj_modules() if not m["excl"]]
-        roots = db.get_project_paths()
-        if mods and roots:
-            base = Path(roots[0])
-            return [base if m["relativepath"] == db.PROJ_MODULE_DEFAULT
-                    else base / m["relativepath"] for m in mods]
-    sys.exit("ERROR: no current project; switch: make ai-proj-use NAME=<proj> "
-             "(or attach: make ai-proj-attach PROJPATH=<dir>)")
+    import db
+    pp = ProjectPaths.current()          # был db.get_project_paths()[0]
+    mods = [m for m in db.proj_modules() if not m["excl"]]
+    if not mods:
+        sys.exit(f"ERROR: {pp.name} has no modules; make ai-proj-refresh")
+    return [pp.module_root_rel(m["relativepath"]) for m in mods]
 
 def rel_display(p: Path) -> str:
     """Human-readable path relative to the workspace (AI_ROOT.parent),
@@ -566,8 +567,8 @@ def gather_context_files(finding: dict,
             + [f for f in gf if f.suffix.lower() in HEADER_EXTS])
 
 # ── Type-digest location (used by both sides) ───────────────────────
-def types_digest_path(project_name: str) -> Path:
-    return OUT_ROOT / project_name / "_types.h"
+def types_digest_path(module: str) -> Path:
+    return ProjectPaths.current().engine_path(module, "chunk") / "_types.h"
 
 
 def parse_fixlist(raw: str, ticket_resolver=None):
