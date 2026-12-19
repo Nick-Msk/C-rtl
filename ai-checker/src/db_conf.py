@@ -2,24 +2,11 @@
 Pure data: constants, dictionaries, metadata. No functions, no imports
 beyond standard library. db.py imports these and provides the logic.
 """
-from pathlib import Path
 
 # ─── Schema ──────────────────────────────────────────────────────────
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 TABLE_LOCAL_BASE = 1000
 CONFIG_TABLES = ("statuses", "params", "transition_status")
-
-# ─── Paths ───────────────────────────────────────────────────────────
-_HERE = Path(__file__).resolve().parent
-_CONFIG = _HERE.parent / "config"
-_RUNS = _HERE.parent / "runsdata"
-SCHEMA_PATH = _CONFIG / "check.sql"
-
-# ─── Regexes ─────────────────────────────────────────────────────────
-import re
-
-_CODE_SPAN_RE = re.compile(r"`([^`]+)`")
-_IDENT_RE = re.compile(r"[A-Za-z_]\w*")
 
 # ─── SQL fragments ───────────────────────────────────────────────────
 _RESOLVED_SQL = "status IN (SELECT name FROM statuses WHERE resolved = 1)"
@@ -301,8 +288,6 @@ PROMPT_FILES_META: dict[tuple[str, str], tuple[str, str]] = {
 }
 
 # ─── Project structure ───────────────────────────────────────────────
-PROJ_MODULE_DEFAULT = "."
-
 FILE_TYPE_MAP: dict[str, str] = {
     ".c": "source", ".cpp": "source", ".cc": "source", ".cxx": "source",
     ".h": "include", ".hpp": "include", ".hxx": "include", ".inl": "include",

@@ -29,10 +29,8 @@ from common import (
 # Import all configuration data from db_conf
 from db_conf import (
     _CODE_SPAN_RE,
-    _HERE,
     _IDENT_RE,
     _RESOLVED_SQL,
-    _RUNS,
     _TOKENS_AGG,
     DATA_TRANSFER,
     DEFAULTS,
@@ -41,10 +39,8 @@ from db_conf import (
     MODULES,
     PROJ_DEF_EXCLUDE,
     PROJ_FILE_TYPES,
-    PROJ_MODULE_DEFAULT,
     PROMPT_FILES_META,
     PROMPT_LEVELS,
-    SCHEMA_PATH,
     SCHEMA_VERSION,
     STATUS_ADDED,
     STATUS_ANALYZE,
@@ -68,6 +64,7 @@ from db_conf import (
     TRACKERS_META,
 )
 from db_validate import validate_params
+from paths import ProjectPaths
 
 _schema_cache: str | None = None
 
@@ -86,28 +83,28 @@ _schema_cache: str | None = None
 
 def _current_project_db() -> Path:
     lf = current_lock()
-    return _RUNS / (f"check-{lock_project(lf)}.db" if lf else "check.db")
+    return ProjectPaths.global_runs_path / (f"check-{lock_project(lf)}.db" if lf else "check.db")
 
 def project_db_path(name: str) -> Path:
-    return _RUNS / f"check-{name}.db"
+    return ProjectPaths.global_runs_path / f"check-{name}.db"
 
 
 def main_db_path() -> Path:
     """The original single-project db: source of infra config."""
-    return _RUNS / "check.db"
+    return ProjectPaths.global_runs_path / "check.db"
 
 def _lock_files() -> list[Path]:
     ov = os.environ.get("AI_CHECKER_LOCK", "").strip()
     if ov:
         p = Path(ov)
         return [p] if p.is_file() else []
-    return sorted(_RUNS.glob("lock.*"))
+    return sorted(ProjectPaths.global_runs_path.glob("lock.*"))
 
         
 def _test_db_path() -> Path:
     """test.db lives in MAIN params; raw read, connect() not usable yet."""
     try:
-        con = sqlite3.connect(_RUNS / "check.db")
+        con = sqlite3.connect(ProjectPaths.global_runs_path / "check.db")
         row = con.execute("SELECT value FROM params "
                           "WHERE module='test' AND name='db'").fetchone()
         con.close()
@@ -115,7 +112,7 @@ def _test_db_path() -> Path:
         row = None
     raw = (row[0] if row else "") or "runsdata/test_check.db"
     p = Path(raw)
-    return p if p.is_absolute() else _HERE.parent / p
+    return p if p.is_absolute() else ProjectPaths.global_home_path.parent / p
 
 
 def test_db_path() -> Path:
@@ -166,7 +163,7 @@ def _schema_sql() -> str:
     """
     global _schema_cache
     if _schema_cache is None:
-        _schema_cache = SCHEMA_PATH.read_text(encoding="utf-8")
+        _schema_cache = ProjectPaths.global_schema_path.read_text(encoding="utf-8")
     return _schema_cache
 
 def _now_iso() -> str:
@@ -1915,7 +1912,7 @@ def test_path(name: str) -> Path:
     """Absolute sandbox path for a test.* path param; relative values
     resolve against the tool root (same anchor as _test_db_path)."""
     p = Path(str(test_param(name)))
-    return p if p.is_absolute() else _HERE.parent / p
+    return p if p.is_absolute() else ProjectPaths.global_home_path.parent / p
 
 
 def test_fixture(kind: str) -> str:
@@ -2042,7 +2039,7 @@ def _seed_projmodules_default(con: sqlite3.Connection) -> None:
             "INSERT OR IGNORE INTO projmodules "
             "(projname, name, relativepath, descr, del, excl, dt) "
             "VALUES (?, ?, ?, 'all proj defaulted', 0, 0, ?)",
-            (projname, PROJ_MODULE_DEFAULT, PROJ_MODULE_DEFAULT, _now_iso()))
+            (projname, ProjectPaths.MODULE_ROOT, ProjectPaths.MODULE_ROOT, _now_iso()))
 
 
 def _seed_projfiletypes(con: sqlite3.Connection) -> None:
@@ -2193,7 +2190,7 @@ def projmodules_sync(scanned: dict[str, str]) -> dict[str, int]:
                             "dt=? WHERE name=?", (rel, now, name))
                 c["restored"] += 1
         for name, del_flag in cur.items():
-            if name == PROJ_MODULE_DEFAULT:
+            if name == ProjectPaths.MODULE_ROOT:
                 continue                      # structural, always alive
             if name not in want and del_flag == 0:
                 con.execute("UPDATE projmodules SET del=1, dt=? WHERE name=?",
@@ -2215,10 +2212,10 @@ def projfiles_sync(scanned: dict[str, str]) -> dict[str, int]:
     def auto(name: str) -> str:
         for m in mods:
             rel = m["relativepath"]
-            if rel != PROJ_MODULE_DEFAULT and (
+            if rel != ProjectPaths.MODULE_ROOT and (
                     name == rel or name.startswith(rel + "/")):
                 return m["name"]
-        return PROJ_MODULE_DEFAULT
+        return ProjectPaths.MODULE_ROOT
 
     with connect() as con:
         cur = {r["name"]: (r["del"], r["type"], r["module"])
@@ -2237,7 +2234,7 @@ def projfiles_sync(scanned: dict[str, str]) -> dict[str, int]:
                 continue
             del_flag, old_t, old_mod = old
             # named module = pin; default/ dead module = re-auto
-            mod = old_mod if (old_mod != PROJ_MODULE_DEFAULT
+            mod = old_mod if (old_mod != ProjectPaths.MODULE_ROOT
                               and old_mod in alive) else auto(name)
             if del_flag == 1:
                 con.execute("UPDATE projfiles SET type=?, module=?, del=0, "
@@ -2327,7 +2324,7 @@ def projpath_name_for(path: Path) -> str:
         for r in con.execute("SELECT name, path FROM projpaths"):
             if Path(r["path"]).resolve() == p:
                 return r["name"]
-    return PROJ_MODULE_DEFAULT
+    return ProjectPaths.MODULE_ROOT
 
 
 def ast_params(projname: str, module: str = ".") -> dict[str, str]:

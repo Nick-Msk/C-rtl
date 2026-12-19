@@ -504,37 +504,26 @@ def resolve_path(token: str, project: Path) -> Path | None:
     return None
 
 
-def gather_files(project: Path, *,
-                 file_type: str | None = None) -> list[Path]:
-    """Inventory names are relative to the inventory ROOT (projpaths);
-    `project` may be that root OR one module subdir of it. Resolve at
-    the root, then narrow to `project`."""
-
+def gather_files(module: str, *, file_type: str | None = None) -> list[Path]:
+    """Files of ONE module. Membership is DATA (projfiles.module), not
+    path geometry: a split strategy or a manual pin may put a file in a
+    module outside its directory. Inventory names are repo-relative, so
+    the only anchor is targetrepo_path — no projpaths lookup, no guessing."""
     import db
-    project = project.resolve()
-    
-    rows = db.get_project_files(file_type=file_type)
+    pp = ProjectPaths.current()
+    rows = db.get_project_files(file_type=file_type, module=module)
     if rows:
-        roots = [Path(p).resolve() for p in db.get_project_paths()]
-        base = next((r for r in roots
-                     if project == r or r in project.parents),
-                    roots[0] if roots else project)
-        out = []
-        for r in rows:
-            full = (base / r["name"]).resolve()
-            if not full.is_file():
-                continue
-            if project in full.parents:      # full lives under `project`
-                out.append(full)
-        if out:
-            return sorted(out)
-    # fallback: no inventory yet (fresh attach / TESTING) — raw scan
+        return sorted(p for r in rows
+                      if (p := (pp.targetrepo_path / r["name"]).resolve()).is_file())
+    if not _TESTING:
+        return []            # инвентарь есть, модуль пуст — это ответ, а не повод сканировать
+    # TESTING: инвентаря нет вовсе
     exts = {e for e, t in db.file_type_by_ext().items()
             if file_type is None or t == file_type}
-    if not exts:
-        exts = {".c", ".h"}
-    return sorted(f for f in project.rglob("*")
+    root = pp.module_root(module)
+    return sorted(f for f in root.rglob("*")
                   if f.is_file() and f.suffix.lower() in exts)
+
 
 def excluded_tag(dirs: list[str]) -> str:
     """Report-name suffix for a scoped review: '_excluded_test+build'."""

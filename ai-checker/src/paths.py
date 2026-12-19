@@ -43,6 +43,8 @@ class ProjectPaths:
     global_db_backup_root:      ClassVar[Path] = global_runs_path / "check_db_bkps"
     global_lock_prefix:         ClassVar[str] = "lock."
     global_lock_current_prefix: ClassVar[str] = "lock.current."
+    global_config_path:         ClassVar[Path] = global_home_path / "config"
+    global_schema_path:         ClassVar[Path] = global_config_path / "check.sql"
 
     # 0. lock
     @property
@@ -156,7 +158,7 @@ class ProjectPaths:
             ("engine_raw_path",
              self.engine_raw_path(module, engine, runid)),
             ("engine_hist_path",           self.engine_hist_path(module, engine)),
-            ("baseline_container",         self.baseline_container(runid)),
+            ("baseline_container",         self.baseline_container(module, runid)),
         ]
         w = max(len(k) for k, _ in rows)
         print(f"project: {self.name}", file=out)

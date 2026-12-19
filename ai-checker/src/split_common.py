@@ -21,6 +21,7 @@ import sys
 
 import db
 from common import AI_ROOT
+from paths import ProjectPaths
 
 
 def load(name: str):
@@ -49,7 +50,7 @@ def run(name: str) -> None:
         sys.exit(f"[ai-proj] unknown split strategy {name!r}: {exc}; "
                  f"available: {', '.join(available()) or '(none)'}")
     modules, assign = strat.propose(files)
-    undeclared = set(assign.values()) - set(modules) - {db.PROJ_MODULE_DEFAULT}
+    undeclared = set(assign.values()) - set(modules) - {ProjectPaths.MODULE_ROOT}
     if undeclared:
         sys.exit(f"[ai-proj] strategy {name} assigns undeclared modules: "
                  f"{sorted(undeclared)}")
