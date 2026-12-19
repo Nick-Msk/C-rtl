@@ -16,6 +16,7 @@ from clang.cindex import TranslationUnit, TranslationUnitLoadError
 import db
 import gitutil
 from common import HEADER_EXTS, lang_of
+from paths import ProjectPaths
 
 from . import base
 
@@ -122,6 +123,10 @@ class Engine:
         self._public_fn_names: set[str] = set()
         self._unit_graph: dict[int, str] = {}   # ordinal (== '## Part i') -> graph stem
         self._units: list[base.Unit] = []
+        pp = ProjectPaths.current()
+        self.module_rel = self._module_relpath()
+        self.orig_module_root = pp.module_root_rel(self.module_rel)
+        self.module_root = pp.checkout_module_root(self.module_rel)
 
     def _get_clang(self):
         """Load libclang and bind the one C function the Python bindings
@@ -600,31 +605,34 @@ class Engine:
                 raw.split()}
 
     def _select(self, files: list[Path]) -> list[Path]:
-        """Inventory paths -> checkout paths of the files this build owns:
-        compiled sources, plus the module's own headers (its API)."""
+        """Inventory -> checkout paths of what THIS build owns.
+        Two different anchors, on purpose: the checkout mirrors the
+        REPO, while `built` is MODULE-relative (that is where make ran).
+        Slicing parts[1:] conflated them and broke module '.'."""
+        
         exts, built = self._exts(), self._built()
         keep: list[Path] = []
         drop: list[str] = []
         for f in files:
-            rel = f.resolve().relative_to(self.orig_root)
-            sub = rel.parts[1:]  # путь внутри модуля, например ('include', 'fs2.h')
+            f = f.resolve()
+            rel = f.relative_to(self.orig_root)            # repo-relative
+            try:
+                sub = f.relative_to(self.orig_module_root)  # module-relative
+            except ValueError:
+                drop.append(f.name)      # запинен вне каталога модуля
+                continue
             if f.suffix.lower() not in exts:
                 drop.append(f.name)
-            elif str(Path(*sub)) in built or (
-                rel.parts[0] == self.module
-                and len(sub) >= 2
-                and sub[0] == "include"
-                and f.suffix.lower() in HEADER_EXTS
-            ):
+            elif str(sub) in built or (
+                    sub.parts[0] == "include"
+                    and f.suffix.lower() in HEADER_EXTS):
                 keep.append(self.checkout / rel)
             else:
                 drop.append(f.name)
-
         if drop:
             from common import brief_list
             print(f"[ast] {self.module}: skipped (not in sources): "
                   f"{brief_list(drop)}", file=sys.stderr)
-            
         print(f"[ast] {self.module}: selected {len(keep)} file(s): "
               f"{', '.join(p.name for p in keep)}", file=sys.stderr)
         return keep
@@ -747,6 +755,14 @@ class Engine:
         return base.Unit(uid=f"{o.file.name}:{o.cursor.spelling}",
                          files=(o.file,), context=context, payload=block,
                          raw_name=stem)
+
+    def _module_relpath(self) -> str:
+        """relativepath, НЕ name: стратегия сплита вправе их развести."""
+        for m in db.proj_modules(self.projname):
+            if m["name"] == self.module:
+                return m["relativepath"]
+        sys.exit(f"ERROR: module {self.module!r} absent in projmodules; "
+                 f"run ai-proj-refresh")
 
     def objects(self, files: list[Path]
                 ) -> tuple[dict[Path, list[_Obj]], list[Path], list[Path]]:
