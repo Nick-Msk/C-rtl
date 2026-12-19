@@ -4,7 +4,6 @@
 """
 from __future__ import annotations
 
-import db
 from paths import ProjectPaths
 
 

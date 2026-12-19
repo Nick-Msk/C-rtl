@@ -9,7 +9,6 @@ Safety model:
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import shutil
 import subprocess
@@ -18,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 import db
-from common import OUT_ROOT, ROOT, rel_display
+from common import ROOT, rel_display
 from paths import ProjectPaths
 
 MERGE_AREA = ProjectPaths.global_mergearea_path
@@ -889,7 +888,6 @@ def ast_checkout_path(projname: str) -> Path:
 def ast_follow_branch(orig_root: Path) -> str:
     """ast.branch if set, else origin/HEAD, else the current branch.
     No invented 'main'/'master'."""
-    import db
     b = str(db.get_param("ast", "branch", "") or "").strip()
     if b:
         return b
