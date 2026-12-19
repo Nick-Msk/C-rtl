@@ -309,6 +309,52 @@ install-completion:  ## install shell completion (auto-detects zsh/bash)
 	$(if $(SHELL_KIND),--shell=$(SHELL_KIND),)
 	@bash scripts/install-completion.sh
 
+ai-global-init:    ## ensure project: dirs + clone DB (idempotent)
+	@$(AI_RUN) src/proj.py init "$(PROJNAME)"
+
+ai-global-attach:  ## attach: init + scan repo + modules (PROJPATH= PROJNAME=)
+	@$(AI_RUN) src/proj.py attach "$(PROJPATH)" "$(PROJNAME)"
+
+ai-global-list:    ## all attached projects, current marked
+	@$(AI_RUN) src/proj.py list-all
+	
+ai-global-delete:  ## wipe project dirs EXCEPT runsdata (DB never touched)
+	@$(AI_RUN) src/proj.py delete "$(PROJNAME)"
+
+EMBED_PG_DIR = $(AI_CHECKER_DIR)/embed-pg
+PG_VAR       = $(AI_CHECKER_DIR)/runsdata/embed-pg
+PG_SOCK      = $(PG_VAR)/pgsock
+PG_LIB       = $(EMBED_PG_DIR)/dist/lib
+PG_PORT      = 55432
+
+EMBED_PG_RUN = $(MAKE) -C "$(EMBED_PG_DIR)" PG_VAR="$(PG_VAR)" PG_PORT="$(PG_PORT)"
+
+ai-db-install:  ## build embedded PostgreSQL into embed-pg/dist
+	@$(EMBED_PG_RUN) db-install
+
+ai-db-init:     ## init embedded PostgreSQL data cluster
+	@$(EMBED_PG_RUN) db-init
+
+ai-db-ensure:   ## start embedded PostgreSQL if not running
+	@$(EMBED_PG_RUN) db-ensure
+
+ai-db-stop:     ## stop embedded PostgreSQL
+	@$(EMBED_PG_RUN) db-stop
+
+ai-db-drop:     ## stop server and wipe runsdata/embed-pg
+	@$(EMBED_PG_RUN) db-drop
+
+ai-db-psql:     ## open psql shell in embedded PostgreSQL (DB=<name>)
+	@$(EMBED_PG_RUN) db-psql DB=$(DB)
+
+ai-pgcli: ai-db-ensure  ## open pgcli in embedded PostgreSQL (DB=<name>)
+	@env -u PGDATA -u PGHOST -u PGHOSTADDR -u PGPORT \
+	     -u PGDATABASE -u PGUSER -u PGSERVICE -u PGSYSCONFDIR \
+	     DYLD_FALLBACK_LIBRARY_PATH="$(PG_LIB):$$DYLD_FALLBACK_LIBRARY_PATH" \
+	     LD_LIBRARY_PATH="$(PG_LIB):$$LD_LIBRARY_PATH" \
+	     uv run pgcli -h "$(PG_SOCK)" -p "$(PG_PORT)" -U postgres -d "$(or $(DB),postgres)"
+
+
 .PHONY: ai-help _ai_targets
 
 ai-help:  ## full AI help (knobs, examples, env vars)
