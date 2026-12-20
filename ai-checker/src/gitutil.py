@@ -64,12 +64,15 @@ def quarantine_fix_worktree(wt: Path, branch: str, sha: str) -> Path:
           file=sys.stderr)
     return dst
 
+def _area() -> Path:
+    """mergearea ТЕКУЩЕГО проекта. instance property, не ClassVar."""
+    return ProjectPaths.current().mergearea_path
 
 def baseline_branch_name(project: str, runid: int) -> str:
     return f"ai-baseline/{project}-c{runid}"      # НЕ 'ai-checker-...'
 
-def mergearea_path(module: str, runid: int) -> Path:
-    return ProjectPaths.baseline_container(module, runid)
+def mergearea_path(project: str, runid: int) -> Path:
+    return ProjectPaths.current().baseline_container(project, runid)
 
 def git_in(cwd: Path, *args: str, input: str | None = None,
            check: bool = True) -> subprocess.CompletedProcess:
@@ -194,7 +197,7 @@ def remove_fix_worktree(wt: Path) -> list[Path]:
             shutil.rmtree(wt, ignore_errors=True)
         git("worktree", "prune", check=False)
     parent = wt.parent
-    if parent.is_dir() and parent.parent == MERGE_AREA:
+    if parent.is_dir() and parent.parent == _area():
         try:
             next(parent.iterdir())
         except StopIteration:
@@ -204,6 +207,7 @@ def remove_fix_worktree(wt: Path) -> list[Path]:
 
 def remove_baseline(project: str, runid: int) -> None:
     """Remove all child fix worktrees, container dir, and baseline branch."""
+
     container = mergearea_path(project, runid)
     branch = baseline_branch_name(project, runid)
     if container.is_dir():
@@ -221,6 +225,7 @@ def ensure_baseline(project: str, runid: int, sha: str,
     self-healing: reuses the branch, re-adds a missing worktree.
     Called by ai-check (sha=HEAD) and lazily by ai-fix for adopted reports
     (sha=report.base_sha)."""
+
     branch = baseline_branch_name(project, runid)
     path = mergearea_path(project, runid)
     wt_exists = (path / ".git").exists()
@@ -236,7 +241,7 @@ def ensure_baseline(project: str, runid: int, sha: str,
         if r.returncode != 0:
             raise RuntimeError(f"cannot pin baseline: {r.stderr.strip()}")
     if not (path / ".git").exists():
-        MERGE_AREA.mkdir(parents=True, exist_ok=True)
+        _area().mkdir(parents=True, exist_ok=True)
         if path.exists():
             shutil.rmtree(path, ignore_errors=True)
         git("worktree", "prune", check=False)
@@ -605,9 +610,9 @@ def cleanup_project_baselines(project: str, keep_runid: int) -> None:
                 git("branch", "-D", br, check=False)
 
     # На случай осиротевших папок в mergearea/<project>-<N> без ветки
-    if ProjectPaths.mergearea_path.is_dir():
+    if _area().is_dir():
         dir_prefix = f"{project}-"
-        for p in ProjectPaths.mergearea_path.iterdir():
+        for p in _area().iterdir():
             if not p.is_dir() or not p.name.startswith(dir_prefix):
                 continue
             tail = p.name[len(dir_prefix):]
@@ -617,12 +622,12 @@ def cleanup_project_baselines(project: str, keep_runid: int) -> None:
                     shutil.rmtree(p, ignore_errors=True)
         git("worktree", "prune", check=False)
 
-def project_worktree_dirs(module: str) -> list[Path]:
-    """mergearea/<project>-<runid> containers of this project."""
-    if not ProjectPaths.mergearea_path.is_dir():
+def project_worktree_dirs(project: str) -> list[Path]:
+    area = _area()
+    if not area.is_dir():
         return []
-    prefix = f"{module}-" 
-    return [p for p in sorted( ProjectPaths.mergearea_path.iterdir())
+    prefix = f"{project}-"
+    return [p for p in sorted(area.iterdir())
             if p.is_dir() and p.name.startswith(prefix)
             and p.name[len(prefix):].isdigit()]
 
@@ -763,17 +768,17 @@ def run_clean_baselines(args) -> int:
     Eligibility comes from transition_status via db.open_baselines()."""
     import db
     from common import acquire_lock, release_lock
-    live = {(b["project"], b["run_id"]) for b in db.open_baselines()}
+    live = {(b["module"], b["run_id"]) for b in db.open_baselines()}
     lock = acquire_lock()
     try:
         removed = 0
         for b in db.all_baselines():
-            if (b["project"], b["run_id"]) in live:
+            if (b["module"], b["run_id"]) in live:
                 continue
             if args.dry_run:
                 print(f"  WOULD    {b['baseline_branch']} + mergearea dir")
             else:
-                remove_baseline(b["project"], b["run_id"])
+                remove_baseline(b["module"], b["run_id"])
                 print(f"  removed  {b['baseline_branch']}")
             removed += 1
         print(f"[ai-clean-baselines] {removed} baseline(s)"

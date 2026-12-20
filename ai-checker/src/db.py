@@ -697,18 +697,18 @@ def save_proposal(report_path, finding, *,
         return True
 
 def latest_runid_by_project() -> dict[str, int]:
-    """Most recent check-runid per project (from report.run_id).
+    """Most recent check-runid per module (from report.run_id).
 
-    Used by 'make ai-status' to label each row as 'project(N)' so the
+    Used by 'make ai-status' to label each row as 'module(N)' so the
     numbers are tied to a concrete run. Stale reports do not contribute —
-    MAX picks the newest report per project.
+    MAX picks the newest report per module.
     """
     with connect() as con:
         rows = con.execute(
-            "SELECT project, MAX(run_id) AS rid "
-            "FROM report GROUP BY project"
+            "SELECT module, MAX(run_id) AS rid "
+            "FROM report GROUP BY module"
         ).fetchall()
-    return {r["project"]: r["rid"] for r in rows if r["rid"]}
+    return {r["module"]: r["rid"] for r in rows if r["rid"]}
 
 def report_runid(report_path: Path | str) -> int | None:
     """Return report.run_id for this report, or None (legacy / not ingested)."""
@@ -1050,7 +1050,7 @@ def is_terminal(status: str | None) -> bool:
     return status is not None and status in terminal_statuses()
 
 
-def fixed_issues(project: str | None = None,
+def fixed_issues(module: str | None = None,
                  latest_only: bool = False) -> list[dict]:
     """Issues awaiting merge, oldest first (merge in commit order)."""
 
@@ -1059,13 +1059,13 @@ def fixed_issues(project: str | None = None,
          "FROM issue i JOIN report r ON r.id = i.report_id "
          "WHERE i.status = ? AND i.fix_branch IS NOT NULL ")
     params: list = [STATUS_FIXED]
-    if project:
+    if module:
         q += "AND r.project = ? "
-        params.append(project)
+        params.append(module)
     if latest_only:
         q += ("AND r.id = (SELECT MAX(id) FROM report "
-              "WHERE project = r.project) ")
-    q += "ORDER BY r.project, i.runid, i.chunk_id, i.local_id"
+              "WHERE module = r.module) ")
+    q += "ORDER BY r.module, i.runid, i.chunk_id, i.local_id"
     with connect() as con:
         return [dict(r) for r in con.execute(q, params)]
 
@@ -1206,19 +1206,19 @@ def all_modules() -> list[dict]:
     return [dict(r) for r in rows]
 
 def summary_by_project_status(latest_only: bool = True) -> dict[str, dict[str, int]]:
-    """Returns {project: {status: count}} for the latest report per project."""
+    """Returns {module: {status: count}} for the latest report per project."""
     where = ("WHERE r.id = (SELECT MAX(id) FROM report WHERE project = r.project) "
              if latest_only else "")
     with connect() as con:
         rows = con.execute(
-            "SELECT r.project, i.status, COUNT(*) AS n "
+            "SELECT r.module, i.status, COUNT(*) AS n "
             "FROM issue i JOIN report r ON r.id = i.report_id "
             f"{where}"
-            "GROUP BY r.project, i.status "
-            "ORDER BY r.project, i.status").fetchall()
+            "GROUP BY r.module, i.status "
+            "ORDER BY r.module, i.status").fetchall()
     out: dict[str, dict[str, int]] = {}
     for r in rows:
-        out.setdefault(r["project"], {})[r["status"]] = r["n"]
+        out.setdefault(r["module"], {})[r["status"]] = r["n"]
     return out
 
 
@@ -1254,16 +1254,16 @@ def finding_full_key(finding: dict, runid: int) -> str:
     chunk, local = issue_key(finding)
     return f"{runid}/{chunk}/{local}"
 
-def list_issues(project: str | None = None,
+def list_issues(module: str | None = None,
                 status: str | None = None,
                 latest_only: bool = True) -> list[dict]:
     """Return issue rows as plain dicts, newest report first.
 
     latest_only=True (default) restricts to the most recent report
-    per project, so superseded ('stale') runs don't drown the view.
+    per module, so superseded ('stale') runs don't drown the view.
     Each dict has an extra 'key' = '<chunk_id>/<local_id>'.
     """
-    q = ("SELECT r.project, r.id AS report_id, i.id, "
+    q = ("SELECT r.module, r.id AS report_id, i.id, "
          "r.started AS report_started, i.runid AS check_runid, "
          "i.chunk_id, i.local_id, i.graph_name, i.section, i.finding_id, i.status, "
          "i.title, i.text, i.fix_branch, i.fix_commit, i.fix_subject, "
@@ -1282,16 +1282,16 @@ def list_issues(project: str | None = None,
          "WHERE 1=1 ")
     params: list = []
 
-    if project:
-        q += "AND r.project = ? "
-        params.append(project)
+    if module:
+        q += "AND r.module = ? "
+        params.append(module)
     if status:
         q += "AND i.status = ? "
         params.append(status)
     if latest_only:
         q += ("AND r.id = (SELECT MAX(id) FROM report "
-              "WHERE project = r.project) ")
-        
+              "WHERE module = r.module) ")
+
     q += "ORDER BY r.id DESC, i.chunk_id, i.local_id"
     with connect() as con:
         rows = con.execute(q, params).fetchall()
@@ -1394,7 +1394,7 @@ def standing_decisions(project: str, limit: int = 20) -> list[dict]:
     return out
 
 
-def carry_decisions(project: str, report_path: Path | str) -> list[dict]:
+def carry_decisions(module: str, report_path: Path | str) -> list[dict]:
     """Suppress fresh 'added' issues matching a standing decision.
     
     Returns list of suppressed issues with keys:
@@ -1426,8 +1426,8 @@ def carry_decisions(project: str, report_path: Path | str) -> list[dict]:
         history = con.execute(
             "SELECT i.id, i.runid, i.chunk_id, i.local_id, i.text, i.status "
             "FROM issue i JOIN report r ON r.id = i.report_id "
-            "WHERE r.project = ? AND i.report_id != ? "
-            "ORDER BY i.id DESC", (project, rid)).fetchall()
+            "WHERE r.module = ? AND i.report_id != ? "
+            "ORDER BY i.id DESC", (module, rid)).fetchall()
         
         for f in fresh:
             for o in history:
@@ -1485,7 +1485,7 @@ def open_baselines() -> list[dict]:
 
     with connect() as con:
         rows = con.execute(
-            "SELECT DISTINCT r.project, r.run_id, r.baseline_branch "
+            "SELECT DISTINCT r.module, r.run_id, r.baseline_branch "
             "FROM report r JOIN issue i ON i.report_id = r.id "
             "WHERE r.baseline_branch IS NOT NULL AND i.status IN "
             "  (SELECT status FROM transition_status "
@@ -1498,7 +1498,7 @@ def all_baselines() -> list[dict]:
     """All reports that still have a pinned baseline branch."""
     with connect() as con:
         rows = con.execute(
-            "SELECT DISTINCT project, run_id, baseline_branch "
+            "SELECT DISTINCT module, run_id, baseline_branch "
             "FROM report "
             "WHERE baseline_branch IS NOT NULL AND run_id IS NOT NULL"
         ).fetchall()
@@ -1562,7 +1562,7 @@ def mark_pushed(issue_id: int, backend: str, *, remote_id: str = "",
     return True
 
 
-def remote_links(project: str, backend: str) -> dict[int, dict]:
+def remote_links(module: str, backend: str) -> dict[int, dict]:
     """issue_id -> link row, for idempotency of repeated pushes."""
 
     with connect() as con:
@@ -1570,8 +1570,8 @@ def remote_links(project: str, backend: str) -> dict[int, dict]:
             "SELECT rm.* FROM issue_remote rm "
             "JOIN issue i ON i.id = rm.issue_id "
             "JOIN report r ON r.id = i.report_id "
-            "WHERE r.project = ? AND rm.backend = ?",
-            (project, backend)).fetchall()
+            "WHERE r.module = ? AND rm.backend = ?",
+            (module, backend)).fetchall()
     return {r["issue_id"]: dict(r) for r in rows}
 
 
@@ -1582,9 +1582,9 @@ def projects_for_run(runid: int) -> list[str]:
             (runid,)).fetchall()]
 
 
-def remote_tickets_to_close(project: str, keep_runid: int) -> list[dict]:
+def remote_tickets_to_close(module: str, keep_runid: int) -> list[dict]:
     """Live (non-dry, not-yet-closed) remote tickets of OLDER runs of
-    this project. Local status is irrelevant: a new baseline supersedes
+    this module. Local status is irrelevant: a new baseline supersedes
     the whole previous period, fixed/merged included."""
 
     with connect() as con:
@@ -1594,9 +1594,9 @@ def remote_tickets_to_close(project: str, keep_runid: int) -> list[dict]:
             "FROM issue_remote rm "
             "JOIN issue i ON i.id = rm.issue_id "
             "JOIN report r ON r.id = i.report_id "
-            "WHERE r.project = ? AND r.run_id != ? "
+            "WHERE r.module = ? AND r.run_id != ? "
             "  AND rm.closed = 0 AND rm.dry = 0 AND rm.remote_id != ''",
-            (project, keep_runid)).fetchall()
+            (module, keep_runid)).fetchall()
     out = []
     for r in rows:
         d = dict(r)
@@ -2106,7 +2106,7 @@ def set_project_paths(paths: list[str], name: str = "") -> None:
     and even a successful cascade would reset DB-owned module policy
     (excl/descr) and manual pins on every refresh. Unchanged roots
     must be a no-op."""
-    
+
     now = _now_iso()
     want: dict[str, str] = {}
     for p in paths:
