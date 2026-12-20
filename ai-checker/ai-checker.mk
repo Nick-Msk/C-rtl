@@ -62,23 +62,16 @@ ai-help:  ## full AI help (knobs, examples, env vars)
 # lock.<name> files (new architecture) or known_projects() in check.db
 # (legacy, no lock file).
 _ai_targets:
-	@grep -hE '^ai-[a-zA-Z0-9_-]+:' $(MAKEFILE_LIST) | \
-	    sed 's/:.*//' | sort -u | grep -v '^_'
-	@projs=""; \
-	for lf in $(AI_CHECKER_DIR)/runsdata/lock.*; \
-	do \
-	  [ -f "$$lf" ] && projs="$$projs $$(basename $$lf | sed 's/^lock\.current\.//; s/^lock\.//')"; \
-	done; \
-	projs=$$(echo $$projs | tr ' ' '\n' | sort -u); \
-	 if [ -z "$$projs" ]; then \
-	   projs=$$(cd "$(AI_CHECKER_DIR)" && PYTHONPATH=src \
-	     uv run python -c \
-	     "import db; print(' '.join(db.known_projects()))" \
-	     2>/dev/null); \
-	 fi; \
-	 for p in $$projs; do \
-	   for t in ai-check ai-check-notest ai-check-reset ai-fix \
-	            ai-fix-commit ai-status ai-del-branches; do \
-	     echo "$$t-$$p"; \
-	   done; \
+	@grep -hE '^ai-[a-zA-Z0-9_-]+:' $(MAKEFILE_LIST) \
+	  | sed 's/:.*//' | sort -u
+	@stems=$$(grep -hE '^ai-[a-zA-Z0-9_-]+-%:' $(MAKEFILE_LIST) \
+	          | sed 's/-%:.*//' | sort -u | grep -v '^ai-proj-split$$'); \
+	 projs=''; \
+	 for lf in $(AI_CHECKER_DIR)/runsdata/lock.*; do \
+	   [ -f "$$lf" ] || continue; \
+	   projs="$$projs $$(basename "$$lf" \
+	     | sed 's/^lock\.current\.//; s/^lock\.//')"; \
+	 done; \
+	 for p in $$(echo $$projs | tr ' ' '\n' | sort -u); do \
+	   for t in $$stems; do echo "$$t-$$p"; done; \
 	 done
