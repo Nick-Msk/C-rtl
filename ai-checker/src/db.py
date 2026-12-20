@@ -1055,7 +1055,7 @@ def fixed_issues(module: str | None = None,
     """Issues awaiting merge, oldest first (merge in commit order)."""
 
     q = ("SELECT i.id, i.runid, i.chunk_id, i.local_id, i.section, "
-         "       i.title, i.fix_branch, i.fix_commit, r.project "
+         "       i.title, i.fix_branch, i.fix_commit, r.module "
          "FROM issue i JOIN report r ON r.id = i.report_id "
          "WHERE i.status = ? AND i.fix_branch IS NOT NULL ")
     params: list = [STATUS_FIXED]
