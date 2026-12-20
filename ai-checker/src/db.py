@@ -1060,7 +1060,7 @@ def fixed_issues(module: str | None = None,
          "WHERE i.status = ? AND i.fix_branch IS NOT NULL ")
     params: list = [STATUS_FIXED]
     if module:
-        q += "AND r.project = ? "
+        q += "AND r.module = ? "
         params.append(module)
     if latest_only:
         q += ("AND r.id = (SELECT MAX(id) FROM report "
