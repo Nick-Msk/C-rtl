@@ -38,6 +38,12 @@ ai-global-detach:     ## drop attachment (PROJNAME=, empty = current); DB kept
 ai-global-apply:      ## carry template into project DBs (PROJECT=, empty=all)
 	@$(AI_RUN) src/projapply.py $(if $(PROJECT),--project $(PROJECT),)
 
+LLM_API_URL ?=
+
+ai-global-models:  ## list models loaded by the LLM server
+	@cd "$(AI_CHECKER_DIR)" && LLM_API_URL="$(LLM_API_URL)" \
+	  uv run python src/check.py --models
+
 # РАСШИРЯЕТСЯ В ПАРСЕ: строка $(require_actor) в mk/config.mk не рецепт,
 # поэтому define обязан стоять ВЫШЕ include.
 define require_actor
@@ -87,7 +93,7 @@ ai-help:  ## full AI help (knobs, examples, env vars)
 	@echo "  AI_STATUS_ARGS='--status fixed --list'"
 	@echo "  AI_CONFIG_ARGS=--long"
 	@echo "  FORCE=1 DRY_RUN=1        (ai-del-branches)"
-	@echo "  LMSTUDIO_URL=... QWEN_MODEL=..."
+	@echo "  LLM_API_URL=...          env-override для params llm.url"
 
 # Machine-readable target list for shell completion.
 # Concrete ai-* targets + per-project expansion. Projects come from
