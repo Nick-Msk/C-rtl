@@ -1,96 +1,35 @@
-"""Project lifecycle: ensure / attach / switch / list / delete.
-Ни одного пути руками: всё берётся из paths.ProjectPaths."""
+"""Project lifecycle: ensure dirs+DB, attach files, switch, list, delete.
+Ни одного пути руками — всё из paths.ProjectPaths.
+Инвентаризация перенесена из proj_old.py: она чистая, путей не считает.
+"""
 from __future__ import annotations
 
+import argparse
 import re
 import shutil
 import sys
 from pathlib import Path
 
 import db
+import db_propagation
+import gitutil
 from paths import ProjectPaths
 
 
+# ── инвентаризация ────────────────────────────────────────────────
 def _classify(rel: Path, ext_map: dict[str, str], name_map: dict[str, str],
               excl_dirs: set[str], excl_files: set[str]) -> str | None:
     if any(p in excl_dirs or p.startswith(".") for p in rel.parts):
         return None
     if len(rel.parts) == 1 and rel.name in excl_files:
         return None
-    # Type only: exact name first (Makefile), then extension. Whether a
-    # file is a test is the user's call, never inferred from directories.
     return name_map.get(rel.name) or ext_map.get(rel.suffix.lower())
-
-
-def init(projname: str, root: Path | None = None) -> ProjectPaths:
-    """Формальное действие: каталоги + клон БД из шаблона. Идемпотентно.
-    root=None — проект уже прикреплён, берём путь из lock."""
-    pp = (ProjectPaths(name=projname, targetrepo_path=root.resolve())
-          if root else ProjectPaths.by_name(projname))
-    pp.mkdirs()
-    if not pp.db_path.is_file():
-        import projapply
-        projapply.apply_one(pp.global_initdb_path, pp.db_path)
-        print(f"[proj] cloned template -> {pp.db_path.name}", file=sys.stderr)
-    return pp
-
-
-def attach(root_str: str, projname: str) -> None:
-    """Реальное действие: init(ensure) + lock + скан репозитория."""
-    root = Path(root_str).resolve()
-    if not root.is_dir():
-        sys.exit(f"ERROR: {root} is not a directory")
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", projname):
-        sys.exit(f"ERROR: invalid PROJNAME {projname!r}")
-    pp = init(projname, root)
-    _make_current(pp)
-    db.point_at_lock()
-    with db.use_db(pp.db_path):
-        db.set_project_paths([str(root)], pp.name)
-    refresh(pp)
-
-
-def _make_current(pp: ProjectPaths) -> None:
-    """Ровно один lock.current.*: остальные понижаем до lock.*."""
-    for other in ProjectPaths.all():
-        if other.name == pp.name:
-            continue
-        if other.current_lockfile_path.exists():
-            other.current_lockfile_path.rename(other.lockfile_path)
-    pp.current_lockfile_path.write_text(str(pp.targetrepo_path) + "\n")
-
-
-def use(projname: str) -> None:
-    pp = ProjectPaths.by_name(projname)
-    _make_current(pp)
-    db.point_at_lock()
-    print(f"[proj] current: {pp.name}")
-
-
-def list_all() -> None:
-    for pp in ProjectPaths.all():
-        mark = "*" if pp.current_lockfile_path.exists() else " "
-        print(f"{mark} {pp.name:<16} {pp.targetrepo_path}")
-
-
-def delete(projname: str) -> None:
-    """Стирает каталоги проекта. runsdata (БД + бэкапы) — НИКОГДА."""
-    pp = ProjectPaths.by_name(projname)
-    import gitutil
-    gitutil.remove_ast_checkout(pp.targetrepo_path, pp.name)
-    for d in (pp.report_path, pp.mergearea_path,
-              pp.astcheckout_path, pp.migration_backup_path):
-        if d.exists():
-            shutil.rmtree(d, ignore_errors=True)
-            print(f"[proj] removed {d}")
-    print(f"[proj] {pp.name}: DB kept at {pp.db_path}")
 
 
 def scan_project(root: Path) -> dict[str, str]:
     if not root.is_dir():
         return {}
-    ext_map = db.file_type_by_ext()
-    name_map = db.file_type_by_name()
+    ext_map, name_map = db.file_type_by_ext(), db.file_type_by_name()
     excl_dirs, excl_files = db.proj_excludes()
     out: dict[str, str] = {}
     for p in sorted(root.rglob("*")):
@@ -104,7 +43,6 @@ def scan_project(root: Path) -> dict[str, str]:
 
 
 def scan_modules(root: Path) -> dict[str, str]:
-    """name -> relativepath. MODULE_ROOT — когда подмодулей нет."""
     excl_dirs, _ = db.proj_excludes()
     mods = {p.name: p.name for p in sorted(root.iterdir())
             if p.is_dir() and not p.name.startswith(".")
@@ -112,26 +50,164 @@ def scan_modules(root: Path) -> dict[str, str]:
     return mods or {ProjectPaths.MODULE_ROOT: ProjectPaths.MODULE_ROOT}
 
 
-def refresh(project: str | None = None) -> None:
+# ── formal: dirs + DB ─────────────────────────────────────────────
+def _ensure_template() -> Path:
+    """runsdata/check.db: схема из config/check.sql + сид. На свежем
+    клоне runsdata пуст — шаблон надо СОЗДАТЬ, а не предполагать."""
+    tpl = ProjectPaths.global_initdb_path
+    if tpl.is_file():
+        return tpl
+    with db.use_db(tpl):
+        db.seed_defaults()
+    print(f"[proj] template created: {tpl.name}", file=sys.stderr)
+    return tpl
+
+
+def init(projname: str) -> ProjectPaths:
+    """Каталоги + клон БД. Идемпотентно. Lock НЕ создаёт, не сканирует."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", projname):
+        sys.exit(f"ERROR: invalid PROJNAME {projname!r} "
+                 f"(alphanumeric, dash, underscore)")
+    pp = ProjectPaths(name=projname)
+    pp.mkdirs()
+    tpl = _ensure_template()
+    if pp.db_path.is_file():
+        print(f"[proj] {projname}: db exists — {pp.db_path.name}")
+        return pp
+    with db.use_db(pp.db_path):
+        db.seed_defaults()
+        db_propagation.carry_ddls(tpl)
+        carried = db_propagation.carry_config_from(tpl)
+    print(f"[proj] {projname}: cloned {tpl.name} -> {pp.db_path.name}"
+          + (f", carried {carried}" if carried else ""), file=sys.stderr)
+    return pp
+
+
+# ── real: attach files ────────────────────────────────────────────
+def _make_current(pp: ProjectPaths) -> None:
+    """Ровно один lock.current.*; остальные понижаем до lock.*."""
+    for other in ProjectPaths.all():
+        if other.name != pp.name and other.current_lockfile_path.exists():
+            other.current_lockfile_path.rename(other.lockfile_path)
+    pp.current_lockfile_path.write_text(str(pp.repo_path) + "\n")
+
+
+def refresh() -> None:
+    """Пересканировать ТЕКУЩИЙ проект. db-слой везде опирается на
+    current, поэтому refresh намеренно без параметра."""
+    pp = ProjectPaths.current()
     db.point_at_lock()
-    proj = project or db.get_current_project()
-    if not proj:
-        sys.exit("[ai-proj] no lock file; make ai-proj-attach-<name> first")
-    paths = db.get_project_paths()
-    if not paths:
-        sys.exit(f"[ai-proj] no projpaths rows for {proj}")
-    scanned: dict[str, str] = {}
-    for root in paths:
-        scanned.update(scan_project(Path(root)))
-        modules: dict[str, str] = {}
+    with db.use_db(pp.db_path):
+        db.set_project_paths([str(pp.repo_path)], pp.name)
+        db.projmodules_sync(scan_modules(pp.repo_path))
+        c = db.projfiles_sync(scan_project(pp.repo_path))
+    print(f"[proj] {pp.name}: +{c['added']} added, {c['restored']} restored, "
+          f"{c['retyped']} retyped, {c['deleted']} deleted", file=sys.stderr)
 
-    for root in paths:
-        modules.update(scan_modules(Path(root)))
-        scanned.update(scan_project(Path(root)))
-    _mc = db.projmodules_sync(modules)
-    c = db.projfiles_sync(scanned)
 
-    print(f"[ai-proj] {proj}: +{c['added']} added, {c['restored']} restored, "
-          f"{c['retyped']} retyped, {c['deleted']} deleted, "
-          f"{len(scanned)} active")
-        
+def attach(root_str: str, projname: str) -> None:
+    root = Path(root_str).resolve()
+    if not root.is_dir():
+        sys.exit(f"ERROR: {root} is not a directory")
+    init(projname)                                   # ensure dirs + DB
+    pp = ProjectPaths(name=projname, targetrepo_path=root)
+    _make_current(pp)
+    db.point_at_lock()
+    refresh()
+    print(f"[proj] attached {projname}: root={root} db={pp.db_path.name}",
+          file=sys.stderr)
+
+
+def use(projname: str) -> None:
+    pp = ProjectPaths.by_name(projname)
+    _make_current(pp)
+    db.point_at_lock()
+    print(f"[proj] current: {pp.name}")
+
+
+def list_all() -> None:
+    rows = ProjectPaths.all()
+    if not rows:
+        print("[proj] nothing attached")
+        return
+    for pp in rows:
+        mark = "*" if pp.current_lockfile_path.exists() else " "
+        print(f"{mark} {pp.name:<16} {pp.repo_path}")
+
+
+def delete(projname: str) -> None:
+    """Стирает каталоги проекта. runsdata (БД + бэкапы) — НИКОГДА.
+    Требует current: gitutil.git() работает в ROOT, а не в чужом репо."""
+    pp = ProjectPaths.by_name(projname)
+    cur = ProjectPaths.current_or_none()
+    if cur is None or cur.name != pp.name:
+        sys.exit(f"ERROR: {pp.name} must be current to delete its git "
+                 f"artifacts; run: make ai-proj-use PROJNAME={pp.name}")
+    gitutil.remove_ast_checkout(pp.repo_path, pp.name)
+    with db.use_db(pp.db_path):
+        for m in db.proj_modules(pp.name):
+            gitutil.clean_project(m["name"])
+    for d in (pp.report_path, pp.mergearea_path,
+              pp.astcheckout_path, pp.migration_backup_path):
+        if d.exists():
+            shutil.rmtree(d, ignore_errors=True)
+            print(f"[proj] removed {d}")
+    print(f"[proj] {pp.name}: DB kept at {pp.db_path}; lock kept "
+          f"(detach separately)", file=sys.stderr)
+
+
+def list_modules() -> None:
+    pp = ProjectPaths.current_or_none()
+    if pp is None:
+        return
+    with db.use_db(pp.db_path):
+        for m in db.proj_modules(pp.name):
+            print(m["name"])
+
+
+# ── CLI ───────────────────────────────────────────────────────────
+def _run(args) -> int:
+    if args.cmd == "init":
+        init(args.name)
+    elif args.cmd == "attach":
+        attach(args.root, args.name)
+    elif args.cmd == "use":
+        use(args.name)
+    elif args.cmd == "delete":
+        delete(args.name)
+    elif args.cmd == "refresh":
+        refresh()
+    elif args.cmd == "list":
+        list_all()
+    elif args.cmd == "list-modules":
+        list_modules()
+    else:
+        sys.exit(f"ERROR: unknown command {args.cmd!r}")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="project lifecycle")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    i = sub.add_parser("init", help="ensure dirs + DB (no attach)")
+    i.add_argument("name")
+
+    a = sub.add_parser("attach", help="init + lock + scan repo")
+    a.add_argument("root")
+    a.add_argument("name")
+
+    u = sub.add_parser("use", help="switch current project")
+    u.add_argument("name")
+
+    d = sub.add_parser("delete", help="wipe project dirs (runsdata kept)")
+    d.add_argument("name")
+
+    sub.add_parser("refresh", help="re-scan current project")
+    sub.add_parser("list", help="all attached projects, current marked")
+    sub.add_parser("list-modules", help="modules of current project")
+    return _run(ap.parse_args())
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

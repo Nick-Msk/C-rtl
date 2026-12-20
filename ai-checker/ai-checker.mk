@@ -309,15 +309,17 @@ install-completion:  ## install shell completion (auto-detects zsh/bash)
 	$(if $(SHELL_KIND),--shell=$(SHELL_KIND),)
 	@bash scripts/install-completion.sh
 
-ai-global-init:    ## ensure project: dirs + clone DB (idempotent)
+.PHONY: ai-global-init ai-global-attach ai-global-list ai-global-delete
+
+ai-global-init:    ## ensure project dirs + DB clone (PROJNAME= only)
 	@$(AI_RUN) src/proj.py init "$(PROJNAME)"
 
-ai-global-attach:  ## attach: init + scan repo + modules (PROJPATH= PROJNAME=)
+ai-global-attach:  ## init + attach files: scan repo, split modules
 	@$(AI_RUN) src/proj.py attach "$(PROJPATH)" "$(PROJNAME)"
 
 ai-global-list:    ## all attached projects, current marked
 	@$(AI_RUN) src/proj.py list-all
-	
+
 ai-global-delete:  ## wipe project dirs EXCEPT runsdata (DB never touched)
 	@$(AI_RUN) src/proj.py delete "$(PROJNAME)"
 

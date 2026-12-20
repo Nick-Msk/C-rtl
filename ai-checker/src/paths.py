@@ -28,7 +28,7 @@ def _find_home() -> Path:
 @dataclass(frozen=True)
 class ProjectPaths:
     name: str                  # 'ngutils' — имя репозитория
-    targetrepo_path: Path      # 1. код на ФС, может лежать вне home
+    targetrepo_path: Path | None = None     # 1. код на ФС, может лежать вне home
 
     # ── global: инфраструктура инструмента ──────────────────────
     global_home_path:           ClassVar[Path] = _find_home()
@@ -56,10 +56,20 @@ class ProjectPaths:
         return (self.global_runs_path
                 / f"{self.global_lock_current_prefix}{self.name}")
 
+    def _repo(self) -> Path:
+        if self.targetrepo_path is None:
+            sys.exit(f"ERROR: project {self.name!r} has no target repo; "
+                     f"run ai-global-attach PROJPATH=<dir> PROJNAME={self.name}")
+        return self.targetrepo_path
+
+
     # 2. рабочая область результата
     @property
-    def report_path(self) -> Path:
-        return self.global_reports_root / self.name
+    def repo_path(self) -> Path:
+        if self.targetrepo_path is None:
+            sys.exit(f"ERROR: project {self.name!r} has no target repo; "
+                     f"run ai-global-attach PROJPATH=<dir> PROJNAME={self.name}")
+        return self.targetrepo_path
 
     # 3. БД проекта + бэкапы
     @property
@@ -144,7 +154,7 @@ class ProjectPaths:
             ("global_db_backup_root",      self.global_db_backup_root),
             ("lockfile_path",              self.lockfile_path),
             ("current_lockfile_path",      self.current_lockfile_path),
-            ("targetrepo_path",            self.targetrepo_path),
+            ("targetrepo_path",            self.targetrepo_path or Path("-")),
             ("report_path",                self.report_path),
             ("db_path",                    self.db_path),
             ("backup_path",                self.backup_path),
@@ -204,16 +214,14 @@ class ProjectPaths:
 
     MODULE_ROOT: ClassVar[str] = "." # type: ignore
     global_lock_path: ClassVar[Path] = global_runs_path / "ai-checker.lock" # type: ignore
-
+    
     def module_root(self, module: str) -> Path:
-        """Код модуля в ЦЕЛЕВОМ репозитории."""
-        return (self.targetrepo_path if module == self.MODULE_ROOT
-                else self.targetrepo_path / module)
+        r = self.repo_path
+        return r if module == self.MODULE_ROOT else r / module
 
     def module_root_rel(self, relpath: str) -> Path:
-        """То же по projmodules.relativepath (он может отличаться от name)."""
-        return (self.targetrepo_path if relpath == self.MODULE_ROOT
-                else self.targetrepo_path / relpath)
+        r = self.repo_path
+        return r if relpath == self.MODULE_ROOT else r / relpath
 
     def checkout_module_root(self, module: str) -> Path:
         return (self.astcheckout_path if module == self.MODULE_ROOT
