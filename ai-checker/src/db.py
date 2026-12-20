@@ -211,7 +211,7 @@ def report_kind(report_path) -> str:
 
 
 def ensure_report(report_path: Path | str, *,
-                  project: str,
+                  module: str,
                   kind: str = "full",
                   model: str | None = None,
                   excluded_dirs: str = "") -> int | None:
@@ -237,8 +237,8 @@ def ensure_report(report_path: Path | str, *,
     # hist/. Re-point the existing row instead of duplicating it.
     with connect() as con:
         row = con.execute(
-            "SELECT id, run_id FROM report WHERE project = ? AND path LIKE ?",
-            (project, "%/" + p.name)).fetchone()
+            "SELECT id, run_id FROM report WHERE module = ? AND path LIKE ?",
+            (module, "%/" + p.name)).fetchone()
         if row:
             con.execute("UPDATE report SET path = ? WHERE id = ?",
                         (rel, row["id"]))
@@ -254,7 +254,7 @@ def ensure_report(report_path: Path | str, *,
             "VALUES ('check', '(adopted)', ?, ?, ?, 'ok', 0, 0, 0)",
             (model, ts, ts)).lastrowid
 
-    ingest_report(project=project, report_path=p, model=model,
+    ingest_report(project=module, report_path=p, model=model,
                   kind=kind, started=started, duration_s=None,
                   findings=findings, runid=runid,
                   excluded_dirs=excluded_dirs)
@@ -473,7 +473,7 @@ def _insert_issues(con, report_id: int,
     return inserted
 
 
-def ingest_report(*, project: str, report_path: Path, model: str,
+def ingest_report(*, module: str, report_path: Path, model: str,
                   kind: str, started: datetime, duration_s: float,
                   findings: list[dict],
                   runid: int | None = None,
@@ -502,12 +502,12 @@ def ingest_report(*, project: str, report_path: Path, model: str,
         con.execute("DELETE FROM report WHERE path = ?", (rel,))
         cur = con.execute(
             "INSERT INTO report "
-            "(project, path, base_sha, model, kind, started, "
-            " duration_s, run_id, baseline_branch, dt, excluded_dirs) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (project, rel, sha, model, kind,
+            "(module, path, base_sha, model, kind, started, "
+            " duration_s, run_id, baseline_branch, dt) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (module, rel, sha, model, kind,
              started.strftime("%Y-%m-%dT%H:%M:%S"), duration_s,
-             runid, baseline_branch, now, excluded_dirs))
+             runid, baseline_branch, now))
         report_id = cur.lastrowid
 
         _inserted = _insert_issues(con, 
@@ -546,22 +546,22 @@ def close_period(runid: int) -> tuple[int, list[str]]:
     total = 0
 
     with connect() as con:
-        projects = [r["project"] for r in con.execute(
-            "SELECT DISTINCT project FROM report WHERE run_id = ?",
+        modules = [r["module"] for r in con.execute(
+            "SELECT DISTINCT module FROM report WHERE run_id = ?",
             (runid,)).fetchall()]
 
-        for project in projects:
+        for module in modules:
             this_ids = [r["id"] for r in con.execute(
-                "SELECT id FROM report WHERE run_id = ? AND project = ?",
-                (runid, project)).fetchall()]
+                "SELECT id FROM report WHERE run_id = ? AND module = ?",
+                (runid, module)).fetchall()]
             if not this_ids:
                 continue
 
             ph_this = ",".join("?" * len(this_ids))
             older = [r["id"] for r in con.execute(
-                f"SELECT id FROM report WHERE project = ? "
+                f"SELECT id FROM report WHERE module = ? "
                 f"  AND id NOT IN ({ph_this})",
-                (project, *this_ids)).fetchall()]
+                (module, *this_ids)).fetchall()]
             if not older:
                 continue
 
@@ -1206,8 +1206,8 @@ def all_modules() -> list[dict]:
     return [dict(r) for r in rows]
 
 def summary_by_project_status(latest_only: bool = True) -> dict[str, dict[str, int]]:
-    """Returns {module: {status: count}} for the latest report per project."""
-    where = ("WHERE r.id = (SELECT MAX(id) FROM report WHERE project = r.project) "
+    """Returns {module: {status: count}} for the latest report per module."""
+    where = ("WHERE r.id = (SELECT MAX(id) FROM report WHERE module = r.module) "
              if latest_only else "")
     with connect() as con:
         rows = con.execute(
@@ -1471,10 +1471,10 @@ def llmrun_set_model(runid: int, name: str) -> bool:
 
 
 def report_base(report_path) -> dict | None:
-    """base_sha + baseline_branch + run_id + project for a report."""
+    """base_sha + baseline_branch + run_id + module for a report."""
     with connect() as con:
         r = con.execute(
-            "SELECT project, run_id, base_sha, baseline_branch "
+            "SELECT module, run_id, base_sha, baseline_branch "
             "FROM report WHERE path = ?", (_rel(report_path),)).fetchone()
     return dict(r) if r else None
 
@@ -1578,7 +1578,7 @@ def remote_links(module: str, backend: str) -> dict[int, dict]:
 def projects_for_run(runid: int) -> list[str]:
     with connect() as con:
         return [r["project"] for r in con.execute(
-            "SELECT DISTINCT project FROM report WHERE run_id = ?",
+            "SELECT DISTINCT module FROM report WHERE run_id = ?",
             (runid,)).fetchall()]
 
 
@@ -1640,8 +1640,8 @@ def tracker_milestones(tracker: str) -> list[str]:
 
 def known_projects() -> list[str]:
     with connect() as con:
-        return [r["project"] for r in con.execute(
-            "SELECT DISTINCT project FROM report ORDER BY project")]
+        return [r["module"] for r in con.execute(
+            "SELECT DISTINCT module FROM report ORDER BY project")]
 
 
 def issue_id_by_key(report_path, finding) -> int | None:
@@ -1679,6 +1679,7 @@ def keys_by_remote(ref: str, project: str | None = None
                    ) -> list[tuple[int, int, int]]:
     """Resolve a tracker ticket ref ('30', 'gitea:30', 'PROJ-42') to
     issue keys. Only LIVE links count: dry=0 and remote_id != ''."""
+
     backend, _, rid = ref.partition(":")
     if not rid:
         backend, rid = "", backend
@@ -1691,7 +1692,7 @@ def keys_by_remote(ref: str, project: str | None = None
         q += "AND rm.backend = ? "
         params.append(backend)
     if project:
-        q += "AND r.project = ? "
+        q += "AND r.module = ? "
         params.append(project)
     with connect() as con:
         rows = con.execute(q, params).fetchall()
@@ -1723,7 +1724,7 @@ def project_tokens_by_baseline(project: str, limit: int) -> list[dict]:
         if not {"baseline_runid", "origin_chars"} <= cols:
             return out
         rids = [r["run_id"] for r in con.execute(
-            "SELECT DISTINCT run_id FROM report WHERE project = ? "
+            "SELECT DISTINCT run_id FROM report WHERE module = ? "
             "AND run_id IS NOT NULL ORDER BY run_id DESC LIMIT ?",
             (project, limit))]
         for rid in rids:
@@ -2417,11 +2418,12 @@ def project_engine(project: str) -> str:
     engine lives on issue (FK -> engines.type), project on report:
     the JOIN is mandatory. Newest non-empty wins — a run that ingested
     0 findings leaves no issue rows, so we fall back to the prior one."""
+
     with connect() as con:
         r = con.execute(
             "SELECT i.engine FROM issue i "
             "JOIN report r ON r.id = i.report_id "
-            "WHERE r.project = ? AND i.engine IS NOT NULL AND i.engine != '' "
+            "WHERE r.module = ? AND i.engine IS NOT NULL AND i.engine != '' "
             "ORDER BY i.runid DESC, i.id DESC LIMIT 1", (project,)).fetchone()
         return (r["engine"] or "") if r else ""
     
