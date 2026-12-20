@@ -65,31 +65,56 @@ def _ensure_template() -> Path:
 
 
 def init(projname: str) -> ProjectPaths:
-    """Каталоги + клон БД. Идемпотентно. Lock НЕ создаёт, не сканирует."""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", projname):
-        sys.exit(f"ERROR: invalid PROJNAME {projname!r} "
-                 f"(alphanumeric, dash, underscore)")
+        sys.exit(f"ERROR: invalid PROJNAME {projname!r}")
     pp = ProjectPaths(name=projname)
     pp.mkdirs()
     tpl = _ensure_template()
     if pp.db_path.is_file():
         print(f"[proj] {projname}: db exists — {pp.db_path.name}")
-        return pp
-    with db.use_db(pp.db_path):
-        db.seed_defaults()
-        db_propagation.carry_ddls(tpl)
-        carried = db_propagation.carry_config_from(tpl)
-    print(f"[proj] {projname}: cloned {tpl.name} -> {pp.db_path.name}"
-          + (f", carried {carried}" if carried else ""), file=sys.stderr)
+    else:
+        with db.use_db(pp.db_path):
+            db.seed_defaults()
+            db_propagation.carry_ddls(tpl)
+            carried = db_propagation.carry_config_from(tpl)
+        print(f"[proj] {projname}: cloned {tpl.name} -> {pp.db_path.name}"
+              + (f", carried {carried}" if carried else ""),
+              file=sys.stderr)
+    # НЕ внутри else выше: состояние БД не имеет отношения к факту
+    # существования проекта.
+    if pp.existing_lockfile_path is None:
+        pp.lockfile_path.write_text("")
+        print(f"[proj] {projname}: lock created "
+              f"({pp.lockfile_path.name}, no target repo yet)",
+              file=sys.stderr)
+    else:
+        print(f"[proj] {projname}: lock exists, untouched")
     return pp
 
 
+def attach(root_str: str, projname: str) -> None:
+    """Реальное действие: init(ensure) + путь в lock + current + скан."""
+    root = Path(root_str).resolve()
+    if not root.is_dir():
+        sys.exit(f"ERROR: {root} is not a directory")
+    pp = init(projname)
+    lock = pp.existing_lockfile_path or pp.lockfile_path
+    lock.write_text(str(root) + "\n")          # путь кладёт только attach
+    _make_current(pp)
+    db.point_at_lock()
+    refresh()
+    print(f"[proj] attached {projname}: root={root} db={pp.db_path.name}",
+          file=sys.stderr)
+    
+
 # ── real: attach files ────────────────────────────────────────────
 def _make_current(pp: ProjectPaths) -> None:
-    """Ровно один lock.current.*; остальные понижаем до lock.*."""
+    """Ровно один lock.current.*: этот повышаем, остальные понижаем."""
     for other in ProjectPaths.all():
         if other.name != pp.name and other.current_lockfile_path.exists():
             other.current_lockfile_path.rename(other.lockfile_path)
+    if not pp.current_lockfile_path.exists():
+        pp.lockfile_path.rename(pp.current_lockfile_path)
     pp.current_lockfile_path.write_text(str(pp.repo_path) + "\n")
 
 
@@ -104,19 +129,6 @@ def refresh() -> None:
         c = db.projfiles_sync(scan_project(pp.repo_path))
     print(f"[proj] {pp.name}: +{c['added']} added, {c['restored']} restored, "
           f"{c['retyped']} retyped, {c['deleted']} deleted", file=sys.stderr)
-
-
-def attach(root_str: str, projname: str) -> None:
-    root = Path(root_str).resolve()
-    if not root.is_dir():
-        sys.exit(f"ERROR: {root} is not a directory")
-    init(projname)                                   # ensure dirs + DB
-    pp = ProjectPaths(name=projname, targetrepo_path=root)
-    _make_current(pp)
-    db.point_at_lock()
-    refresh()
-    print(f"[proj] attached {projname}: root={root} db={pp.db_path.name}",
-          file=sys.stderr)
 
 
 def use(projname: str) -> None:
@@ -137,24 +149,49 @@ def list_all() -> None:
 
 
 def delete(projname: str) -> None:
-    """Стирает каталоги проекта. runsdata (БД + бэкапы) — НИКОГДА.
-    Требует current: gitutil.git() работает в ROOT, а не в чужом репо."""
-    pp = ProjectPaths.by_name(projname)
-    cur = ProjectPaths.current_or_none()
-    if cur is None or cur.name != pp.name:
-        sys.exit(f"ERROR: {pp.name} must be current to delete its git "
-                 f"artifacts; run: make ai-proj-use PROJNAME={pp.name}")
-    gitutil.remove_ast_checkout(pp.repo_path, pp.name)
-    with db.use_db(pp.db_path):
-        for m in db.proj_modules(pp.name):
-            gitutil.clean_project(m["name"])
-    for d in (pp.report_path, pp.mergearea_path,
-              pp.astcheckout_path, pp.migration_backup_path):
+    """Удаляет всё, что от проекта осталось: каталоги, БД (+WAL),
+    бэкапы, lock. Работает при ЛЮБОМ состоянии реестра — полу-созданный
+    проект (БД без лока) удаляется так же. 'not attached' не причина
+    для отказа: cleanup и нужен, когда реестр рассогласован."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", projname):
+        sys.exit(f"ERROR: invalid PROJNAME {projname!r}")
+    pp = ProjectPaths(name=projname)
+    was_current = pp.current_lockfile_path.exists()
+
+    lock = pp.existing_lockfile_path
+    repo = None
+    if lock is not None:
+        repo = ProjectPaths.from_lock(lock).targetrepo_path
+    if repo is not None:
+        gitutil.remove_ast_checkout(repo, projname)   # worktree в целевом репо
+
+    removed: list[str] = []
+    for d in (pp.report_path, pp.mergearea_path, pp.astcheckout_path,
+              pp.migration_backup_path, pp.backup_path):
         if d.exists():
             shutil.rmtree(d, ignore_errors=True)
-            print(f"[proj] removed {d}")
-    print(f"[proj] {pp.name}: DB kept at {pp.db_path}; lock kept "
-          f"(detach separately)", file=sys.stderr)
+            removed.append(str(d))
+    if repo is not None:
+        gitutil.git_in(repo, "worktree", "prune", check=False)
+    for suffix in ("", "-wal", "-shm"):
+        q = pp.db_path.with_name(pp.db_path.name + suffix)
+        if q.exists():
+            q.unlink()
+            removed.append(q.name)
+    for lf in (pp.current_lockfile_path, pp.lockfile_path):
+        if lf.exists():
+            lf.unlink()
+            removed.append(lf.name)
+
+    if not removed:
+        print(f"[proj] {projname}: nothing to delete")
+        return
+    for r in removed:
+        print(f"[proj] removed {r}")
+    if was_current:
+        print(f"[proj] WARNING: удалён ТЕКУЩИЙ проект {projname}; "
+              f"текущего больше нет — make ai-proj-use PROJNAME=<proj> "
+              f"или make ai-global-attach …", file=sys.stderr)
 
 
 def list_modules() -> None:
@@ -241,6 +278,9 @@ def main() -> int:
 
     r = sub.add_parser("recreatedb", help="rebuild template check.db from check.sql")
     r.add_argument("config", nargs="?", default="", help="optional config dump .sql")
+
+    i = sub.add_parser("init", help="create project: dirs + DB + empty lock")
+    i.add_argument("name")
 
     return _run(ap.parse_args())
 

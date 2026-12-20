@@ -311,10 +311,10 @@ install-completion:  ## install shell completion (auto-detects zsh/bash)
 
 .PHONY: ai-global-init ai-global-attach ai-global-list ai-global-delete
 
-ai-global-init:    ## ensure project dirs + DB clone (PROJNAME= only)
+ai-global-init:    ## create project: dirs + DB + empty lock (PROJNAME=)
 	@$(AI_RUN) src/proj.py init "$(PROJNAME)"
-
-ai-global-attach:  ## init + attach files: scan repo, split modules
+	
+ai-global-attach:  ## init + point lock at PROJPATH + current + scan
 	@$(AI_RUN) src/proj.py attach "$(PROJPATH)" "$(PROJNAME)"
 
 ai-global-list:    ## all attached projects, current marked

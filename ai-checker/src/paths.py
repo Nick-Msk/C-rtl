@@ -190,14 +190,25 @@ class ProjectPaths:
     # ── конструирование ─────────────────────────────────────────
     @classmethod
     def from_lock(cls, lock: Path) -> ProjectPaths:
-        n, cur = lock.name, cls.global_lock_current_prefix
-        name = (n[len(cur):] if n.startswith(cur)
+        n = lock.name
+        name = (n[len(cls.global_lock_current_prefix):]
+                if n.startswith(cls.global_lock_current_prefix)
                 else n[len(cls.global_lock_prefix):])
         raw = lock.read_text(encoding="utf-8").strip()
+        if not raw:
+            return cls(name=name, targetrepo_path=None)   # init-only lock
         p = Path(raw)
         if not p.is_absolute() or not p.is_dir():
             sys.exit(f"ERROR: {lock.name} points to a bad path: {raw!r}")
         return cls(name=name, targetrepo_path=p.resolve())
+
+    @property
+    def existing_lockfile_path(self) -> Path | None:
+        if self.current_lockfile_path.exists():
+            return self.current_lockfile_path
+        if self.lockfile_path.exists():
+            return self.lockfile_path
+        return None
 
     @classmethod
     def all(cls) -> list[ProjectPaths]:
