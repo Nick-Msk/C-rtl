@@ -12,6 +12,32 @@ AI_RUN = cd "$(AI_CHECKER_DIR)" && \
 FIXLIST ?=  DRY_RUN ?=  FORCE ?=  ENGINE ?=  MODEL ?=
 MODULE ?=   NAME ?=     ACTOR ?=  STATUS ?=  NEW_STATUS ?=  ENABLED ?=
 
+# ── GLOBAL: реестр прикреплений (lock.*) и шаблон check.db ────────
+PROJPATH ?=
+PROJNAME ?=
+PROJECT  ?=
+CONFIG   ?=
+
+.PHONY: ai-global-init ai-global-attach ai-global-list ai-global-delete \
+        ai-global-recreatedb ai-global-use ai-global-detach ai-global-apply \
+        ai-proj-use ai-proj-detach ai-proj-reset ai-projapply
+ai-global-init:       ## create project: dirs + DB + empty lock (PROJNAME=)
+	@$(AI_RUN) src/proj.py init "$(PROJNAME)"
+ai-global-attach:     ## init + point lock at PROJPATH + current + scan
+	@$(AI_RUN) src/proj.py attach "$(PROJPATH)" "$(PROJNAME)"
+ai-global-list:       ## all attached projects, current marked
+	@$(AI_RUN) src/proj.py list-all
+ai-global-delete:     ## wipe project dirs + DB + lock (PROJNAME=)
+	@$(AI_RUN) src/proj.py delete "$(PROJNAME)"
+ai-global-recreatedb: ## rebuild template check.db from check.sql (+ CONFIG=)
+	@$(AI_RUN) src/proj.py recreatedb $(if $(CONFIG),"$(abspath $(CONFIG))",)
+ai-global-use:        ## switch current attachment (PROJNAME=, no re-scan)
+	@$(AI_RUN) src/proj.py use "$(PROJNAME)"
+ai-global-detach:     ## drop attachment (PROJNAME=, empty = current); DB kept
+	@$(AI_RUN) src/proj.py detach $(PROJNAME)"
+ai-global-apply:      ## carry template into project DBs (PROJECT=, empty=all)
+	@$(AI_RUN) src/projapply.py $(if $(PROJECT),--project $(PROJECT),)
+
 # РАСШИРЯЕТСЯ В ПАРСЕ: строка $(require_actor) в mk/config.mk не рецепт,
 # поэтому define обязан стоять ВЫШЕ include.
 define require_actor
