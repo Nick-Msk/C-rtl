@@ -259,9 +259,6 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="project lifecycle")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    i = sub.add_parser("init", help="ensure dirs + DB (no attach)")
-    i.add_argument("name")
-
     a = sub.add_parser("attach", help="init + lock + scan repo")
     a.add_argument("root")
     a.add_argument("name")
