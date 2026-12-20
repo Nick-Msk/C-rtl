@@ -66,10 +66,7 @@ class ProjectPaths:
     # 2. рабочая область результата
     @property
     def report_path(self) -> Path:
-        if self.targetrepo_path is None:
-            sys.exit(f"ERROR: project {self.name!r} has no target repo; "
-                     f"run ai-global-attach PROJPATH=<dir> PROJNAME={self.name}")
-        return self.targetrepo_path
+        return self.global_reports_path / self.name
 
     # 3. БД проекта + бэкапы
     @property
@@ -78,16 +75,16 @@ class ProjectPaths:
 
     @property
     def backup_path(self) -> Path:
-        return self.global_db_backup_root / self.name
+        return self.global_db_backup_path / self.name
 
     # 4/6. всё гитовое — в mergearea
     @property
     def mergearea_path(self) -> Path:
-        return self.global_mergearea_root / self.name
+        return self.global_mergearea_path / self.name
 
     @property
     def astcheckout_path(self) -> Path:
-        return self.global_astcheckout_root / self.name
+        return self.global_astcheckout_path / self.name
 
     # 5.1
     @property
@@ -132,7 +129,7 @@ class ProjectPaths:
     def mkdirs(self) -> None:
         for d in (self.report_path, self.backup_path,
                   self.migration_backup_path, self.mergearea_path,
-                  self.global_astcheckout_root):
+                  self.global_astcheckout_path):
             d.mkdir(parents=True, exist_ok=True)
 
     # ── отладка: полная карта путей ─────────────────────────────
@@ -151,7 +148,7 @@ class ProjectPaths:
             ("global_prompt_path",         self.global_prompt_path),
             ("global_test_path",           self.global_test_path),
             ("global_initdb_path",         self.global_initdb_path),
-            ("global_db_backup_root",      self.global_db_backup_root),
+            ("global_db_backup_path",      self.global_db_backup_path),
             ("lockfile_path",              self.lockfile_path),
             ("current_lockfile_path",      self.current_lockfile_path),
             ("targetrepo_path",            self.targetrepo_path or Path("-")),
