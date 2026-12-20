@@ -6,6 +6,7 @@ the user to re-type flags. Stored per scan-root in ast_projparams.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shlex
 import subprocess
@@ -19,6 +20,10 @@ _CC_BASE = re.compile(r"(?:^|/)[\w.+-]*(?:gcc|g\+\+|clang\+\+|clang|cc|c\+\+)$")
 _TWO = {"-isystem", "-iquote", "-idirafter", "-include"}
 _KEEP = {"-nostdinc", "-nostdinc++", "-undef", "-trigraphs",
          "-fms-extensions", "-fblocks", "-fshort-enums", "-fshort-wchar"}
+# GNU make 3.81 (системный на macOS) печатает `dir', 4.x — 'dir'.
+# Обе формы обязательны, иначе на macOS парсер ослепнет.
+_ENTER_RE = re.compile(r"^make(?:\[\d+\])?: Entering directory [`'](.+)'$")
+_LEAVE_RE = re.compile(r"^make(?:\[\d+\])?: Leaving directory [`'](.+)'$")
 
 # name -> (default, is_parsed, descr)
 # is_parsed=0 — выбор человека/ввод команды: посев только если строки НЕТ.
@@ -31,7 +36,7 @@ PARAMS: dict[str, tuple[str, int, str]] = {
     "include_dirs":  ("",         1, "-I/-isystem dirs, space-separated, build order"),
     "defines":       ("",         1, "-D macros, space-separated"),
     "extra_flags":   ("",         1, "parse-relevant flags (-include/-nostdinc/…)"),
-    "sources":       ("",         1, "source files this build compiles (-c args), module-relative"),
+    "sources":       ("",         1, "source files this build compiles (-c args), REPO-relative"),
     "strategy":      ("standard", 0, "declaration-slice strategy (standard)"),
 }
 
@@ -66,7 +71,9 @@ def capture_build_flags(cmd: str, cwd: Path) -> dict:
     argv = shlex.split(cmd)
     dry_argv = list(argv)
     if dry_argv and Path(dry_argv[0]).name.startswith("make"):
-        dry_argv = [dry_argv[0], "-nB"] + dry_argv[1:]
+        # -w: печатать Entering/Leaving. -C включает его сам, но рецепт
+        # с `cd dir && make` — нет, а именно он и ломает якорь.
+        dry_argv = [dry_argv[0], "-nBw"] + dry_argv[1:]
     dry_cmd = shlex.join(dry_argv)
 
     exts = {e.strip().lower() for e in
@@ -75,8 +82,11 @@ def capture_build_flags(cmd: str, cwd: Path) -> dict:
     if not exts:
         sys.exit("ERROR: params check.extensions is empty or absent")
 
+    # LC_ALL=C обязателен: маркеры локализованы, на русской локали
+    # парсер молча вернёт неверный якорь — хуже, чем явная ошибка.
     r = subprocess.run(dry_argv, cwd=cwd, capture_output=True,
-                       text=True, check=False)
+                       text=True, check=False,
+                       env={**os.environ, "LC_ALL": "C"})
 
     cc = std = None
     inc: list[str] = []
@@ -84,17 +94,37 @@ def capture_build_flags(cmd: str, cwd: Path) -> dict:
     extra: list[str] = []
     srcs: list[str] = []
 
+    root = cwd.resolve()
+    dirs: list[Path] = [root]        # стек каталогов make; корень — дно
+
+    def rel_to_root(arg: str) -> str:
+        """Аргумент компилятора -> путь от КОРНЯ РЕПО. outside-root
+        остаётся абсолютным: сборка, тянущая ../ neighbour, не должна
+        молча превращаться в несуществующий относительный путь."""
+        p = (dirs[-1] / arg).resolve()
+        try:
+            return str(p.relative_to(root))
+        except ValueError:
+            return str(p)
+
     def add(seq: list[str], val: str) -> None:
         if val and val not in seq:
             seq.append(val)
 
     for ln in r.stdout.splitlines():
+        s = ln.strip()
+        m = _ENTER_RE.match(s)
+        if m:
+            dirs.append(Path(m.group(1)).resolve())
+            continue
+        if _LEAVE_RE.match(s) and len(dirs) > 1:
+            dirs.pop()
+            continue
         try:
             toks = shlex.split(ln, comments=True)
         except ValueError:
             continue
-        if not toks or not _CC_BASE.search(toks[0]):
-            continue
+
         cc = cc or toks[0]
         i = 1
         while i < len(toks):
@@ -121,11 +151,11 @@ def capture_build_flags(cmd: str, cwd: Path) -> dict:
             elif t in _KEEP:
                 add(extra, t)
             elif t == "-c":
-                add(srcs, nxt); i += 2; continue
+                add(srcs, rel_to_root(nxt)); i += 2; continue
             elif (not t.startswith("-")
                   and Path(t).suffix.lower() in exts
                   and toks[i - 1] != "-o"):
-                add(srcs, t)               # cc foo.c -o foo (без -c)
+                add(srcs, rel_to_root(t))               # cc foo.c -o foo (без -c)
             i += 1
 
     if cc is None:
@@ -140,7 +170,7 @@ def capture_build_flags(cmd: str, cwd: Path) -> dict:
         "include_dirs": " ".join(inc),
         "defines": " ".join(defn.values()),
         "extra_flags": " ".join(extra),
-        "sources": " ".join(sorted({str(Path(s)) for s in srcs})),
+        "sources": " ".join(sorted(set(srcs))),
     }
 
 def store_build_flags(projname: str, module: str, flags: dict) -> None:

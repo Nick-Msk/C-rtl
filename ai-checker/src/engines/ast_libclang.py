@@ -623,7 +623,7 @@ class Engine:
                 continue
             if f.suffix.lower() not in exts:
                 drop.append(f.name)
-            elif str(sub) in built or (
+            elif str(rel) in built or (
                     sub.parts[0] == "include"
                     and f.suffix.lower() in HEADER_EXTS):
                 keep.append(self.checkout / rel)
