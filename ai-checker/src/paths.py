@@ -29,6 +29,7 @@ def _find_home() -> Path:
 class ProjectPaths:
     name: str                  # 'ngutils' — имя репозитория
     targetrepo_path: Path | None = None     # 1. код на ФС, может лежать вне home
+    global_db_prefix: ClassVar[str] = "check-"
 
     # ── global: инфраструктура инструмента ──────────────────────
     global_home_path:           ClassVar[Path] = _find_home()
@@ -71,8 +72,8 @@ class ProjectPaths:
     # 3. БД проекта + бэкапы
     @property
     def db_path(self) -> Path:
-        return self.global_runs_path / f"check-{self.name}.db"
-
+        return self.global_runs_path / f"{self.global_db_prefix}{self.name}.db"
+    
     @property
     def backup_path(self) -> Path:
         return self.global_db_backup_path / self.name
@@ -110,6 +111,20 @@ class ProjectPaths:
     @property
     def fix_path(self) -> Path:
         return self.report_path / "fix"
+
+    @classmethod
+    def name_from_db(cls, db_path: Path) -> str:
+        """'check-iproj2.db' -> 'iproj2'; 'check.db' -> '' (шаблон)."""
+        stem = db_path.stem
+        return (stem[len(cls.global_db_prefix):]
+                if stem.startswith(cls.global_db_prefix) else "")
+
+    @classmethod
+    def backup_path_for(cls, db_path: Path) -> Path:
+        """Каталог бэкапов по ФАЙЛУ БД, не по current-lock: carry_ddls
+        вызывается под use_db() для любой цели, а шаблон бэкапится
+        до появления текущего проекта."""
+        return cls.global_db_backup_path / (cls.name_from_db(db_path) or "template")
 
     # отчёт: имя детерминировано, путь выводим без БД
     def report_file(self, module: str, engine: str, runid: int,

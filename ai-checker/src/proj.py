@@ -8,6 +8,7 @@ import argparse
 import re
 import shutil
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import db
@@ -164,6 +165,35 @@ def list_modules() -> None:
         for m in db.proj_modules(pp.name):
             print(m["name"])
 
+def recreatedb(config_file: str = "") -> None:
+    """Пересобрать ШАБЛОН check.db из config/check.sql + сид, затем
+    опционально накатить дамп конфига. Проектные БД не трогаются."""
+    tpl = ProjectPaths.global_initdb_path
+    if tpl.is_file():
+        bkp = ProjectPaths.backup_path_for(tpl)
+        bkp.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        dst = bkp / f"{tpl.stem}_{ts}{tpl.suffix}"
+        shutil.copy2(tpl, dst)
+        print(f"[proj] template backed up: {dst}", file=sys.stderr)
+        # WAL: удалить ВСЕ три файла. Свежий .db рядом со старым -wal
+        # SQLite прочитает как повреждённый/воскресившийся.
+        for suffix in ("", "-wal", "-shm"):
+            p = tpl.with_name(tpl.name + suffix)
+            if p.exists():
+                p.unlink()
+    with db.use_db(tpl):
+        db.seed_defaults()
+    print(f"[proj] template rebuilt: {tpl.name} "
+          f"(schema v{db.SCHEMA_VERSION})", file=sys.stderr)
+    if config_file:
+        p = Path(config_file).resolve()
+        if not p.is_file():
+            sys.exit(f"ERROR: config dump not found: {p}")
+        with db.use_db(tpl):
+            db.restore_config_sql(p.read_text(encoding="utf-8"))
+        print(f"[proj] config applied: {p.name}", file=sys.stderr)
+
 
 # ── CLI ───────────────────────────────────────────────────────────
 def _run(args) -> int:
@@ -181,6 +211,8 @@ def _run(args) -> int:
         list_all()
     elif args.cmd == "list-modules":
         list_modules()
+    elif args.cmd == "recreatedb":
+        recreatedb(args.config)
     else:
         sys.exit(f"ERROR: unknown command {args.cmd!r}")
     return 0
@@ -206,6 +238,10 @@ def main() -> int:
     sub.add_parser("refresh", help="re-scan current project")
     sub.add_parser("list", help="all attached projects, current marked")
     sub.add_parser("list-modules", help="modules of current project")
+
+    r = sub.add_parser("recreatedb", help="rebuild template check.db from check.sql")
+    r.add_argument("config", nargs="?", default="", help="optional config dump .sql")
+
     return _run(ap.parse_args())
 
 

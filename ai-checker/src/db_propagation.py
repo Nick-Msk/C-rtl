@@ -456,7 +456,9 @@ def carry_ddls(src: Path) -> dict:
 def _backup_db() -> Path:
     """Snapshot the CURRENT db into runsdata/backups/<name>_<ts>.db via
     sqlite3 backup API (consistent even mid-transaction), read-only source."""
-    backups = db.DB_PATH.parent / "backups"
+    
+    from paths import ProjectPaths
+    backups = ProjectPaths.backup_path_for(db.DB_PATH)
     backups.mkdir(parents=True, exist_ok=True)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     dst = backups / f"{db.DB_PATH.stem}_{ts}{db.DB_PATH.suffix}"

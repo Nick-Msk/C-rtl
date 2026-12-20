@@ -323,6 +323,9 @@ ai-global-list:    ## all attached projects, current marked
 ai-global-delete:  ## wipe project dirs EXCEPT runsdata (DB never touched)
 	@$(AI_RUN) src/proj.py delete "$(PROJNAME)"
 
+ai-global-recreatedb:  ## rebuild template check.db from check.sql (+ CONFIG=<dump.sql>)
+	@$(AI_RUN) src/proj.py recreatedb $(if $(CONFIG),"$(abspath $(CONFIG))",)
+
 EMBED_PG_DIR = $(AI_CHECKER_DIR)/embed-pg
 PG_VAR       = $(AI_CHECKER_DIR)/runsdata/embed-pg
 PG_SOCK      = $(PG_VAR)/pgsock
