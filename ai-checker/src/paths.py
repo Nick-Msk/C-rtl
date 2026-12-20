@@ -33,14 +33,14 @@ class ProjectPaths:
     # ── global: инфраструктура инструмента ──────────────────────
     global_home_path:           ClassVar[Path] = _find_home()
     global_runs_path:           ClassVar[Path] = global_home_path / "runsdata"
-    global_reports_root:        ClassVar[Path] = global_home_path / "reports"
-    global_mergearea_root:      ClassVar[Path] = global_home_path / "mergearea"
-    global_astcheckout_root:    ClassVar[Path] = global_mergearea_root / "ast-checkout"
+    global_reports_path:        ClassVar[Path] = global_home_path / "reports"
+    global_mergearea_path:      ClassVar[Path] = global_home_path / "mergearea"
+    global_astcheckout_path:    ClassVar[Path] = global_mergearea_path / "ast-checkout"
     global_migration_path:      ClassVar[Path] = global_home_path / "migration"
     global_prompt_path:         ClassVar[Path] = global_home_path / "prompts"
     global_test_path:           ClassVar[Path] = global_home_path / "tests"
     global_initdb_path:         ClassVar[Path] = global_runs_path / "check.db"
-    global_db_backup_root:      ClassVar[Path] = global_runs_path / "check_db_bkps"
+    global_db_backup_path:      ClassVar[Path] = global_runs_path / "check_db_bkps"
     global_lock_prefix:         ClassVar[str] = "lock."
     global_lock_current_prefix: ClassVar[str] = "lock.current."
     global_config_path:         ClassVar[Path] = global_home_path / "config"
@@ -144,9 +144,9 @@ class ProjectPaths:
         rows: list[tuple[str, Path]] = [
             ("global_home_path",           self.global_home_path),
             ("global_runs_path",           self.global_runs_path),
-            ("global_reports_root",        self.global_reports_root),
-            ("global_mergearea_root",      self.global_mergearea_root),
-            ("global_astcheckout_root",    self.global_astcheckout_root),
+            ("global_reports_path",        self.global_reports_path),
+            ("global_mergearea_path",      self.global_mergearea_path),
+            ("global_astcheckout_path",    self.global_astcheckout_path),
             ("global_migration_path",      self.global_migration_path),
             ("global_prompt_path",         self.global_prompt_path),
             ("global_test_path",           self.global_test_path),
