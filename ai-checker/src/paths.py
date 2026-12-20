@@ -57,12 +57,24 @@ class ProjectPaths:
         return (self.global_runs_path
                 / f"{self.global_lock_current_prefix}{self.name}")
 
-    def _repo(self) -> Path:
+    MODULE_ROOT: ClassVar[str] = "." # type: ignore
+    global_lock_path: ClassVar[Path] = global_runs_path / "ai-checker.lock" # type: ignore
+    
+    @property
+    def repo_path(self) -> Path:
+        """Корень целевого репозитория; громкий отказ для init-only."""
         if self.targetrepo_path is None:
             sys.exit(f"ERROR: project {self.name!r} has no target repo; "
-                     f"run ai-global-attach PROJPATH=<dir> PROJNAME={self.name}")
+                        f"run ai-global-attach PROJPATH=<dir> PROJNAME={self.name}")
         return self.targetrepo_path
+    
+    def module_root(self, module: str) -> Path:
+        r = self.repo_path
+        return r if module == self.MODULE_ROOT else r / module
 
+    def module_root_rel(self, relpath: str) -> Path:
+        r = self.repo_path
+        return r if relpath == self.MODULE_ROOT else r / relpath
 
     # 2. рабочая область результата
     @property
@@ -235,16 +247,6 @@ class ProjectPaths:
         sys.exit(f"ERROR: project {name!r} not attached; "
                  f"make ai-global-attach PROJPATH=<dir> PROJNAME={name}")
 
-    MODULE_ROOT: ClassVar[str] = "." # type: ignore
-    global_lock_path: ClassVar[Path] = global_runs_path / "ai-checker.lock" # type: ignore
-    
-    def module_root(self, module: str) -> Path:
-        r = self.repo_path
-        return r if module == self.MODULE_ROOT else r / module
-
-    def module_root_rel(self, relpath: str) -> Path:
-        r = self.repo_path
-        return r if relpath == self.MODULE_ROOT else r / relpath
 
     def checkout_module_root(self, module: str) -> Path:
         return (self.astcheckout_path if module == self.MODULE_ROOT
