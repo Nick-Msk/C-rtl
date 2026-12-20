@@ -65,7 +65,7 @@ class ProjectPaths:
 
     # 2. рабочая область результата
     @property
-    def repo_path(self) -> Path:
+    def report_path(self) -> Path:
         if self.targetrepo_path is None:
             sys.exit(f"ERROR: project {self.name!r} has no target repo; "
                      f"run ai-global-attach PROJPATH=<dir> PROJNAME={self.name}")
