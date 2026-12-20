@@ -2164,37 +2164,49 @@ def _module_matcher():
     return match
 
 
-def projmodules_sync(scanned: dict[str, str]) -> dict[str, int]:
+def projmodules_sync(scanned: dict[str, str],
+                     projname: str | None = None) -> dict[str, int]:
     """name -> relativepath from the scan. excl/descr DB-owned, never
-    reset. '.' lives only while no real submodule exists."""
+    reset. '.' lives only while no real submodule exists.
+    projname is the PROJECT (FK -> projpaths.name), never the module
+    name; defaults to the current attachment."""
+    projname = projname or get_current_project()
+    if not projname:
+        sys.exit("[ai-proj] no current project for projmodules_sync")
     now = _now_iso()
     c = {"added": 0, "restored": 0, "deleted": 0}
-    real = {n: p for n, p in scanned.items() if n != "."}
-    want = {n: p for n, p in scanned.items() if n != "."} if real \
-        else dict(scanned)
+    real = {n: p for n, p in scanned.items()
+            if n != ProjectPaths.MODULE_ROOT}
+    want = real if real else dict(scanned)
     with connect() as con:
         cur = {r["name"]: r["del"] for r in con.execute(
-            "SELECT projname, del FROM projmodules")}
+            "SELECT name, del FROM projmodules WHERE projname = ?",
+            (projname,))}
         for name, rel in want.items():
             old = cur.get(name)
             if old is None:
-                descr = "all proj defaulted" if name == "." else ""
+                descr = ("all proj defaulted"
+                         if name == ProjectPaths.MODULE_ROOT else "")
                 con.execute(
                     "INSERT INTO projmodules "
-                    "(projname, relativepath, descr, del, excl, dt) "
-                    "VALUES (?, ?, ?, 0, 0, ?)", (name, rel, descr, now))
+                    "(projname, name, relativepath, descr, del, excl, dt) "
+                    "VALUES (?, ?, ?, ?, 0, 0, ?)",
+                    (projname, name, rel, descr, now))
                 c["added"] += 1
                 print(f"[ai-proj] module {name} ({rel}) added")
             elif old == 1:
-                con.execute("UPDATE projmodules SET del=0, relativepath=?, "
-                            "dt=? WHERE projname=?", (rel, now, name))
+                con.execute(
+                    "UPDATE projmodules SET del=0, relativepath=?, dt=? "
+                    "WHERE projname=? AND name=?",
+                    (rel, now, projname, name))
                 c["restored"] += 1
         for name, del_flag in cur.items():
             if name == ProjectPaths.MODULE_ROOT:
-                continue                      # structural, always alive
+                continue                  # structural, always alive
             if name not in want and del_flag == 0:
-                con.execute("UPDATE projmodules SET del=1, dt=? WHERE name=?",
-                            (now, name))
+                con.execute("UPDATE projmodules SET del=1, dt=? "
+                            "WHERE projname=? AND name=?",
+                            (now, projname, name))
                 c["deleted"] += 1
     return c
 

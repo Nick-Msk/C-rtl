@@ -124,8 +124,8 @@ def refresh() -> None:
     pp = ProjectPaths.current()
     db.point_at_lock()
     with db.use_db(pp.db_path):
-        db.set_project_paths([str(pp.repo_path)], pp.name)
-        db.projmodules_sync(scan_modules(pp.repo_path))
+        db.set_project_paths([str(pp.repo_path)], pp.name)   # ДО sync: FK
+        db.projmodules_sync(scan_modules(pp.repo_path), pp.name)
         c = db.projfiles_sync(scan_project(pp.repo_path))
     print(f"[proj] {pp.name}: +{c['added']} added, {c['restored']} restored, "
           f"{c['retyped']} retyped, {c['deleted']} deleted", file=sys.stderr)
