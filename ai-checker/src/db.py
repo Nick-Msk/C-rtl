@@ -2100,17 +2100,35 @@ def proj_excludes() -> tuple[set[str], set[str]]:
 
 
 def set_project_paths(paths: list[str], name: str = "") -> None:
-    """Replace the scan roots of the CURRENT db. projpaths.name is
-    NOT NULL with no DEFAULT: fall back to the root's basename."""
-
+    """Replace the scan roots of the CURRENT db DIFFERENTIALLY.
+    A blind DELETE FROM projpaths cascades into projmodules and is
+    blocked by projfiles.module / ast_projparams (no ON DELETE there);
+    and even a successful cascade would reset DB-owned module policy
+    (excl/descr) and manual pins on every refresh. Unchanged roots
+    must be a no-op."""
+    
     now = _now_iso()
+    want: dict[str, str] = {}
+    for p in paths:
+        root = Path(p).resolve()
+        want[str(root)] = name or root.name
     with connect() as con:
-        con.execute("DELETE FROM projpaths")
-        for p in paths:
-            root = Path(p).resolve()
-            con.execute("INSERT OR IGNORE INTO projpaths (path, name, dt) "
-                        "VALUES (?, ?, ?)",
-                        (str(root), name or root.name, now))
+        have = {r["path"]: r["name"] for r in con.execute(
+            "SELECT path, name FROM projpaths")}
+        for path in sorted(set(have) - set(want)):
+            con.execute("DELETE FROM projpaths WHERE path = ?", (path,))
+        for path, pname in sorted(want.items()):
+            if path not in have:
+                con.execute("INSERT INTO projpaths (path, name, dt) "
+                            "VALUES (?, ?, ?)", (path, pname, now))
+                continue
+            if have[path] != pname:
+                # projmodules.projname ссылается на name без ON UPDATE
+                # CASCADE: переименование проекта внутри его же БД —
+                # отдельная операция, не refresh.
+                sys.exit(f"ERROR: projpaths name mismatch for {path}: "
+                         f"db has {have[path]!r}, given {pname!r}; "
+                         f"renaming a project is not a refresh")
 
 
 def proj_modules(projname: str | None = None,
