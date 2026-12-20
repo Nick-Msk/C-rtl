@@ -551,7 +551,7 @@ def gather_context_files(finding: dict,
             hits.append(p)
     if hits:
         return hits
-    gf = gather_files(project)
+    gf = gather_files(project.name)
     return ([f for f in gf if f.suffix.lower() not in HEADER_EXTS]
             + [f for f in gf if f.suffix.lower() in HEADER_EXTS])
 
