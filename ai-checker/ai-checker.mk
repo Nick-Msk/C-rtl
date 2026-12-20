@@ -30,7 +30,7 @@ include $(AI_CHECKER_DIR)/mk/status.mk
 include $(AI_CHECKER_DIR)/mk/decide.mk
 include $(AI_CHECKER_DIR)/mk/config.mk
 include $(AI_CHECKER_DIR)/mk/git.mk
-# include $(AI_CHECKER_DIR)/mk/tracker.mk
+include $(AI_CHECKER_DIR)/mk/tracker.mk
 # include $(AI_CHECKER_DIR)/mk/proj.mk
 # include $(AI_CHECKER_DIR)/mk/ast.mk
 # include $(AI_CHECKER_DIR)/mk/doxy.mk
