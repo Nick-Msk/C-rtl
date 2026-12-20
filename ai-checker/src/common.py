@@ -16,7 +16,7 @@ from paths import ProjectPaths
 # ── Paths ────────────────────────────────────────────────────────────
 AI_ROOT   = ProjectPaths.global_home_path      # алиас, не второй владелец
 RUNS_ROOT = ProjectPaths.global_runs_path
-OUT_ROOT  = ProjectPaths.global_reports_root
+OUT_ROOT  = ProjectPaths.global_reports_path
 LOCK_PATH = ProjectPaths.global_lock_path
 
 _TESTING = os.environ.get("TESTING", "").strip().lower() in ("1","true","yes","on")
