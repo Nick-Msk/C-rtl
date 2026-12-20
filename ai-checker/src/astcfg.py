@@ -33,7 +33,7 @@ PARAMS: dict[str, tuple[str, int, str]] = {
     "build_cmd":     ("",         0, "command the flags were captured from"),
     "dry_build_cmd": ("",         1, "dry-run command actually executed"),
     "std":           ("",         1, "-std= value (C/C++ standard)"),
-    "include_dirs":  ("",         1, "-I/-isystem dirs, space-separated, build order"),
+    "include_dirs":  ("",         1, "-I/-isystem dirs, REPO-relative, build order"),
     "defines":       ("",         1, "-D macros, space-separated"),
     "extra_flags":   ("",         1, "parse-relevant flags (-include/-nostdinc/…)"),
     "sources":       ("",         1, "source files this build compiles (-c args), REPO-relative"),
@@ -133,9 +133,9 @@ def capture_build_flags(cmd: str, cwd: Path) -> dict:
             if t.startswith("-std="):
                 std = std or t[5:]
             elif t == "-I":
-                add(inc, nxt); i += 2; continue
+                add(inc, rel_to_root(nxt)); i += 2; continue
             elif t.startswith("-I"):
-                add(inc, t[2:])
+                add(inc, rel_to_root(t[2:]))
             elif t == "-D":
                 defn.setdefault(nxt.split("=", 1)[0], nxt)
                 i += 2; continue
@@ -144,9 +144,9 @@ def capture_build_flags(cmd: str, cwd: Path) -> dict:
                 defn.setdefault(v.split("=", 1)[0], v)
             elif t in _TWO:
                 if t == "-include":
-                    add(extra, t); add(extra, nxt)
+                    add(extra, t); add(extra, rel_to_root(nxt))
                 else:
-                    add(inc, nxt)          # -isystem/-iquote/-idirafter
+                    add(inc, rel_to_root(nxt))          # -isystem/-iquote/-idirafter
                 i += 2; continue
             elif t in _KEEP:
                 add(extra, t)

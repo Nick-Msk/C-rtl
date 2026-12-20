@@ -77,7 +77,13 @@ class Engine:
         # ONE checkout call, before anything derived from it
         self.checkout = gitutil.ensure_ast_checkout_updated(
             self.orig_root, self.projname, pinned=self._pinned(ctx))
-        self.module_root = self.checkout / self.module
+        self.module_rel = self._module_relpath()
+        mr = self.module_rel
+        self.orig_module_root = (self.orig_root if mr == ProjectPaths.MODULE_ROOT
+                                 else self.orig_root / mr)
+        self.module_root = (self.checkout if mr == ProjectPaths.MODULE_ROOT
+                            else self.checkout / mr)
+        
         self.ctx = base.RunContext(
             project=ctx.project, 
             lang=ctx.lang,
@@ -385,7 +391,7 @@ class Engine:
                 continue
             path = Path(d)
             if not path.is_absolute():
-                path = (self.module_root / path).resolve()   # ← МОДУЛЬ
+                path = (self.checkout / path).resolve()
             flags.append(f"-I{path}")
         for d in (p.get("defines") or "").split():
             if d:
@@ -597,7 +603,7 @@ class Engine:
         return exts
 
     def _built(self) -> set[str]:
-        """Module-relative sources this build compiles (-c args of make)."""
+        """Repo-relative sources this build compiles (-c args of make)."""
 
         raw = db.ast_param(self.projname, "sources", module=self.module)
         self._log(f"[ast] DEBUG _built: projname={self.projname}, module={self.module}, sources={raw!r}")
@@ -607,7 +613,7 @@ class Engine:
     def _select(self, files: list[Path]) -> list[Path]:
         """Inventory -> checkout paths of what THIS build owns.
         Two different anchors, on purpose: the checkout mirrors the
-        REPO, while `built` is MODULE-relative (that is where make ran).
+        REPO, while `built` is REPO-relative (that is where make ran).
         Slicing parts[1:] conflated them and broke module '.'."""
         
         exts, built = self._exts(), self._built()
