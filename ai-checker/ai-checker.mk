@@ -27,7 +27,7 @@ include $(AI_CHECKER_DIR)/mk/check.mk
 include $(AI_CHECKER_DIR)/mk/fix.mk
 include $(AI_CHECKER_DIR)/mk/merge.mk
 include $(AI_CHECKER_DIR)/mk/status.mk
-# include $(AI_CHECKER_DIR)/mk/decide.mk
+include $(AI_CHECKER_DIR)/mk/decide.mk
 # include $(AI_CHECKER_DIR)/mk/config.mk
 # include $(AI_CHECKER_DIR)/mk/git.mk
 # include $(AI_CHECKER_DIR)/mk/tracker.mk
