@@ -93,13 +93,13 @@ def init(projname: str) -> ProjectPaths:
 
 
 def attach(root_str: str, projname: str) -> None:
-    """Реальное действие: init(ensure) + путь в lock + current + скан."""
     root = Path(root_str).resolve()
     if not root.is_dir():
         sys.exit(f"ERROR: {root} is not a directory")
-    pp = init(projname)
-    lock = pp.existing_lockfile_path or pp.lockfile_path
-    lock.write_text(str(root) + "\n")          # путь кладёт только attach
+    init(projname)                          # каталоги + БД + lock.<name> (пустой)
+    pre = ProjectPaths(name=projname)       # pre-attach: пути тула, репо нет
+    pre.lockfile_path.write_text(str(root) + "\n")
+    pp = ProjectPaths.from_lock(pre.lockfile_path)   # post-attach: объект = состояние лока
     _make_current(pp)
     db.point_at_lock()
     refresh()
