@@ -2174,20 +2174,20 @@ def projmodules_sync(scanned: dict[str, str]) -> dict[str, int]:
         else dict(scanned)
     with connect() as con:
         cur = {r["name"]: r["del"] for r in con.execute(
-            "SELECT name, del FROM projmodules")}
+            "SELECT projname, del FROM projmodules")}
         for name, rel in want.items():
             old = cur.get(name)
             if old is None:
                 descr = "all proj defaulted" if name == "." else ""
                 con.execute(
                     "INSERT INTO projmodules "
-                    "(name, relativepath, descr, del, excl, dt) "
+                    "(projname, relativepath, descr, del, excl, dt) "
                     "VALUES (?, ?, ?, 0, 0, ?)", (name, rel, descr, now))
                 c["added"] += 1
                 print(f"[ai-proj] module {name} ({rel}) added")
             elif old == 1:
                 con.execute("UPDATE projmodules SET del=0, relativepath=?, "
-                            "dt=? WHERE name=?", (rel, now, name))
+                            "dt=? WHERE projname=?", (rel, now, name))
                 c["restored"] += 1
         for name, del_flag in cur.items():
             if name == ProjectPaths.MODULE_ROOT:
