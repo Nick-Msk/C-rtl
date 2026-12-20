@@ -12,7 +12,3 @@ ai-test-init:  ## create/reset the self-test sandbox (repo + test DB + seeds)
 ai-test-run:  ## run DB-driven self-test cases (CASE=testprj1 optional)
 	@$(AI_RUN) tests/runner.py $(CASE)
 
-# старые имена — алиасы
-ai-init-selftest: ai-test-init
-ai-selftest: ai-test-run
-
