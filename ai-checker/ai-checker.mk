@@ -68,7 +68,7 @@ include $(AI_CHECKER_DIR)/mk/ast.mk
 include $(AI_CHECKER_DIR)/mk/doxy.mk
 include $(AI_CHECKER_DIR)/mk/db.mk
 include $(AI_CHECKER_DIR)/mk/test.mk
-# include $(AI_CHECKER_DIR)/mk/misc.mk
+include $(AI_CHECKER_DIR)/mk/misc.mk
 
 .PHONY: ai-help _ai_targets
 
