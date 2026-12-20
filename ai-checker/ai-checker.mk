@@ -49,6 +49,12 @@ define require_actor
 }
 endef
 
+# ── булева истинность для всех knobs (единственное определение) ──
+# 1/true/yes/on/y в любом обычном регистре = истина.
+# Пусто, 0/false/no/off и всё прочее = ложь.
+AI_TRUE_WORDS := 1 true True TRUE yes Yes YES on On ON y Y
+ai-true = $(filter $(AI_TRUE_WORDS),$(strip $(1)))
+
 include $(AI_CHECKER_DIR)/mk/check.mk
 include $(AI_CHECKER_DIR)/mk/fix.mk
 include $(AI_CHECKER_DIR)/mk/merge.mk
