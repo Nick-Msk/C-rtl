@@ -40,8 +40,6 @@ include $(AI_CHECKER_DIR)/mk/tracker.mk
 
 .PHONY: ai-help _ai_targets
 
-.PHONY: ai-help _ai_targets
-
 ai-help:  ## full AI help (knobs, examples, env vars)
 	@echo "ai-checker — AI review / fix / status pipeline"
 	@echo ""
