@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import re
 import shutil
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -232,6 +233,25 @@ def recreatedb(config_file: str = "") -> None:
         print(f"[proj] config applied: {p.name}", file=sys.stderr)
 
 
+def arch(out: str = "") -> None:
+    """Упаковать отчёты ТЕКУЩЕГО проекта. Путь берётся из paths,
+    здесь не собирается: reports/<proj> — единственный владелец.
+    Архив кладётся ВНЕ reports/, иначе следующий прогон упакует
+    предыдущий архив внутрь себя."""
+    pp = ProjectPaths.current()
+    src = pp.report_path
+    if not src.is_dir() or not any(src.iterdir()):
+        print(f"[proj] {pp.name}: nothing to archive ({src})")
+        return
+    dst = (Path(out).resolve() if out
+           else ProjectPaths.global_home_path / f"{pp.name}-reports.tar.zst")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    # tar, а не tarfile: zstd в stdlib появился только в 3.14
+    subprocess.run(["tar", "-C", str(src.parent), "--zstd",
+                    "-cf", str(dst), pp.name], check=True)
+    print(f"[proj] {pp.name}: {dst} ({dst.stat().st_size:,} bytes)")
+
+
 # ── CLI ───────────────────────────────────────────────────────────
 def _run(args) -> int:
     if args.cmd == "init":
@@ -250,6 +270,8 @@ def _run(args) -> int:
         list_modules()
     elif args.cmd == "recreatedb":
         recreatedb(args.config)
+    elif args.cmd == "arch":
+        arch(args.out)
     else:
         sys.exit(f"ERROR: unknown command {args.cmd!r}")
     return 0
@@ -275,6 +297,10 @@ def main() -> int:
 
     r = sub.add_parser("recreatedb", help="rebuild template check.db from check.sql")
     r.add_argument("config", nargs="?", default="", help="optional config dump .sql")
+
+    ar = sub.add_parser("arch", help="pack current project's reports into tar.zst")
+    ar.add_argument("out", nargs="?", default="",
+               help="output file (default: <proj>-reports.tar.zst in tool root)")
 
     i = sub.add_parser("init", help="create project: dirs + DB + empty lock")
     i.add_argument("name")
