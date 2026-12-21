@@ -13,16 +13,16 @@ from common import OUT_ROOT, ROOT, rel_display
 from report import fmt_dur, issue_display_key
 
 
-def _print_engine(project: str) -> None:
+def _print_engine(module: str) -> None:
     """Which engine produced the latest report; for AST also the build
     command its flags came from. chunk has no initiating command."""
-    eng = db.project_engine(project)
+    eng = db.project_engine(module)
     if not eng:
         return
     line = f"engine: {eng}"
     if eng.startswith("ast"):
         cmd = db.ast_param(db.projpath_name_for(ROOT), "build_cmd", "",
-                           module=project)
+                           module=module)
         if cmd:
             line += f"   build: {cmd}"
     print(line)
@@ -70,8 +70,8 @@ def cmd_summary(as_json: bool) -> int:
     cols = [s["name"] for s in db.all_statuses()]
 
     
-    # Wider first column: 'project(NN)' + aggregate status
-    print(f"{'project':<14} {'status':<14}  "
+    # Wider first column: 'module(NN)' + aggregate status
+    print(f"{'module':<14} {'status':<14}  "
           + "  ".join(f"{c:>14}" for c in cols))
     for proj, counts in by.items():
         rid = runids.get(proj)
@@ -105,7 +105,7 @@ def _print_rows(rows: list[dict]) -> None:
             st = f"{st}({sha})"
         dkey = issue_display_key(r["chunk_id"], r["local_id"],
                                  r.get("graph_name") or "")
-        print(f"{r['project']:<6} {dkey:<28}  "
+        print(f"{r['module']:<6} {dkey:<28}  "
               f"{r['section']:<10} {st:<22} {r['title'][:60]}")
         
         if r["status"] == db.STATUS_FIXED and r.get("fix_branch"):
@@ -142,7 +142,7 @@ def cmd_list(module: str | None,
             return 0
     if not rows and not (as_json or keys_only):
         print("no issues in db"
-              + (f" for project '{module}'" if module else "")
+              + (f" for module '{module}'" if module else "")
               + (f" with status '{status}'" if status else ""),
               file=sys.stderr)
         if module and (OUT_ROOT / module).is_dir():
@@ -303,7 +303,7 @@ def cmd_unmerged(module: str | None, as_json: bool) -> int:
         print("lost fixes (branch deleted, commit not in HEAD):")
         byp: dict[str, list[str]] = {}
         for r in lost:
-            byp.setdefault(r["project"], []).append(r["key"])
+            byp.setdefault(r["module"], []).append(r["key"])
         for proj, ks in sorted(byp.items()):
             print(f"  {proj}: {', '.join(ks)}")
             print(f"    decide: make ai-reopen-{proj} FIXLIST=\"{','.join(ks)}\" "
@@ -357,7 +357,7 @@ def cmd_tokens(module: str | None, as_json: bool) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--project")
+    ap.add_argument("--module")
     ap.add_argument("--status", choices=sorted(db.STATUSES))
     ap.add_argument("--statuses", action="store_true",
                     help="show status dictionary (name, descr, terminal)")
@@ -389,21 +389,21 @@ def main() -> int:
     if not db.has_any_report():
         rel = rel_display(db.DB_PATH)
         print(f"No data in {rel}.", file=sys.stderr)
-        print("Run 'make ai-check' (or 'make ai-check-<project>') first.",
+        print("Run 'make ai-check' (or 'make ai-check-<module>') first.",
               file=sys.stderr)
         return 1
 
     if args.runs:
         return cmd_runs(args.limit, args.json)
     if args.stats:
-        return cmd_stats(args.project, args.json)
+        return cmd_stats(args.module, args.json)
     if args.unmerged:
-        return cmd_unmerged(args.project, args.json)
-    if args.list or args.project or args.status or args.key:
-        return cmd_list(args.project, args.status, args.json,
+        return cmd_unmerged(args.module, args.json)
+    if args.list or args.module or args.status or args.key:
+        return cmd_list(args.module, args.status, args.json,
                         args.key, args.all_runs, args.only)
     if args.tokens:
-        return cmd_tokens(args.project, args.json)
+        return cmd_tokens(args.module, args.json)
     return cmd_summary(args.json)
 
 if __name__ == "__main__":
