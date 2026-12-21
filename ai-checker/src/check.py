@@ -65,7 +65,7 @@ def _cleanup_old_branches(runid: int) -> list[tuple[str, str, str]]:
                 sha = gitutil.git("rev-parse", "--short", "HEAD").stdout.strip()
                 if db.mark_merged(r["id"], sha):
                     gitutil.remove_fix_worktree(gitutil.fix_worktree_path(
-                        r["project"], r["runid"], r["chunk_id"], r["local_id"]))
+                        r["module"], r["runid"], r["chunk_id"], r["local_id"]))
                     gitutil.delete_branch(r["fix_branch"])
     except Exception as exc:  # noqa: BLE001
         print(f"[ai-checker] warn: merge reconcile failed: {exc}",
