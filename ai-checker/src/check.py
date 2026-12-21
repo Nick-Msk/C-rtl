@@ -18,7 +18,7 @@ from common import (
     OUT_ROOT,
     ROOT,
     acquire_lock,
-    discover_projects,
+    discover_modules,
     excluded_tag,
     gather_files,
     rel_display,
@@ -27,6 +27,7 @@ from common import (
     rotate_reports,
     wc_files,
 )
+from paths import ProjectPaths
 from report import (
     add_chunk_usage,
     fmt_dur,
@@ -187,7 +188,9 @@ def _prepare_run(args) -> dict:
 
 
 def _resolve_jobs(args) -> list[tuple[str, list[Path]]]:
-    """(label, files) pairs: one per project, or a single --file."""
+    """(module, files). Проект аргументом НЕ выбирается: он один —
+    текущее прикрепление. Без --module — все его модули."""
+
     if args.file:
         f = Path(args.file)
         if not f.is_absolute():
@@ -195,13 +198,22 @@ def _resolve_jobs(args) -> list[tuple[str, list[Path]]]:
         if not f.is_file():
             sys.exit(f"ERROR: file not found: {f}")
         return [(f.stem, [f])]
+    mods = discover_modules()
+    if args.module:
+        if args.module not in mods:
+            sys.exit(f"ERROR: unknown module {args.module!r}; "
+                     f"available: {', '.join(mods)}")
+        mods = [args.module]
+    return [(m, gather_files(m)) for m in mods]
 
-    projects = discover_projects()
-    if args.project:
-        projects = [p for p in projects if p.name == args.project]
-        if not projects:
-            sys.exit(f"ERROR: unknown project '{args.project}'")
-    return [(p.name, gather_files(p.name)) for p in projects]
+
+def _label(module: str) -> str:
+    """Метка для человека: имя ПРИКРЕПЛЕНИЯ, не каталога. Ключ в БД
+    остаётся модулем — это разные вещи."""
+
+    pp = ProjectPaths.current_or_none()
+    proj = pp.name if pp else "sandbox"
+    return proj if module == ProjectPaths.MODULE_ROOT else f"{proj}:{module}"
 
 
 # ── per-project state ──────────────────────────────────────────────
@@ -488,7 +500,7 @@ def _run_checks(args, model: str, runid: int) -> tuple[int, dict]:
     done = 0
     for name, files in jobs:
         if not files:
-            print(f"[ai-checker] {name}: no sources, skipped", file=sys.stderr)
+            print(f"[ai-checker] {name} {_label(name)}: no sources, skipped", file=sys.stderr)
             continue
         _process_project(name, files, args, runid, state)
         done += 1
@@ -503,7 +515,7 @@ def main() -> int:
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--all", action="store_true",
                    help="review every discovered project (default)")
-    g.add_argument("--project", help="review a single project by name")
+    g.add_argument("--module", help="one module of the current project")
     g.add_argument("--file", help="review a single source file")
 
     ap.add_argument("--model", default="")

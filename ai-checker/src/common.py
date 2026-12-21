@@ -29,6 +29,10 @@ if _TESTING:
 else:
     _pp = ProjectPaths.current_or_none()
     ROOT = _pp.targetrepo_path if _pp else Path.cwd()
+    OUT_ROOT = ProjectPaths.global_reports_path
+
+LOCK_PATH = ProjectPaths.global_lock_path
+FIX_DIR = OUT_ROOT / "fixes"
 
 def attachments() -> list[Path]:
     return sorted(p for p in RUNS_ROOT.glob(
@@ -44,32 +48,6 @@ def current_lock() -> Path | None:
         sys.exit("ERROR: several current locks: " + ", ".join(p.name for p in cur))
     return cur[0] if cur else None
 
-
-def _lock_root() -> Path | None:
-    lf = current_lock()          # local, NOT db.*
-    if lf is None:
-        return None
-    try:
-        p = Path(lf.read_text(encoding="utf-8").strip())
-    except OSError:
-        return None
-    return p if p.is_absolute() and p.is_dir() else None
-
-
-if _TESTING:
-    _r = os.environ.get("AI_CHECKER_ROOT", "").strip()
-    if not _r:
-        sys.exit("ERROR: TESTING=1 without AI_CHECKER_ROOT; "
-                 "run via make ai-selftest (tests/runner.py)")
-    ROOT = Path(_r).resolve()
-else:
-    ROOT = _lock_root() or Path.cwd()
-
-OUT_ROOT = Path(os.environ.get("AI_CHECKER_OUT")
-                or (ROOT / "reports" if _TESTING else AI_ROOT / "reports"))
-
-LOCK_PATH = OUT_ROOT / ".lock"
-FIX_DIR = OUT_ROOT / "fixes"
 
 # ── Finding parsing ──────────────────────────────────────────────────
 PART_HDR_RE = re.compile(r"Part[ \t]+(\d+)/\d+")
@@ -504,7 +482,30 @@ def resolve_path(token: str, project: Path) -> Path | None:
     return None
 
 
-def gather_files(module: str, *, file_type: str | None = None) -> list[Path]:
+def discover_modules() -> list[str]:
+    """ИМЕНА модулей текущего прикрепления. Путь — производное от
+    relativepath, а не источник имени: каталог может называться как
+    угодно (proj1), модуль — '.' или 'log'."""
+    if _TESTING:
+        return sorted(p.name for p in ROOT.iterdir()
+                      if p.is_dir() and (p / "src").is_dir())
+    import db
+    pp = ProjectPaths.current()
+    mods = [m["name"] for m in db.proj_modules() if not m["excl"]]
+    if not mods:
+        sys.exit(f"ERROR: {pp.name} has no modules; make ai-proj-refresh")
+    return mods
+
+
+def module_relpaths() -> dict[str, str]:
+    """name -> relativepath: единственный мост имя→путь, через paths."""
+    import db
+    return {m["name"]: m["relativepath"] for m in db.proj_modules()}
+
+
+def gather_files(module: str, 
+                 *, 
+                 file_type: str | None = None) -> list[Path]:
     """Files of ONE module. Membership is DATA (projfiles.module), not
     path geometry: a split strategy or a manual pin may put a file in a
     module outside its directory. Inventory names are repo-relative, so
