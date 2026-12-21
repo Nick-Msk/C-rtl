@@ -16,7 +16,7 @@ ai-check-notest:  ## AI review, skip test/ dirs
 	@$(AI_RUN) src/check.py --all --exclude-dir=test $(AI_CHECK_EXTRA)
 
 ai-check-notest-%:  ## AI review of one project, skip test/
-	@$(AI_RUN) src/check.py --project $* --exclude-dir=test $(AI_CHECK_EXTRA)
+	@$(AI_RUN) src/check.py --module $* --exclude-dir=test $(AI_CHECK_EXTRA)
 
 ai-check-listengines:  ## list available review engines
 	@$(AI_RUN) -c "import sys; sys.path.insert(0,'$(AI_CHECKER_DIR)/src'); \
