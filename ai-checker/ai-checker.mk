@@ -9,8 +9,17 @@ AI_RUN = cd "$(AI_CHECKER_DIR)" && \
 	uv run python
 
 # knobs, используемые ДВУМЯ и более категориями — поэтому global:
-FIXLIST ?=  DRY_RUN ?=  FORCE ?=  ENGINE ?=  MODEL ?=
-MODULE ?=   NAME ?=     ACTOR ?=  STATUS ?=  NEW_STATUS ?=  ENABLED ?=
+FIXLIST ?=  
+DRY_RUN ?=  
+FORCE ?=  
+ENGINE ?=  
+MODEL ?=
+MODULE ?=   
+NAME ?=     
+ACTOR ?=  
+STATUS ?=  
+NEW_STATUS ?=  
+ENABLED ?=
 
 # ── GLOBAL: реестр прикреплений (lock.*) и шаблон check.db ────────
 PROJPATH ?=
