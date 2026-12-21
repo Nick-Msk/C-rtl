@@ -5,7 +5,7 @@ An engine is src/check_<name>.py exposing:
     META: dict        name/descr — listing and validation
     class Engine:
         __init__(ctx: RunContext)
-        units(files) -> list[Unit]     plan: HOW the project is cut
+        units(files) -> list[Unit]     plan: HOW the module is cut
         prompt(unit) -> str            full user message for one LLM call
         render(unit, response) -> str  fragment appended to the report body
         parse(body) -> list[dict]      canonical findings; body is ALREADY
@@ -47,7 +47,7 @@ class Unit:
 
 @dataclass
 class RunContext:
-    project: str
+    module: str
     lang: str
     root: Path
     out_root: Path
@@ -67,8 +67,8 @@ class RunContext:
         if self.report_dir is not None:
             return self.report_dir
         if self.engine:
-            return self.out_root / self.project / self.engine
-        return self.out_root / self.project
+            return self.out_root / self.module / self.engine
+        return self.out_root / self.module
 
 
 ENGINE_DIR = AI_ROOT / "src" / "engines"
@@ -101,7 +101,7 @@ def parse_markdown(body: str) -> list[dict]:
     return parse_findings(body)
 
 
-def suppression_hint(project: str, *, enabled: bool, lang: str) -> str:
+def suppression_hint(module: str, *, enabled: bool, lang: str) -> str:
     """Previously-rejected findings as a 'do not repeat' block.
     Template text lives in prompts/prompt_check_suppress.<lang>
     (registry: prompt_files); code contributes only the decision list.
@@ -110,24 +110,24 @@ def suppression_hint(project: str, *, enabled: bool, lang: str) -> str:
         check.suppress_hint = 0  <- persistent config
     """
     if not enabled:
-        print(f"[ai-checker] {project}: suppression hint OFF (--no-carry)",
+        print(f"[ai-checker] {module}: suppression hint OFF (--no-carry)",
               file=sys.stderr)
         return ""
     if not db.get_param("check", "suppress_hint", True):
-        print(f"[ai-checker] {project}: suppression hint OFF "
+        print(f"[ai-checker] {module}: suppression hint OFF "
               f"(check.suppress_hint=0)", file=sys.stderr)
         return ""
     try:
-        rows = db.standing_decisions(project)
+        rows = db.standing_decisions(module)
     except Exception as exc:  # noqa: BLE001
         print(f"[ai-checker] warn: standing_decisions failed: {exc}",
               file=sys.stderr)
         return ""
     if not rows:
-        print(f"[ai-checker] {project}: suppression hint ON, "
+        print(f"[ai-checker] {module}: suppression hint ON, "
               f"no standing decisions", file=sys.stderr)
         return ""
-    print(f"[ai-checker] {project}: suppression hint ON "
+    print(f"[ai-checker] {module}: suppression hint ON "
           f"({len(rows)} standing decision(s))", file=sys.stderr)
     lines = "\n".join(f"- {r['title']}" for r in rows)
     try:
