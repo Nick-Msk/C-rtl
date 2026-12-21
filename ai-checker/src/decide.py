@@ -18,7 +18,7 @@ def _discard_git(r: dict) -> None:
     """A rejected fix must not leave a branch + worktree behind: git
     refuses `branch -D` while a worktree holds the branch."""
     
-    if gitutil.discard_fix(r["project"], 
+    if gitutil.discard_fix(r["module"], 
                            r["check_runid"],
                            r["chunk_id"], 
                            r["local_id"],
@@ -34,23 +34,23 @@ def run(args) -> int:
     # latest_only is a VIEW default, not an operation scope — otherwise
     # ancient 'fixed' issues are invisible here while ai-merge queues them.
 
-    rows = db.list_issues(project=args.project, latest_only=False)
+    rows = db.list_issues(module=args.module, latest_only=False)
 
-    matcher = db.fixlist_matcher(args.only or "", project=args.project)
+    matcher = db.fixlist_matcher(args.only or "", module=args.module)
     if matcher is not None:
         rows = [r for r in rows
                 if matcher((r["check_runid"], r["chunk_id"], r["local_id"]))]
     if not rows:
         print("no issues match"
               + (f" FIXLIST={args.only!r}" if args.only else "")
-              + (f" in project '{args.project}'" if args.project else ""),
+              + (f" in module '{args.module}'" if args.module else ""),
               file=sys.stderr)
         return 1
 
-    # Bulk guard: '*' across every project is almost never intended.
-    if len(rows) > 1 and not args.project and not args.all_projects:
-        print(f"refusing to change {len(rows)} issues across ALL projects; "
-              f"pass --project NAME or --all-projects", file=sys.stderr)
+    # Bulk guard: '*' across every module is almost never intended.
+    if len(rows) > 1 and not args.module and not args.all_modules:
+        print(f"refusing to change {len(rows)} issues across ALL modules; "
+              f"pass --module NAME or --all-modules", file=sys.stderr)
         return 1
 
     rc = 0
@@ -61,7 +61,7 @@ def run(args) -> int:
                 and r["fix_commit"]
                 and gitutil.commit_exists(r["fix_commit"])
                 and gitutil.is_ancestor(r["fix_commit"])):
-            print(f"{r['project']:<8} {r['key']:<14} already in HEAD — "
+            print(f"{r['module']:<8} {r['key']:<14} already in HEAD — "
                   f"run ai-merge to record it", file=sys.stderr)
             try:
                 import tracker_common
@@ -78,10 +78,10 @@ def run(args) -> int:
             ok, msg = db_status.decide(con, r["check_runid"], r["chunk_id"],
                                        r["local_id"], args.status, args.reason)
         if not ok:
-            print(f"{r['project']:<8} {r['key']:<14} {msg}", file=sys.stderr)
+            print(f"{r['module']:<8} {r['key']:<14} {msg}", file=sys.stderr)
             rc = 1
             continue
-        print(f"{r['project']:<8} {r['key']:<14} {msg}")
+        print(f"{r['module']:<8} {r['key']:<14} {msg}")
 
         try:
             import tracker_common
@@ -112,10 +112,10 @@ def main() -> int:
     ap.add_argument("--status", required=True,
                     choices=["rejected", "no-action", "added"])
     ap.add_argument("--only", default="", help="FIXLIST, same syntax as ai-fix")
-    ap.add_argument("--project", help="restrict to one project")
+    ap.add_argument("--module", help="restrict to one module")
     ap.add_argument("--reason", default="")
-    ap.add_argument("--all-projects", action="store_true",
-                    help="allow a bulk change across every project")
+    ap.add_argument("--all-modules", action="store_true",
+                    help="allow a bulk change across every module")
     ap.add_argument("keys", nargs="*",
                     help="positional full keys (shorthand for --only)")
     ap.add_argument("--comment", default="",

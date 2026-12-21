@@ -12,14 +12,14 @@ AI_GIT_ARGS = $(DEL_BRANCHES_ARGS) \
 ai-git-del-branches:  ## delete ai-checker-* branches (FORCE=1 also unmerged, DRY_RUN=1 plan)
 	@$(AI_RUN) src/gitutil.py --all $(AI_GIT_ARGS)
 
-ai-git-del-branches-%:  ## same, one project
-	@$(AI_RUN) src/gitutil.py --project $* $(AI_GIT_ARGS)
+ai-git-del-branches-%:  ## same, one module
+	@$(AI_RUN) src/gitutil.py --module $* $(AI_GIT_ARGS)
 
-ai-git-clean:  ## nuke mergearea + branches of EVERY project (logs preserved)
+ai-git-clean:  ## nuke mergearea + branches of EVERY module (logs preserved)
 	@$(AI_RUN) src/gitutil.py --clean --all $(if $(call ai-true,$(DRY_RUN)),--dry-run,)
 
-ai-git-clean-%:  ## nuke mergearea + branches of one project (logs preserved)
-	@$(AI_RUN) src/gitutil.py --clean --project $* $(if $(call ai-true,$(DRY_RUN)),--dry-run,)
+ai-git-clean-%:  ## nuke mergearea + branches of one module (logs preserved)
+	@$(AI_RUN) src/gitutil.py --clean --module $* $(if $(call ai-true,$(DRY_RUN)),--dry-run,)
 
 ai-git-mergearea-clean:  ## remove baselines with no pending work
 	@$(AI_RUN) src/gitutil.py --clean-baselines $(if $(call ai-true,$(DRY_RUN)),--dry-run,)
