@@ -121,16 +121,16 @@ def _print_rows(rows: list[dict]) -> None:
     print("\n^N  pushed to tracker, N = remote issue id    "
           "~  dry-run payload only")
 
-def cmd_list(project: str | None,
+def cmd_list(module: str | None,
              status: str | None,
              as_json: bool,
              keys_only: bool,
              all_runs: bool,
              only: str = "") -> int:
-    rows = db.list_issues(project=project, status=status,
+    rows = db.list_issues(project=module, status=status,
                           latest_only=not all_runs)
     if only:
-        matcher = db.fixlist_matcher(only, project=project)
+        matcher = db.fixlist_matcher(only, module=module)
         if matcher is None:
             sys.exit(f"ERROR: cannot parse FIXLIST {only!r}")
         rows = [r for r in rows
@@ -142,14 +142,14 @@ def cmd_list(project: str | None,
             return 0
     if not rows and not (as_json or keys_only):
         print("no issues in db"
-              + (f" for project '{project}'" if project else "")
+              + (f" for project '{module}'" if module else "")
               + (f" with status '{status}'" if status else ""),
               file=sys.stderr)
-        if project and (OUT_ROOT / project).is_dir():
-            print(f"  reports exist on disk: {OUT_ROOT / project}\n"
+        if module and (OUT_ROOT / module).is_dir():
+            print(f"  reports exist on disk: {OUT_ROOT / module}\n"
                   f"  they are not ingested yet — run "
-                  f"'make ai-fix-{project}' (adopts them, no LLM cost)\n"
-                  f"  or 'make ai-check-{project}' for a fresh review",
+                  f"'make ai-fix-{module}' (adopts them, no LLM cost)\n"
+                  f"  or 'make ai-check-{module}' for a fresh review",
                   file=sys.stderr)
         return 0
     if keys_only:
@@ -160,15 +160,15 @@ def cmd_list(project: str | None,
         print(json.dumps(rows, indent=2, ensure_ascii=False))
         return 0
 
-    if project:
-        _print_engine(project)
-        rid = db.latest_runid_by_project().get(project)
+    if module:
+        _print_engine(module)
+        rid = db.latest_runid_by_project().get(module)
         if rid:
             print(f"runid = {rid}")
 
     _print_rows(rows)
-    if project:
-        _print_tokens(project)
+    if module:
+        _print_tokens(module)
     return 0
 
 def cmd_runs(limit: int, as_json: bool) -> int:
@@ -207,20 +207,20 @@ def _key(r: dict) -> str:
     return f"{r['check_runid']}/{r['chunk_id']}/{r['local_id']}"
 
 
-def _unmerged_rows(project: str | None) -> list[dict]:
+def _unmerged_rows(module: str | None) -> list[dict]:
     """The merge queue, exactly as --unmerged promises: status='fixed'
     and the fix commit not in HEAD yet. added/failed/proposed-to-fix
     are 'not committed yet', not 'unmerged' — the regular status view
     owns them. A fixed row whose commit already landed (hand merge)
     is skipped. Oldest first: merge in commit order."""
 
-    rows = [r for r in db.list_issues(project=project,
+    rows = [r for r in db.list_issues(module=module,
                                       status=db_conf.STATUS_FIXED,
                                       latest_only=False)
             if not (r.get("fix_commit")
                     and gitutil.commit_exists(r["fix_commit"])
                     and gitutil.is_ancestor(r["fix_commit"]))]
-    rows.sort(key=lambda r: (r["project"], r["check_runid"],
+    rows.sort(key=lambda r: (r["module"], r["check_runid"],
                              r["chunk_id"], r["local_id"]))
     return rows
 
@@ -250,8 +250,8 @@ def _bucket_line(tag: str, d: dict | None) -> str:
     return _tokens_line(label, d)
 
 
-def _print_tokens(project: str) -> None:
-    t = db.project_tokens(project)
+def _print_tokens(module: str) -> None:
+    t = db.project_tokens(module)
     if not t:
         return
     print()
@@ -260,7 +260,7 @@ def _print_tokens(project: str) -> None:
     print(_bucket_line("proposal", t.get("proposal")))
 
 
-def _unmerged_split(project: str | None) -> tuple[list[dict], list[dict]]:
+def _unmerged_split(module: str | None) -> tuple[list[dict], list[dict]]:
     """(queue, lost) among status='fixed' across ALL reports.
     queue — fix branch still alive and commit not in HEAD: mergeable
             right now; this is exactly what ai-merge can process.
@@ -273,7 +273,7 @@ def _unmerged_split(project: str | None) -> tuple[list[dict], list[dict]]:
     'recorded' path owns them.
     """
 
-    rows = db.list_issues(project=project, status=db_conf.STATUS_FIXED,
+    rows = db.list_issues(module=module, status=db_conf.STATUS_FIXED,
                           latest_only=False)
     names = [r["fix_branch"] for r in rows if r.get("fix_branch")]
     alive = gitutil.branches_exist(names) if names else set()
@@ -286,15 +286,15 @@ def _unmerged_split(project: str | None) -> tuple[list[dict], list[dict]]:
             queue.append(r)
         else:
             lost.append(r)
-    key = lambda r: (r["project"], r["check_runid"],
+    key = lambda r: (r["module"], r["check_runid"],
                      r["chunk_id"], r["local_id"])
     queue.sort(key=key)
     lost.sort(key=key)
     return queue, lost
 
 
-def cmd_unmerged(project: str | None, as_json: bool) -> int:
-    queue, lost = _unmerged_split(project)
+def cmd_unmerged(module: str | None, as_json: bool) -> int:
+    queue, lost = _unmerged_split(module)
     if as_json:
         print(json.dumps({"queue": queue, "lost": lost},
                          indent=2, ensure_ascii=False))
@@ -314,20 +314,20 @@ def cmd_unmerged(project: str | None, as_json: bool) -> int:
     _print_rows(queue)
     by_proj: dict[str, list[str]] = {}
     for r in queue:
-        by_proj.setdefault(r["project"], []).append(r["key"])
+        by_proj.setdefault(r["module"], []).append(r["key"])
     print()
     for proj, ks in sorted(by_proj.items()):
         print(f"merge:   make ai-merge-{proj}  FIXLIST=\"{','.join(ks)}\"")
     latest = db.latest_runid_by_project()
     stale = [r["key"] for r in queue
-             if latest.get(r["project"]) != r["check_runid"]]
+             if latest.get(r["module"]) != r["check_runid"]]
     if stale:
         print(f"stale (conflict likely): {', '.join(stale)}")
     return 0
 
 
-def cmd_tokens(project: str | None, as_json: bool) -> int:
-    projs = [project] if project else db.known_projects()
+def cmd_tokens(module: str | None, as_json: bool) -> int:
+    projs = [module] if module else db.known_projects()
     data = {p: t for p in projs if (t := db.project_tokens(p))}
     if as_json:
         print(json.dumps(data, indent=2, ensure_ascii=False))
@@ -340,7 +340,7 @@ def cmd_tokens(project: str | None, as_json: bool) -> int:
     def g(d, k):
         return d[k] if d else 0
 
-    print(f"{'project':<10} {'check':>8} {'in':>10} {'out':>9}   "
+    print(f"{'module':<10} {'check':>8} {'in':>10} {'out':>9}   "
           f"{'fix':>6} {'in':>10} {'out':>9}   "
           f"{'prop':>6} {'in':>10} {'out':>9}")
     for p, t in sorted(data.items()):

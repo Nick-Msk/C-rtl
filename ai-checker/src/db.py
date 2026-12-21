@@ -1701,11 +1701,11 @@ def keys_by_remote(ref: str, project: str | None = None
     return [(r["runid"], r["chunk_id"], r["local_id"]) for r in rows]
 
 
-def fixlist_matcher(raw: str, project: str | None = None):
+def fixlist_matcher(raw: str, module: str | None = None):
     """parse_fixlist with tracker-ticket resolution wired in."""
     from common import parse_fixlist
     return parse_fixlist(
-        raw, ticket_resolver=lambda ref: keys_by_remote(ref, project))
+        raw, ticket_resolver=lambda ref: keys_by_remote(ref, module))
 
 
 def llmrun_set_baseline(runid: int, baseline_runid: int | None) -> None:
@@ -1714,7 +1714,7 @@ def llmrun_set_baseline(runid: int, baseline_runid: int | None) -> None:
                     (baseline_runid, runid))
 
 
-def project_tokens_by_baseline(project: str, limit: int) -> list[dict]:
+def project_tokens_by_baseline(module: str, limit: int) -> list[dict]:
     """Newest-first per-baseline stats: the check run behind the
     report set + every fix run chained to it via baseline_runid.
     Fix runs with NULL baseline_runid (pre-migration) belong to no
@@ -1728,7 +1728,7 @@ def project_tokens_by_baseline(project: str, limit: int) -> list[dict]:
         rids = [r["run_id"] for r in con.execute(
             "SELECT DISTINCT run_id FROM report WHERE module = ? "
             "AND run_id IS NOT NULL ORDER BY run_id DESC LIMIT ?",
-            (project, limit))]
+            (module, limit))]
         for rid in rids:
             out.append({
                 "runid": rid,
