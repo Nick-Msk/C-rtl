@@ -95,7 +95,7 @@ def _cleanup_old_branches(runid: int) -> list[tuple[str, str, str]]:
 
     # 4. git: baselines of this run's projects (covers crashed runs too).
     try:
-        checked = {b["project"] for b in db.all_baselines()
+        checked = {b["module"] for b in db.all_baselines()
                    if b["run_id"] == runid}
         for proj in checked:
             gitutil.cleanup_project_baselines(proj, keep_runid=runid)
