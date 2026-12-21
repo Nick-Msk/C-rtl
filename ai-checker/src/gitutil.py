@@ -594,27 +594,30 @@ def discard_fix(project: str, runid: int, chunk_id: int, local_id: int,
     return delete_branch(branch, force=force)
 
 
+_BASE_PREFIX = "ai-baseline/"
+
 def _baseline_re(module: str) -> re.Pattern:
+    """Членство + runid в ОДНОМ месте. Якорь обязателен: 'c\\d+$' не
+    должен ловить 'checker-c9', когда module == MODULE_ROOT."""
     if module == ProjectPaths.MODULE_ROOT:
-        return re.compile(r"^ai-baseline/c\d+$")
-    return re.compile(rf"^ai-baseline/{re.escape(module)}-c\d+$")
+        return re.compile(r"^ai-baseline/c(?P<rid>\d+)$")
+    return re.compile(rf"^ai-baseline/{re.escape(module)}-c(?P<rid>\d+)$")
 
 
 def cleanup_project_baselines(project: str, keep_runid: int) -> None:
-    """Remove all baseline worktrees and branches for `project` except `keep_runid`."""
-
-    prefix = f"ai-baseline/{project}-c"
+    rx = _baseline_re(project)
+    # glob расширен до всего семейства: per-module glob '…/.-c*' под
+    # новым именем не находит ничего. Членство решает Python.
     r = git("for-each-ref", "--format=%(refname:short)",
-            f"refs/heads/{prefix}*", check=False)
+            f"refs/heads/{_BASE_PREFIX}*", check=False)
     if r.returncode == 0:
         for br in r.stdout.splitlines():
-            br = br.strip()
-            if not br.startswith(prefix):
+            m = rx.match(br.strip())
+            if m is None:
                 continue
-            tail = br[len(prefix):]
-            if tail.isdigit() and int(tail) == keep_runid:
+            rid = int(m.group("rid"))
+            if rid == keep_runid:
                 continue
-            rid = int(tail) if tail.isdigit() else None
             if rid is not None:
                 remove_baseline(project, rid)
             else:
