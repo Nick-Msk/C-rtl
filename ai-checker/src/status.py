@@ -28,9 +28,9 @@ def _print_engine(project: str) -> None:
     print(line)
 
 
-def cmd_stats(project: str | None, as_json: bool) -> int:
+def cmd_stats(module: str | None, as_json: bool) -> int:
     limit = int(db.get_param("stats", "count", 5))
-    projs = [project] if project else sorted(db.known_projects())
+    projs = [module] if module else sorted(db.known_projects())
     data = {p: db.project_tokens_by_baseline(p, limit) for p in projs}
     if as_json:
         print(json.dumps(data, indent=2, ensure_ascii=False))
@@ -127,7 +127,7 @@ def cmd_list(module: str | None,
              keys_only: bool,
              all_runs: bool,
              only: str = "") -> int:
-    rows = db.list_issues(project=module, status=status,
+    rows = db.list_issues(module=module, status=status,
                           latest_only=not all_runs)
     if only:
         matcher = db.fixlist_matcher(only, module=module)
