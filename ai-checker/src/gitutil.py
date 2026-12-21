@@ -68,8 +68,13 @@ def _area() -> Path:
     """mergearea ТЕКУЩЕГО проекта. instance property, не ClassVar."""
     return ProjectPaths.current().mergearea_path
 
-def baseline_branch_name(project: str, runid: int) -> str:
-    return f"ai-baseline/{project}-c{runid}"      # НЕ 'ai-checker-...'
+def baseline_branch_name(module: str, runid: int) -> str:
+    """MODULE_ROOT не может быть компонентом git-ref: git запрещает
+    компонент, начинающийся с '.'. Одиночный модуль = ОТСУТСТВИЕ
+    сегмента, а не подстановка: '-c9' с ведущим дефисом git съест
+    как флаг."""
+    seg = "" if module == ProjectPaths.MODULE_ROOT else f"{module}-"
+    return f"ai-baseline/{seg}c{runid}"
 
 def mergearea_path(project: str, runid: int) -> Path:
     return ProjectPaths.current().baseline_container(project, runid)
@@ -587,6 +592,12 @@ def discard_fix(project: str, runid: int, chunk_id: int, local_id: int,
     wt = fix_worktree_path(project, runid, chunk_id, local_id)
     remove_fix_worktree(wt)
     return delete_branch(branch, force=force)
+
+
+def _baseline_re(module: str) -> re.Pattern:
+    if module == ProjectPaths.MODULE_ROOT:
+        return re.compile(r"^ai-baseline/c\d+$")
+    return re.compile(rf"^ai-baseline/{re.escape(module)}-c\d+$")
 
 
 def cleanup_project_baselines(project: str, keep_runid: int) -> None:
