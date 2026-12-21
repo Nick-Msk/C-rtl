@@ -1967,7 +1967,7 @@ def test_issue_status(module: str, chunk_id: int, local_id: int) -> str:
     with connect_test() as con:
         row = con.execute(
             "SELECT i.status FROM issue i JOIN report r "
-            "ON r.id = i.report_id WHERE r.project = ? "
+            "ON r.id = i.report_id WHERE r.module = ? "
             "AND i.chunk_id = ? AND i.local_id = ? "
             "ORDER BY r.id DESC LIMIT 1",
             (module, chunk_id, local_id)).fetchone()
