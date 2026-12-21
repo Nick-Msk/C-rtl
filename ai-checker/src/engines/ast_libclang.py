@@ -52,7 +52,7 @@ class Engine:
 
         self.orig_root = ctx.root.resolve()
         self.projname = db.projpath_name_for(self.orig_root)
-        self.module = ctx.project
+        self.module = ctx.module
 
         # strategy: ONE source of truth; _load_strategy sets self.strategy
         sp = self._load_strategy()
@@ -85,7 +85,7 @@ class Engine:
                             else self.checkout / mr)
         
         self.ctx = base.RunContext(
-            project=ctx.project, 
+            module=ctx.module, 
             lang=ctx.lang,
             root=self.checkout, 
             out_root=ctx.out_root,
@@ -367,7 +367,7 @@ class Engine:
         Keyed by THIS runid on purpose: an older run's baseline is still
         alive until cleanup_project_baselines, and pinning to it would
         freeze the checkout on already-reviewed code."""
-        br = gitutil.baseline_branch_name(ctx.project, ctx.runid)
+        br = gitutil.baseline_branch_name(ctx.module, ctx.runid)
         if not gitutil.branch_exists(br):
             return None
         r = gitutil.git("rev-parse", br, check=False)
@@ -478,7 +478,7 @@ class Engine:
             return None
     
     def _origin(self, c) -> str:
-        """'project' for anything inside the checkout, 'external' for
+        """'module' for anything inside the checkout, 'external' for
         libc / brew headers, 'builtin' when clang has no file for it."""
         f = c.location.file
         if not f:
@@ -581,7 +581,7 @@ class Engine:
         parts = []
         for u in sorted(usrs):
             origin = self._decl_origin.get(u)
-            if origin != "project" and not (self.load_external
+            if origin != "module" and not (self.load_external
                                             and origin == "external"):
                 continue
             d = self._by_usr.get(u)
@@ -784,7 +784,7 @@ class Engine:
     def units(self, files: list[Path]) -> list[base.Unit]:
         
         by_file, failed, paths = self.objects(files)
-        hint = base.suppression_hint(self.ctx.project,
+        hint = base.suppression_hint(self.ctx.module,
                                      enabled=self.ctx.carry_hint,
                                      lang=self.ctx.lang)
         
@@ -795,7 +795,7 @@ class Engine:
 
         if failed:
             self.stat["files_failed"] = len(failed)
-            print(f"[ast] {self.ctx.project}: {len(failed)}/{len(paths)} "
+            print(f"[ast] {self.ctx.module}: {len(failed)}/{len(paths)} "
                   f"file(s) NOT parsed — see ast-error/{self.runid}/",
                   file=sys.stderr)
         self.stat["units_planned"] = len(units)
@@ -805,7 +805,7 @@ class Engine:
     def prompt(self, unit: base.Unit) -> str:
         body = (unit.context + "\n" + unit.payload) if unit.context else unit.payload
         return db.load_prompt("ast", self.ctx.lang,
-                              project=self.ctx.project, body=body)
+                              module=self.ctx.module, body=body)
 
     def render(self, unit: base.Unit, response: str) -> str:
         return response
