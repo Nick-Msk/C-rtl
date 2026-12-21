@@ -40,7 +40,7 @@ def _cleanup_fix(r: dict, br: str, args) -> None:
     if args.keep:
         return
     gitutil.remove_fix_worktree(gitutil.fix_worktree_path(
-        r["project"], r["runid"], r["chunk_id"], r["local_id"]))
+        r["module"], r["runid"], r["chunk_id"], r["local_id"]))
     if gitutil.branch_exists(br) and not gitutil.delete_branch(br):
         print(f"  warn: cannot delete branch {br}", file=sys.stderr)
 
@@ -73,9 +73,9 @@ def _merge_info(fix_sha: str, ref: str) -> tuple[str, str]:
 
 def run(args) -> int:
     latest_only = not args.all_baselines
-    rows = db.fixed_issues(args.project, latest_only=latest_only)
+    rows = db.fixed_issues(args.module, latest_only=latest_only)
     if args.key:
-        matcher = db.fixlist_matcher(args.key, project=args.project)
+        matcher = db.fixlist_matcher(args.key, module=args.module)
         if matcher is None:
             sys.exit(f"ERROR: cannot parse --key {args.key!r}")
         rows = [r for r in rows
@@ -102,7 +102,7 @@ def run(args) -> int:
 
     targets = [t.strip() for t in
                db.get_param("fix", "verify_targets",
-                            "test-{project},analyze-{project}").split(",")
+                            "test-{module},analyze-{module}").split(",")
                if t.strip()]
     verify_on = db.get_param("fix", "verify_on_merge", True)
     merged = reconciled = lost = failed = skipped = 0
@@ -112,7 +112,7 @@ def run(args) -> int:
             continue
         seen.add(r["id"])
         key, fix_sha, br = _key(r), r["fix_commit"], r["fix_branch"]
-        latest = db.latest_runid_by_project().get(r["project"])
+        latest = db.latest_runid_by_module().get(r["module"])
         if latest and r["runid"] != latest:
             print(f"  STALE    {key}  baseline run {r['runid']}, "
                   f"latest {latest} — conflict likely", file=sys.stderr)
@@ -152,9 +152,9 @@ def run(args) -> int:
             gitutil.git("branch", br, fix_sha, check=False)
         try:
             wt = gitutil.ensure_fix_worktree(
-                r["project"], r["runid"], r["chunk_id"], r["local_id"],
+                r["module"], r["runid"], r["chunk_id"], r["local_id"],
                 br, base_sha=fix_sha)
-            verify = (gitutil.make_verifier(r["project"], targets)
+            verify = (gitutil.make_verifier(r["module"], targets)
                       if verify_on else None)
             sha, _ = gitutil.merge_fix(br, wt=wt, delete=not args.keep,
                                        verify=verify)
@@ -177,7 +177,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--all", action="store_true")
-    g.add_argument("--project")
+    g.add_argument("--module")
     ap.add_argument("--key", default="",
                     help="FIXLIST: '93/1/2', '93/1/2-5', '1/*', '*'")
     ap.add_argument("--sync-only", action="store_true",
@@ -189,10 +189,10 @@ def main() -> int:
                     help="include fixes from ALL baselines (default: latest only)")
     args = ap.parse_args()
 
-    if args.project:
-        known = db.known_projects()
-        if args.project not in known:
-            sys.exit(f"ERROR: unknown project {args.project!r}; "
+    if args.module:
+        known = db.known_modules()
+        if args.module not in known:
+            sys.exit(f"ERROR: unknown module {args.module!r}; "
                      f"known: {', '.join(known)}")
 
     lock = acquire_lock()
