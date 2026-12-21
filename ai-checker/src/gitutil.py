@@ -604,33 +604,37 @@ def _baseline_re(module: str) -> re.Pattern:
     return re.compile(rf"^ai-baseline/{re.escape(module)}-c(?P<rid>\d+)$")
 
 
-def cleanup_project_baselines(project: str, keep_runid: int) -> None:
-    rx = _baseline_re(project)
+def _area_dir_re(module: str) -> re.Pattern[str]:
+    # Проверьте по вашему коду создания worktree: если для '.' папка называется
+    # просто '<runid>' (без префикса '.-'), используйте r"^(\d+)$"
+    if module == ProjectPaths.MODULE_ROOT:
+        return re.compile(r"^(\d+)$")
+    return re.compile(rf"^{re.escape(module)}-(\d+)$")
+
+
+def cleanup_project_baselines(module: str, keep_runid: int) -> None:
     # glob расширен до всего семейства: per-module glob '…/.-c*' под
     # новым именем не находит ничего. Членство решает Python.
+    pat = _baseline_re(module)
     r = git("for-each-ref", "--format=%(refname:short)",
-            f"refs/heads/{_BASE_PREFIX}*", check=False)
+            "refs/heads/ai-baseline/*", check=False)
     if r.returncode == 0:
         for br in r.stdout.splitlines():
-            m = rx.match(br.strip())
-            if m is None:
+            m = pat.match(br.strip())
+            if not m:
                 continue
-            rid = int(m.group("rid"))
-            if rid == keep_runid:
-                continue
-            if rid is not None:
-                remove_baseline(project, rid)
-            else:
-                git("branch", "-D", br, check=False)
+            rid = int(m.group(1))
+            if rid != keep_runid:
+                remove_baseline(module, rid)
 
     # На случай осиротевших папок в mergearea/<project>-<N> без ветки
     if _area().is_dir():
-        dir_prefix = f"{project}-"
+        dir_pat = _area_dir_re(module)
         for p in _area().iterdir():
-            if not p.is_dir() or not p.name.startswith(dir_prefix):
+            if not p.is_dir():
                 continue
-            tail = p.name[len(dir_prefix):]
-            if tail.isdigit() and int(tail) != keep_runid:
+            m = dir_pat.match(p.name)
+            if m and int(m.group(1)) != keep_runid:
                 git("worktree", "remove", "--force", str(p), check=False)
                 if p.exists():
                     shutil.rmtree(p, ignore_errors=True)
@@ -647,14 +651,15 @@ def project_worktree_dirs(project: str) -> list[Path]:
 
 
 def project_branches(module: str) -> tuple[list[str], list[str]]:
-    """(fix branches, baseline branches) of one project."""
+    """(fix branches, baseline branches) of one module."""
     r = git("for-each-ref", "--format=%(refname:short)",
             "refs/heads/", check=False)
     if r.returncode != 0:
         return [], []
     names = [b.strip() for b in r.stdout.splitlines() if b.strip()]
+    rx = _baseline_re(module)
     return ([b for b in names if b.startswith(f"ai-checker-{module}-")],
-            [b for b in names if b.startswith(f"ai-baseline/{module}-c")])
+            [b for b in names if rx.match(b)])
 
 
 def clean_project(project: str, *, dry_run: bool = False) -> dict:
