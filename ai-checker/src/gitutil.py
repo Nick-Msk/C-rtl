@@ -640,14 +640,38 @@ def cleanup_project_baselines(module: str, keep_runid: int) -> None:
                     shutil.rmtree(p, ignore_errors=True)
         git("worktree", "prune", check=False)
 
-def project_worktree_dirs(project: str) -> list[Path]:
-    area = _area()
-    if not area.is_dir():
-        return []
-    prefix = f"{project}-"
-    return [p for p in sorted(area.iterdir())
-            if p.is_dir() and p.name.startswith(prefix)
-            and p.name[len(prefix):].isdigit()]
+
+def worktree_map() -> tuple[dict[str, Path], list[Path]]:
+    """(branch -> путь, detached-пути). Единственный авторитет о том,
+    куда смонтирована ветка; имя каталога ничего не решает."""
+    r = git("worktree", "list", "--porcelain", check=False)
+    if r.returncode != 0:
+        return {}, []
+    by_branch: dict[str, Path] = {}
+    detached: list[Path] = []
+    cur: Path | None = None
+    for ln in r.stdout.splitlines():
+        if ln.startswith("worktree "):
+            cur = Path(ln[len("worktree "):])
+            detached.append(cur)        # пока не увидели branch — detached
+        elif ln.startswith("branch refs/heads/") and cur is not None:
+            by_branch[ln[len("branch refs/heads/"):]] = cur
+            detached.pop()
+    return by_branch, detached
+
+
+def project_worktree_dirs(module: str) -> list[Path]:
+    """Контейнеры модуля — из git. Контейнер = сам baseline-worktree,
+    либо родитель fix-worktree (baseline-ветка могла быть удалена
+    раньше, а фиксы ещё смонтированы)."""
+    area = _area().resolve()
+    rx, fixp = _baseline_re(module), f"ai-checker-{module}-"
+    out: set[Path] = set()
+    for br, wt in worktree_map()[0].items():
+        if not (rx.match(br) or br.startswith(fixp)):
+            continue
+        out.add(wt if wt.parent.resolve() == area else wt.parent)
+    return sorted(p for p in out if p.parent.resolve() == area)
 
 
 def project_branches(module: str) -> tuple[list[str], list[str]]:
