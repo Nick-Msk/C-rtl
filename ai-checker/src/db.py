@@ -213,8 +213,7 @@ def report_kind(report_path) -> str:
 def ensure_report(report_path: Path | str, *,
                   module: str,
                   kind: str = "full",
-                  model: str | None = None,
-                  excluded_dirs: str = "") -> int | None:
+                  model: str | None = None) -> int | None:
     """Make sure an on-disk report has a row in the DB; adopt it if not.
     An existing row with zero issues is healed (re-parsed, insert-only);
     an existing row WITH issues is never touched."""
@@ -254,10 +253,14 @@ def ensure_report(report_path: Path | str, *,
             "VALUES ('check', '(adopted)', ?, ?, ?, 'ok', 0, 0, 0)",
             (model, ts, ts)).lastrowid
 
-    ingest_report(module=module, report_path=p, model=model,
-                  kind=kind, started=started, duration_s=None,
-                  findings=findings, runid=runid,
-                  excluded_dirs=excluded_dirs)
+    ingest_report(module=module, 
+                  report_path=p, 
+                  model=model,
+                  kind=kind, 
+                  started=started, 
+                  duration_s=None,
+                  findings=findings, 
+                  runid=runid)
     print(f"[ai-checker] db: adopted {rel} "
           f"({len(findings)} issue(s), runid={runid})", file=sys.stderr)
     return runid
@@ -478,7 +481,6 @@ def ingest_report(*, module: str, report_path: Path, model: str,
                   findings: list[dict],
                   runid: int | None = None,
                   baseline_branch: str | None = None,
-                  excluded_dirs: str = "",
                   engine: str = "chunk") -> None:
     """Insert base_commit, report and all findings with default status.
 
