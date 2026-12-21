@@ -1370,7 +1370,7 @@ def carry_score(a: str, b: str) -> float:
     return 0.5 * jac + 0.5 * seq
 
 
-def standing_decisions(project: str, limit: int = 20) -> list[dict]:
+def standing_decisions(module: str, limit: int = 20) -> list[dict]:
     """Currently-standing rejections, newest per decision-root, for the hint."""
     carry = _carry_set()
     if not carry:
@@ -1380,7 +1380,7 @@ def standing_decisions(project: str, limit: int = 20) -> list[dict]:
             "SELECT i.title, i.status, "
             "  COALESCE(i.carried_from, i.id) AS root "
             "FROM issue i JOIN report r ON r.id = i.report_id "
-            "WHERE r.project = ? ORDER BY i.id DESC", (project,)).fetchall()
+            "WHERE r.module = ? ORDER BY i.id DESC", (module,)).fetchall()
     seen: set[int] = set()
     out: list[dict] = []
     for r in rows:
@@ -1577,7 +1577,7 @@ def remote_links(module: str, backend: str) -> dict[int, dict]:
 
 def projects_for_run(runid: int) -> list[str]:
     with connect() as con:
-        return [r["project"] for r in con.execute(
+        return [r["module"] for r in con.execute(
             "SELECT DISTINCT module FROM report WHERE run_id = ?",
             (runid,)).fetchall()]
 
@@ -1641,7 +1641,7 @@ def tracker_milestones(tracker: str) -> list[str]:
 def known_projects() -> list[str]:
     with connect() as con:
         return [r["module"] for r in con.execute(
-            "SELECT DISTINCT module FROM report ORDER BY project")]
+            "SELECT DISTINCT module FROM report ORDER BY module")]
 
 
 def issue_id_by_key(report_path, finding) -> int | None:
@@ -1962,7 +1962,7 @@ def schema_drift() -> list[str]:
     finally:
         fresh.close()
 
-def test_issue_status(project: str, chunk_id: int, local_id: int) -> str:
+def test_issue_status(module: str, chunk_id: int, local_id: int) -> str:
     """Latest status of a sandbox issue; '(none)' if absent."""
     with connect_test() as con:
         row = con.execute(
@@ -1970,54 +1970,54 @@ def test_issue_status(project: str, chunk_id: int, local_id: int) -> str:
             "ON r.id = i.report_id WHERE r.project = ? "
             "AND i.chunk_id = ? AND i.local_id = ? "
             "ORDER BY r.id DESC LIMIT 1",
-            (project, chunk_id, local_id)).fetchone()
+            (module, chunk_id, local_id)).fetchone()
     return row["status"] if row else "(none)"
 
 
-def test_remote_count(project: str) -> int:
+def test_remote_count(module: str) -> int:
     """Live (non-dry) remote tickets of a sandbox project."""
     with connect_test() as con:
         return con.execute(
             "SELECT COUNT(*) FROM issue_remote rm "
             "JOIN issue i ON i.id = rm.issue_id "
             "JOIN report r ON r.id = i.report_id "
-            "WHERE r.project = ? AND rm.dry = 0 "
-            "AND rm.remote_id != ''", (project,)).fetchone()[0]
+            "WHERE r.module = ? AND rm.dry = 0 "
+            "AND rm.remote_id != ''", (module,)).fetchone()[0]
 
 
-def test_remote_status(project: str, chunk_id: int, local_id: int) -> str:
+def test_remote_status(module: str, chunk_id: int, local_id: int) -> str:
     with connect_test() as con:
         row = con.execute(
             "SELECT rm.remote_status FROM issue_remote rm "
             "JOIN issue i ON i.id = rm.issue_id "
             "JOIN report r ON r.id = i.report_id "
-            "WHERE r.project = ? AND i.chunk_id = ? AND i.local_id = ? "
+            "WHERE r.module = ? AND i.chunk_id = ? AND i.local_id = ? "
             "AND rm.dry = 0 ORDER BY rm.rowid DESC LIMIT 1",
-            (project, chunk_id, local_id)).fetchone()
+            (module, chunk_id, local_id)).fetchone()
     return row["remote_status"] if row else "(none)"
 
 
-def test_project_statuses(project: str) -> set[str]:
+def test_project_statuses(module: str) -> set[str]:
     with connect_test() as con:
         return {r["status"] for r in con.execute(
             "SELECT i.status FROM issue i JOIN report r "
-            "ON r.id = i.report_id WHERE r.project = ?", (project,))}
+            "ON r.id = i.report_id WHERE r.module = ?", (module,))}
 
 
-def test_clear_project(project: str) -> None:
-    """Drop report rows (issues/links cascade) of a sandbox project."""
+def test_clear_project(module: str) -> None:
+    """Drop report rows (issues/links cascade) of a sandbox module."""
     with connect_test() as con:
-        con.execute("DELETE FROM report WHERE project = ?", (project,))
+        con.execute("DELETE FROM report WHERE module = ?", (module,))
 
 
-def test_issue_lines(project: str) -> list[str]:
+def test_issue_lines(module: str) -> list[str]:
     """Compact per-issue state for failure diagnostics."""
     with connect_test() as con:
         rows = con.execute(
             "SELECT i.chunk_id, i.local_id, i.status, i.reason "
             "FROM issue i JOIN report r ON r.id = i.report_id "
-            "WHERE r.project = ? ORDER BY i.chunk_id, i.local_id",
-            (project,)).fetchall()
+            "WHERE r.module = ? ORDER BY i.chunk_id, i.local_id",
+            (module,)).fetchall()
     return [f"issue {r['chunk_id']}/{r['local_id']} {r['status']}: "
             f"{(r['reason'] or '')[:200]}" for r in rows]
 

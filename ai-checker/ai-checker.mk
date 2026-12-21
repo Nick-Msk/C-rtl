@@ -96,23 +96,15 @@ ai-help:  ## full AI help (knobs, examples, env vars)
 	@echo "  LLM_API_URL=...          env-override для params llm.url"
 
 # Machine-readable target list for shell completion.
-# Concrete ai-* targets + per-project expansion. Projects come from
-# lock.<name> files (new architecture) or known_projects() in check.db
-# (legacy, no lock file).
+# Concrete ai-* targets + per-project expansion. 
 _ai_targets:
-	@grep -hE '^ai-[a-zA-Z0-9_-]+:' $(MAKEFILE_LIST) \
-	  | sed 's/:.*//' | sort -u
+	@grep -hE '^ai-[a-zA-Z0-9_-]+:' $(MAKEFILE_LIST) | sed 's/:.*//' | sort -u
 	@stems=$$(grep -hE '^ai-[a-zA-Z0-9_-]+-%:' $(MAKEFILE_LIST) \
 	          | sed 's/-%:.*//' | sort -u | grep -v '^ai-proj-split$$'); \
-	 projs=''; \
-	 for lf in $(AI_CHECKER_DIR)/runsdata/lock.*; do \
-	   [ -f "$$lf" ] || continue; \
-	   projs="$$projs $$(basename "$$lf" \
-	     | sed 's/^lock\.current\.//; s/^lock\.//')"; \
-	 done; \
-	 for p in $$(echo $$projs | tr ' ' '\n' | sort -u); do \
-	   for t in $$stems; do echo "$$t-$$p"; done; \
-	 done
+	 mods=$$(cd "$(AI_CHECKER_DIR)" && PYTHONPATH=src uv run python -c \
+	   "import db; print(' '.join(m['name'] for m in db.proj_modules() \
+	                              if m['name'] != '.'))" 2>/dev/null); \
+	 for m in $$mods; do for t in $$stems; do echo "$$t-$$m"; done; done
 	 
 _ai_knobs:
 	@grep -hE '^[A-Z][A-Z0-9_]*[[:space:]]*\?=' $(MAKEFILE_LIST) \
