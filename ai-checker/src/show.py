@@ -1,4 +1,4 @@
-"""Read-only viewer: one status of one project, with its payload.
+"""Read-only viewer: one status of one module, with its payload.
 Payload by status family:
   proposed-to-fix  cached proposal: diff, subject, cache date
   merged           fix/merge commits + subject + inspect hint
@@ -40,7 +40,7 @@ def _print_proposed(row: dict) -> None:
           f"subject: {prop['commit_subject'] or '(none)'}")
     for line in make_diff(edits).splitlines():
         print(f"    {line}")
-    print(f"    commit: make ai-fix-commit-{row['project']} "
+    print(f"    commit: make ai-fix-commit-{row['module']} "
           f"FIXLIST=\"{row['key']}\"")
 
 
@@ -55,7 +55,7 @@ def _print_merged(row: dict) -> None:
 
 def _print_failed(row: dict) -> None:
     _indent(row["reason"], "    reason: ")
-    props = db.status_proposals(row["status"], project=row["project"],
+    props = db.status_proposals(row["status"], module=row["module"],
                                 keys=row["key"])
     if props:
         _indent(props, "    next:   ")
@@ -70,16 +70,16 @@ _PAYLOAD = {
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--project", default="",
-                    help="project name; empty = every project")
+    ap.add_argument("--module", default="",
+                    help="module name; empty = every module")
     ap.add_argument("--status", required=True)
     ap.add_argument("--all-runs", action="store_true",
                     help="include superseded reports (default: latest only)")
     args = ap.parse_args()
-    rows = db.list_issues(project=args.project or None,
+    rows = db.list_issues(module=args.module or None,
                           status=args.status,
                           latest_only=not args.all_runs)
-    scope = args.project or "all projects"
+    scope = args.module or "all modules"
     if not rows:
         print(f"{scope}: no '{args.status}' issues "
               f"({'latest report' if not args.all_runs else 'any report'})")
