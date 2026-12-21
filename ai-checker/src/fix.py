@@ -163,7 +163,7 @@ EDITS - present if and only if class == "local":
     same file -> needs_review, not several entries.
   - new_snippet must differ from old_snippet. Change only what the finding
     requires: no reformatting, no new comments, no extra blank lines.
-  - Editable: <project>/src/, <project>/include/, <project>/test/ only.
+  - Editable: <module>/src/, <module>/include/, <module>/test/ only.
     _types.h, _machine.json and anything under build/ are context, never edit.
 """
 
@@ -191,17 +191,17 @@ def latest_report_for_file(stem: str) -> Path | None:
     return reports[-1] if reports else None
 
 def build_prompt(finding: dict, 
-                 project: Path, 
+                 module: Path, 
                  files: list[Path],
                  budget: int = MAX_SOURCE_CHARS) -> str:
-    parts = [f"Project: {project.name}",
+    parts = [f"Project: {module.name}",
              "Source files:"]
 
-    types_path = types_digest_path(project.name)
+    types_path = types_digest_path(module.name)
     if types_path.is_file():
         try:
             types_text = types_path.read_text(encoding="utf-8")
-            block = ("### GENERATED CACHE: _types.h — NOT a project file\n"
+            block = ("### GENERATED CACHE: _types.h — NOT a module file\n"
                      "(declarations extracted from include/*.h for type "
                      "resolution only; never report or edit it)\n"
                      f"```c\n{types_text}\n```\n")
@@ -285,7 +285,7 @@ def _is_paired(a: Path, b: Path) -> bool:
                     {".cc", ".hpp"}, {".cxx", ".hpp"})
 
 
-def validate_edits_propose(edits: list[dict], project: Path
+def validate_edits_propose(edits: list[dict], module: Path
                            ) -> tuple[list[tuple[Path, dict]] | None, str | None]:
     """Propose mode: NO locality/applicability rails. The human reviews
     the branch before merge, so keep the model's edits as-is. We only
@@ -303,9 +303,9 @@ def validate_edits_propose(edits: list[dict], project: Path
             return None, "missing file/old_snippet/new_snippet"
         p = (ROOT / rel).resolve()
         try:
-            p.relative_to(project.resolve())
+            p.relative_to(module.resolve())
         except ValueError:
-            return None, f"outside project: {rel}"
+            return None, f"outside module: {rel}"
         if not p.is_file():
             return None, f"file not found: {rel}"
         
@@ -321,7 +321,7 @@ def validate_edits_propose(edits: list[dict], project: Path
     return parsed, None
 
 def validate_edits(edits: list[dict], 
-                   project: Path,
+                   module: Path,
                    max_diff_lines: int = MAX_DIFF_LINES
                    ) -> tuple[list[tuple[Path, dict]] | None, str | None]:
     """Strict validation for the automatic fix path: 1 or 2 edits,
@@ -345,9 +345,9 @@ def validate_edits(edits: list[dict],
             return None, f"forbidden path: {rel}"
         p = (ROOT / rel).resolve()
         try:
-            p.relative_to(project.resolve())
+            p.relative_to(module.resolve())
         except ValueError:
-            return None, f"outside project: {rel}"
+            return None, f"outside module: {rel}"
         if not p.is_file():
             return None, f"file not found: {rel}"
         if p in seen:
@@ -409,13 +409,13 @@ def make_diff(edits: list[tuple[Path, str, str, int]]) -> str:
             fromfile=header, tofile=f"b/{rel}", n=2, lineterm="")) + "\n")
     return "".join(parts)
 
-def _ensure_baseline(report_path: Path, project: Path) -> None:
+def _ensure_baseline(report_path: Path, module: Path) -> None:
     """Materialize the check report into the DB before any status read."""
 
     excl = parse_excluded_tag(report_path.stem)
     kind = "file" if report_path.parent.name == "_files" else "full"
     try:
-        db.ensure_report(report_path, project=project.name, kind=kind,
+        db.ensure_report(report_path, module=module.name, kind=kind,
                      excluded_dirs=",".join(excl))
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: cannot adopt report into db: {exc}", file=sys.stderr)
@@ -442,10 +442,10 @@ def _resolve_jobs(args) -> list[tuple[str, Path, Path]]:
                      f"for '{f.stem}'. Run 'make ai-check-file' first.")
         return [(f"files-{f.stem}", rp, f.parent.parent)]
     projects = discover_projects()
-    if args.project:
-        projects = [p for p in projects if p.name == args.project]
+    if args.module:
+        projects = [p for p in projects if p.name == args.module]
         if not projects:
-            sys.exit(f"ERROR: unknown project '{args.project}'")
+            sys.exit(f"ERROR: unknown module '{args.module}'")
     out: list[tuple[str, Path, Path]] = []
     for p in projects:
         rp = latest_report_for_project(p.name)
@@ -490,7 +490,7 @@ def _db_set(report_path: Path, finding: dict, status: str, *,
               f"report not ingested?", file=sys.stderr)
 
     props = db.status_proposals(
-                status, project=report_path.parent.name,
+                status, module=report_path.parent.name,
                 keys=db.finding_key_str(finding))
     reason_txt = kw.get("reason", "")
     try:
@@ -532,7 +532,7 @@ def _print_finding_header(finding: dict, idx: int, total: int,
 
 def _resolve_edits(finding: dict, 
                    full_key: str, 
-                   project: Path,
+                   module: Path,
                    report_path: Path, 
                    files: list[Path],
                    args, model: str, 
@@ -552,22 +552,22 @@ def _resolve_edits(finding: dict,
         pending = _load_pending(report_path, finding)
         if pending is not None:
             return _validate_cached(pending, finding, full_key,
-                                    project, report_path, args, ctx, skipped)
+                                    module, report_path, args, ctx, skipped)
         
     if db_status.fix_actor(args) == db_status.ACT_COMMIT:
         why = ("proposal bypassed by --refetch/--reprocess" if bypass
                else "no cached proposal")
         print(f"  SKIP: {why} — commit applies proposals, "
               f"it does not create them")
-        print(f"    make ai-fix-propose-{project.name} "
-              f"FIXLIST=\"{full_key}\"    # or ai-fix-{project.name} "
+        print(f"    make ai-fix-propose-{module.name} "
+              f"FIXLIST=\"{full_key}\"    # or ai-fix-{module.name} "
               f"for a strict re-classify")
         skipped.append(f"{full_key}: {why}")
         return None
     
     return _classify_with_llm(finding, 
                               full_key, 
-                              project, 
+                              module, 
                               report_path, 
                               files,
                               args, 
@@ -576,7 +576,7 @@ def _resolve_edits(finding: dict,
                               needs_review, 
                               skipped)
 
-def _resolve_cached_edits(edits: list[dict], project: Path
+def _resolve_cached_edits(edits: list[dict], module: Path
                           ) -> tuple[list[tuple[Path, dict]] | None, str | None]:
     """Resolve cached proposal edits to paths. NO rule validation —
     the patch was already validated when proposed (strict rules for
@@ -591,9 +591,9 @@ def _resolve_cached_edits(edits: list[dict], project: Path
             return None, "missing file"
         p = (ROOT / rel).resolve()
         try:
-            p.relative_to(project.resolve())
+            p.relative_to(module.resolve())
         except ValueError:
-            return None, f"outside project: {rel}"
+            return None, f"outside module: {rel}"
         if not p.is_file():
             return None, f"file not found: {rel}"
         parsed.append((p, e))
@@ -607,7 +607,7 @@ def _load_pending(report_path: Path, finding: dict) -> dict | None:
         return None
 
 # ── Cached-proposal validity ────────────────────────────────────────
-# Check contract: (pending, edits, ctx, project, full_key) ->
+# Check contract: (pending, edits, ctx, module, full_key) ->
 #   None            ok
 #   (reason, hints) first failure wins; hints printed after reason
 # The commit's input is the BASELINE tree (worktree from ctx["base_sha"]),
@@ -615,12 +615,12 @@ def _load_pending(report_path: Path, finding: dict) -> dict | None:
 # concern (it conflicts there if real). Hence the only apply-gate is
 # "old_snippet exists verbatim at baseline". New gates join the tuple.
 
-def _refetch_hint(project: Path, full_key: str) -> str:
-    return (f"rerun 'make ai-fix-{project.name} AI_FIX_REFETCH=1 "
+def _refetch_hint(module: Path, full_key: str) -> str:
+    return (f"rerun 'make ai-fix-{module.name} AI_FIX_REFETCH=1 "
             f"FIXLIST=\"{full_key}\"' to reclassify")
 
 
-def _chk_baseline_snippet(pending, edits, ctx, project, full_key):
+def _chk_baseline_snippet(pending, edits, ctx, module, full_key):
     """old_snippet verbatim at ctx['base_sha']: the commit applies to
     the baseline blob, the working tree is not its input."""
     for e in edits:
@@ -631,7 +631,7 @@ def _chk_baseline_snippet(pending, edits, ctx, project, full_key):
         if e["old_snippet"] not in blob:
             return (f"snippet mismatch at baseline {ctx['base_sha'][:8]}: "
                     f"{_snippet_mismatch_detail(e['old_snippet'], blob)}"), (
-                (f"rerun 'make ai-fix-propose-{project.name} "
+                (f"rerun 'make ai-fix-propose-{module.name} "
                 f"FIXLIST=\"{full_key}\" AI_FIX_REFETCH=1'"),)
     return None
 
@@ -650,23 +650,29 @@ def _fail_stale(report_path, finding, full_key, actor, skipped,
                          actor=actor, reason=f"stale: {reason}")
 
 
-def _validate_cached(pending, finding, full_key, project, report_path,
-                     args, ctx, skipped):
+def _validate_cached(pending, 
+                     finding, 
+                     full_key, 
+                     module, 
+                     report_path,
+                     args, 
+                     ctx, 
+                     skipped):
     """Verify a cached proposal is still applicable; outcome or None.
     Applicability = ordered independent checks (_APPLY_CHECKS under
     --apply, path resolution always); first failure wins via _fail_stale."""
     actor = db_status.fix_actor(args)
     if args.apply:
         for check in _APPLY_CHECKS:
-            bad = check(pending, pending["edits"], ctx, project, full_key)
+            bad = check(pending, pending["edits"], ctx, module, full_key)
             if bad is not None:
                 _fail_stale(report_path, finding, full_key, actor,
                             skipped, *bad)
                 return None
-    parsed, err = _resolve_cached_edits(pending["edits"], project)
+    parsed, err = _resolve_cached_edits(pending["edits"], module)
     if err is not None:
         _fail_stale(report_path, finding, full_key, actor, skipped, err,
-                    (_refetch_hint(project, full_key),))
+                    (_refetch_hint(module, full_key),))
         return None
     explanation = "; ".join(e.get("explanation", "") for _, e in parsed
                             if e.get("explanation"))
@@ -675,7 +681,7 @@ def _validate_cached(pending, finding, full_key, project, report_path,
     commit_msg = build_commit_msg(
         finding, ", ".join(rels), pending["reason"], explanation,
         commit_subject=commit_subject,
-        project_name=project.name)
+        project_name=module.name)
     return {
         "edits": parsed,
         "reason": pending["reason"],
@@ -710,7 +716,7 @@ def _snippet_mismatch_detail(old: str, blob: str) -> str:
 
 def _classify_with_llm(finding, 
                        full_key, 
-                       project, 
+                       module, 
                        report_path, 
                        files,
                        args, 
@@ -720,7 +726,7 @@ def _classify_with_llm(finding,
                        skipped):
     actor = (db_status.ACT_PROPOSE if ctx.get("propose")
              else db_status.ACT_CLASSIFY)
-    verdict, err = _ask_classifier(finding, project, files, args, model, ctx)
+    verdict, err = _ask_classifier(finding, module, files, args, model, ctx)
     if err is not None:
         print(f"  SKIP: {err}")
         skipped.append(f"{full_key}: {err}")
@@ -780,9 +786,9 @@ def _classify_with_llm(finding,
         return None
 
     if ctx.get("propose"):
-        parsed, verr = validate_edits_propose(raw_edits, project)
+        parsed, verr = validate_edits_propose(raw_edits, module)
     else:
-        parsed, verr = validate_edits(raw_edits, project,
+        parsed, verr = validate_edits(raw_edits, module,
                                       max_diff_lines=ctx["max_diff_lines"])
         
     if verr:
@@ -802,7 +808,7 @@ def _classify_with_llm(finding,
     rels = [str(p.relative_to(ROOT)) for p, _ in parsed]
     commit_msg = build_commit_msg(finding, ", ".join(rels), reason, explanation,
                                    commit_subject=commit_subject,
-                                   project_name=project.name)
+                                   project_name=module.name)
     _save_proposal(report_path, finding, parsed, commit_msg, reason,
                    runid=ctx["check_runid"], fix_runid=ctx["fix_runid"],
                    commit_subject=commit_subject)
@@ -813,7 +819,7 @@ def _classify_with_llm(finding,
 
 
 def _ask_classifier(finding: dict, 
-                    project: Path, 
+                    module: Path, 
                     files: list[Path],
                     args, model: str, 
                     ctx: dict):
@@ -822,7 +828,7 @@ def _ask_classifier(finding: dict,
     chunk_usage: dict = {}
 
     system = classify_system(ctx)
-    user_content = build_prompt(finding, project, files, budget=ctx["max_source"])
+    user_content = build_prompt(finding, module, files, budget=ctx["max_source"])
 
     c, l = measure(system, user_content)
     ctx["usage"]["chars"] += c
@@ -891,7 +897,7 @@ def _save_proposal(report_path: Path, finding: dict,
         print(f"  warn: proposal save failed: {exc}", file=sys.stderr)
 
 def _apply_or_report(outcome: dict, finding: dict, full_key: str,
-                     project: Path, report_path: Path,
+                     module: Path, report_path: Path,
                      args, ctx: dict,
                      applied: list[dict], skipped: list[str]) -> None:
     """Show diff; in --apply mode: confirm, commit, record status.
@@ -945,18 +951,18 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
     except (ValueError, TypeError):
         chunk_id, local_id = 0, 0
     branch = make_fix_branch_name(
-                        project.name, ctx["fix_runid"], ctx["seq"],
+                        module.name, ctx["fix_runid"], ctx["seq"],
                         chunk_id, local_id,
                         check_runid=ctx.get("check_runid", 0),
                         ticket_id=ticket_id)
     
-    verify = (make_verifier(project.name, ctx["verify_targets"],
+    verify = (make_verifier(module.name, ctx["verify_targets"],
                             log_dir=FIX_DIR / "logs")
               if ctx.get("verify_on_commit") and ctx.get("verify_targets")
               else None)
     try:
         res = commit_with_retries(
-            project=project, finding=finding, args=args, ctx=ctx,
+            module=module, finding=finding, args=args, ctx=ctx,
             chunk_id=chunk_id, local_id=local_id, branch=branch,
             edits=outcome["edits"],
             subject=outcome.get("commit_subject", ""),
@@ -1025,7 +1031,7 @@ def _verify_error_excerpt(msg: str, limit: int = 12) -> str:
 
     
 def _handle_finding(idx: int, total: int, finding: dict,
-                    project: Path, report_path: Path, files: list[Path],
+                    module: Path, report_path: Path, files: list[Path],
                     args, model: str, ctx: dict,
                     applied: list[dict], skipped: list[str],
                     needs_review: list[dict]) -> None:
@@ -1043,12 +1049,12 @@ def _handle_finding(idx: int, total: int, finding: dict,
         skipped.append(finding.get("id", "?") + ": no files")
         return
 
-    outcome = _resolve_edits(finding, full_key, project, report_path, files,
+    outcome = _resolve_edits(finding, full_key, module, report_path, files,
                              args, model, ctx, needs_review, skipped)
     if outcome is None:
         return
 
-    _apply_or_report(outcome, finding, full_key, project, report_path,
+    _apply_or_report(outcome, finding, full_key, module, report_path,
                      args, ctx, applied, skipped)
     
 
@@ -1220,7 +1226,7 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
 
     findings = iter_findings(report_path, 0)
     
-    only = db.fixlist_matcher(args.only, project=args.project or None)
+    only = db.fixlist_matcher(args.only, module=args.module or None)
     if only is not None:
         rid = db.report_runid(report_path) or 0
         selected = [f for f in findings if _matches_fixlist(f, only, rid)]
@@ -1268,9 +1274,9 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
         detail = ", ".join(f"{s}×{n}" for s, n in sorted(Counter(skipped).items()))
         print(f"  skip {len(skipped)} not eligible for '{actor}' ({detail})",
               file=sys.stderr)
-        proj = args.project or report_path.parent.name
+        proj = args.module or report_path.parent.name
         for st in sorted(skipped_keys):
-            text = db.status_proposals(st, project=proj,
+            text = db.status_proposals(st, module=proj,
                                        keys=",".join(skipped_keys[st]))
             if text:
                 print(f"    {st}: {text}", file=sys.stderr)
@@ -1289,7 +1295,7 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
 
 
 def _build_ctx(_label: str, args, model: str, state: dict) -> dict:
-    """Per-project accumulator + params from DB."""
+    """Per-module accumulator + params from DB."""
 
     db.seed_defaults()
     max_source = db.get_param("fix", "max_source_chars", MAX_SOURCE_CHARS)
@@ -1297,7 +1303,7 @@ def _build_ctx(_label: str, args, model: str, state: dict) -> dict:
     fix_temp = db.get_param("fix", "temperature", 0.0)
     verify_targets = [t.strip() for t in db.get_param(
         "fix", "verify_targets",
-        "test-{project},analyze-{project}").split(",") if t.strip()]
+        "test-{module},analyze-{module}").split(",") if t.strip()]
     verify_on_commit = db.get_param("fix", "verify_on_commit", True)
 
     return {
@@ -1322,7 +1328,7 @@ def _build_ctx(_label: str, args, model: str, state: dict) -> dict:
 
 def _process_project(label: str, 
                      report_path: Path, 
-                     project: Path,
+                     module: Path,
                      findings: list[dict], 
                      args, model: str,
                      ctx: dict, 
@@ -1349,7 +1355,7 @@ def _process_project(label: str,
     ctx["exclude_dirs"] = db.report_excluded(report_path)
     if ctx["exclude_dirs"]:
         print(f"  context: report excludes "
-              f"{', '.join(ctx['exclude_dirs'])} → whole-project "
+              f"{', '.join(ctx['exclude_dirs'])} → whole-module "
               f"fallback skips them", file=sys.stderr)
 
     info = db.report_base(report_path) or {}
@@ -1362,10 +1368,10 @@ def _process_project(label: str,
         base_sha = info.get("base_sha") or head_sha()
 
     rid = info.get("run_id") or ctx["check_runid"]
-    baseline = ensure_baseline_branch(project.name, rid, base_sha, reset=refresh)
+    baseline = ensure_baseline_branch(module.name, rid, base_sha, reset=refresh)
     ctx["base_sha"], ctx["base_branch"], ctx["check_runid"] = base_sha, baseline, rid
 
-    oc, ol = wc_files(gather_files(project))
+    oc, ol = wc_files(gather_files(module))
 
     ctx["usage"]["origin_chars"] = oc
     ctx["usage"]["origin_lines"] = ol
@@ -1377,9 +1383,9 @@ def _process_project(label: str,
 
     for idx, finding in enumerate(findings, 1):
         t_finding = time.perf_counter()
-        files = gather_context_files(finding, project)
+        files = gather_context_files(finding, module)
 
-        _handle_finding(idx, len(findings), finding, project,
+        _handle_finding(idx, len(findings), finding, module,
                         report_path, files, args, model, ctx,
                         applied, skipped, needs_review)
         ctx["finding_durs"].append(time.perf_counter() - t_finding)
@@ -1474,7 +1480,7 @@ def _write_json_log(label: str, ts: str, ctx: dict, dt: float,
                     needs_review: list[dict]) -> Path:
     log_path = FIX_DIR / f"{ctx['fix_runid']}_{ts}_{label}.json"
     log_path.write_text(json.dumps({
-        "project": label,
+        "module": label,
         "base_branch": ctx["base_branch"],
         "base_sha": ctx["base_sha"],
         "fix_runid": ctx["fix_runid"],
@@ -1502,7 +1508,7 @@ def _print_final_summary(state: dict) -> None:
         print(f"[ai-fixer] return to base:  git checkout "
               f"{state['base_branch'] or 'master'}")
 
-    # Per-project lines already carry the numbers; a run total adds
+    # Per-module lines already carry the numbers; a run total adds
     # information only when several projects were aggregated.
     if state.get("projects_done", 0) > 1:
         print("\n" + usage_line("ai-fixer", state["all_usage"]))
@@ -1514,9 +1520,9 @@ def _run(args, jobs: list[tuple[str, Path, Path]]) -> tuple[int, dict]:
     actor = db_status.fix_actor(args)
     needs_llm = actor in (db_status.ACT_CLASSIFY, db_status.ACT_PROPOSE)
 
-    for label, report_path, project in jobs:
+    for label, report_path, module in jobs:
         print(f"\n--- {label}: {report_path.relative_to(OUT_ROOT)} ---")
-        _ensure_baseline(report_path, project)
+        _ensure_baseline(report_path, module)
         findings = _filter_findings(report_path, args)
         if not findings:
             continue                      # LLM ещё не трогали
@@ -1552,7 +1558,7 @@ def _run(args, jobs: list[tuple[str, Path, Path]]) -> tuple[int, dict]:
         ctx = _build_ctx(label, args, model, state)
         status = "ok"
         try:
-            _process_project(label, report_path, project, findings,
+            _process_project(label, report_path, module, findings,
                              args, model, ctx, state)
         except BaseException:
             status = "failed"
@@ -1624,8 +1630,8 @@ def main() -> int:
         description="Apply local-only fixes from an ai-checker report.")
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--all", action="store_true",
-                   help="latest report of every project (default)")
-    g.add_argument("--project", help="latest report of one project")
+                   help="latest report of every module (default)")
+    g.add_argument("--module", help="latest report of one module")
     g.add_argument("--file", help="latest _files/ report for a source file")
     g.add_argument("--report", help="explicit report path")
 
