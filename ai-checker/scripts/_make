@@ -27,11 +27,33 @@ _ngutils_make() {
         return
     fi
 
-    # default: make targets from the dispatcher
-    local -a targets
+    # Значения для типовых кнобов
+    case "$cur" in
+        ENGINE=*)
+            compadd -P "ENGINE=" -- chunk ast_libclang
+            return ;;
+        FORCE=*|DRY_RUN=*|REFRESH=*|ENABLED=*|VERBOSE=*)
+            local prefix="${cur%%=*}="
+            compadd -P "$prefix" -- 1 0 true false
+            return ;;
+        DOXYLANG=*)
+            compadd -P "DOXYLANG=" -- ru en
+            return ;;
+        *=*)
+            return ;;
+    esac
+
+    # default: make targets + KEY= knobs
+    local -a targets knobs
+
     targets=(${(f)"$(cd "${AI_DISPATCHER_DIR:-.}" 2>/dev/null && \
                      make _targets 2>/dev/null)"})
-    _describe 'target' targets
+    knobs=(${(f)"$(cd "${AI_CHECKER_DIR:-.}" 2>/dev/null && \
+                   make -f ai-checker.mk _ai_knobs 2>/dev/null)"})
+
+    _describe 'make targets' targets
+    _describe 'ai-checker knobs' knobs -S ''
+
 }
 
 _ngutils_make "$@"

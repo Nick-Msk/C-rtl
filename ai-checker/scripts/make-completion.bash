@@ -29,10 +29,18 @@ _ngutils_make() {
     esac
 
     # default: make targets from the dispatcher
-    local targets
+    local targets knobs
     targets=$(cd "${AI_DISPATCHER_DIR:-.}" 2>/dev/null && \
               make _targets 2>/dev/null)
-    COMPREPLY=($(compgen -W "$targets" -- "$cur"))
+    knobs=$(cd "${AI_CHECKER_DIR:-.}" 2>/dev/null && \
+            make _ai_knobs 2>/dev/null)
+
+    if [[ "$cur" == *=* ]]; then
+        COMPREPLY=()
+    else
+        compopt -o nospace 2>/dev/null || true
+        COMPREPLY=($(compgen -W "$targets $knobs" -- "$cur"))
+    fi
 }
 
 complete -F _ngutils_make make
