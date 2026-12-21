@@ -1056,7 +1056,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(
         description="ai-checker git artifacts: branch cleanup and worktree teardown")
     g = ap.add_mutually_exclusive_group()
-    g.add_argument("--project", help="only this project")
+    g.add_argument("--module", help="only this module")
     g.add_argument("--all", action="store_true",
                    help="every project (default)")
     ap.add_argument("--check-run", type=int, default=None,
