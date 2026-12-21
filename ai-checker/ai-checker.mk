@@ -113,3 +113,8 @@ _ai_targets:
 	 for p in $$(echo $$projs | tr ' ' '\n' | sort -u); do \
 	   for t in $$stems; do echo "$$t-$$p"; done; \
 	 done
+	 
+_ai_knobs:
+	@grep -hE '^[A-Z][A-Z0-9_]*[[:space:]]*\?=' $(MAKEFILE_LIST) \
+
+	  | sed 's/[[:space:]]*\?=.*//' | sort -u | awk '{print $$1 "="}'
