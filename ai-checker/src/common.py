@@ -663,3 +663,11 @@ def brief_list(names: list[str], limit: int = 10) -> str:
     if len(names) <= limit:
         return ", ".join(names)
     return ", ".join(names[:limit]) + f", … and {len(names) - limit} more"
+
+
+def display_label(module: str) -> str:
+    """Метка для человека: имя ПРИКРЕПЛЕНИЯ (+ модуль, если не один).
+    Ключ в БД остаётся модулем — это разные вещи."""
+    pp = ProjectPaths.current_or_none()
+    name = pp.name if pp else "sandbox"
+    return name if module == ProjectPaths.MODULE_ROOT else f"{name}:{module}"

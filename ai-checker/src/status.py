@@ -9,7 +9,7 @@ import db
 import db_conf
 import gitutil
 import tracker_common
-from common import OUT_ROOT, ROOT, rel_display
+from common import OUT_ROOT, ROOT, display_label, rel_display
 from report import fmt_dur, issue_display_key
 
 
@@ -74,8 +74,7 @@ def cmd_summary(as_json: bool) -> int:
     print(f"{'module':<14} {'status':<14}  "
           + "  ".join(f"{c:>14}" for c in cols))
     for proj, counts in by.items():
-        rid = runids.get(proj)
-        label = f"{proj}({rid})" if rid else proj
+        label = display_label(proj)
         agg = db.project_aggregate_status(counts)
         print(f"{label:<14} {agg:<14}  "
               + "  ".join(f"{counts.get(c, 0):>14}" for c in cols))
@@ -105,7 +104,7 @@ def _print_rows(rows: list[dict]) -> None:
             st = f"{st}({sha})"
         dkey = issue_display_key(r["chunk_id"], r["local_id"],
                                  r.get("graph_name") or "")
-        print(f"{r['module']:<6} {dkey:<28}  "
+        print(f"{display_label(r['module']):<14} {dkey:<28}  "
               f"{r['section']:<10} {st:<22} {r['title'][:60]}")
         
         if r["status"] == db.STATUS_FIXED and r.get("fix_branch"):
