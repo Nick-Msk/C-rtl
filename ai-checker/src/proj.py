@@ -93,8 +93,24 @@ def init(projname: str) -> ProjectPaths:
     return pp
 
 
-def attach(root_str: str, projname: str) -> None:
+def _validate_target(root_str: str) -> Path:
+    """PROJPATH обязателен: пустая строка резолвится в cwd, то есть
+    молча делает целевым репозиторием сам инструмент."""
+    if not root_str.strip():
+        sys.exit("ERROR: PROJPATH is required for attach "
+                 "(empty would resolve to cwd — no silent default)")
     root = Path(root_str).resolve()
+    if not root.is_dir():
+        sys.exit(f"ERROR: {root} is not a directory")
+    home = ProjectPaths.global_home_path
+    if root == home or home in root.parents:
+        sys.exit(f"ERROR: target repo can't be inside the checking utility: "
+                 f"{root} is under {home}")
+    return root
+
+
+def attach(root_str: str, projname: str) -> None:
+    root = _validate_target(root_str)
     if not root.is_dir():
         sys.exit(f"ERROR: {root} is not a directory")
     init(projname)                          # каталоги + БД + lock.<name> (пустой)
@@ -122,11 +138,22 @@ def _make_current(pp: ProjectPaths) -> None:
 def refresh() -> None:
     """Пересканировать ТЕКУЩИЙ проект. db-слой везде опирается на
     current, поэтому refresh намеренно без параметра."""
+    
     pp = ProjectPaths.current()
     db.point_at_lock()
     with db.use_db(pp.db_path):
-        db.set_project_paths([str(pp.repo_path)], pp.name)   # ДО sync: FK
-        db.projmodules_sync(scan_modules(pp.repo_path), pp.name)
+        scanned = scan_modules(pp.repo_path)
+        real = {n: p for n, p in scanned.items()
+                if n != ProjectPaths.MODULE_ROOT}
+        named = [m["name"] for m in db.proj_modules(pp.name)
+                 if m["name"] != ProjectPaths.MODULE_ROOT]
+        if not real and named:
+            sys.exit(f"ERROR: {pp.name}: scan of {pp.repo_path} found no "
+                     f"modules, but the project has {len(named)} named "
+                     f"module(s) ({', '.join(named[:5])}). Refusing to "
+                     f"relabel them into '.' — wrong PROJPATH?")
+        db.set_project_paths([str(pp.repo_path)], pp.name)
+        db.projmodules_sync(scanned, pp.name)
         c = db.projfiles_sync(scan_project(pp.repo_path))
     print(f"[proj] {pp.name}: +{c['added']} added, {c['restored']} restored, "
           f"{c['retyped']} retyped, {c['deleted']} deleted", file=sys.stderr)
