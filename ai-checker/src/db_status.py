@@ -195,7 +195,7 @@ def decide(con, runid: int, chunk: int, local: int,
     if actor is None:
         return False, f"no actor for target {new_status!r}"
     row = con.execute(
-        "SELECT i.status, i.fix_branch, r.project "
+        "SELECT i.status, i.fix_branch, r.module "
         "FROM issue i JOIN report r ON r.id = i.report_id "
         "WHERE i.runid=? AND i.chunk_id=? AND i.local_id=?",
         (runid, chunk, local)).fetchone()
@@ -207,7 +207,7 @@ def decide(con, runid: int, chunk: int, local: int,
 
     br = row["fix_branch"]
     if cur == db.STATUS_FIXED:
-        wt = gitutil.fix_worktree_path(row["project"], runid, chunk, local)
+        wt = gitutil.fix_worktree_path(row["module"], runid, chunk, local)
         gitutil.remove_fix_worktree(wt)
         if br:
             gitutil.delete_branch(br, force=True)
