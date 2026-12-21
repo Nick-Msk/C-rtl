@@ -223,16 +223,16 @@ def _build_ctx(name: str, args, model:
     """Per-project accumulator. Report paths are pure path math here —
     no directory is created until _process_project decides to write."""
 
-    tag = excluded_tag(sorted(set(args.exclude_dir))) if not args.file else ""
-
-    prefix = f"{state['runid']}_{state['ts']}"
+    pp = ProjectPaths.current()
     engine = state["engine"]
+    tag = excluded_tag(sorted(set(args.exclude_dir))) if not args.file else ""
     if args.file:
         sub = OUT_ROOT / "_files" / engine
-        report = sub / f"{state['ts']}_{name}{tag}.md"
+        stem = f"{state['ts']}_{name}{tag}"
     else:
-        sub = OUT_ROOT / name / engine
-        report = sub / f"{prefix}_{name}{tag}.md"
+        sub = pp.engine_path(name, engine)      # владелец путей — paths
+        stem = f"{state['runid']}_{state['ts']}{tag}"   # модуль уже в каталоге
+    report = sub / f"{stem}.md"
 
     return {
         "name": name,
@@ -327,7 +327,7 @@ def _ingest_and_write(ctx: dict,
             print(f"[ai-checker] warn: parse_findings returned 0 findings, "
                 f"but body is {len(body_text)} chars; raw saved to {raw_path.name}",
                 file=sys.stderr)
-        db.ingest_report(project=ctx["name"], 
+        db.ingest_report(module=ctx["name"], 
                          report_path=ctx["report"],
                          model=ctx["model"], 
                          kind=kind,
@@ -336,7 +336,6 @@ def _ingest_and_write(ctx: dict,
                          findings=findings, 
                          runid=runid,
                          baseline_branch=ctx["baseline_branch"],
-                         excluded_dirs=",".join(sorted(set(args.exclude_dir))),
                          engine=state["engine"])
         print(f"[ai-checker] db: ingested {len(findings)} issue(s)",
               file=sys.stderr)
@@ -439,7 +438,7 @@ def _process_project(name,
                 f"and reports/{name}/ast-error/{runid}/")
         base_sha = gitutil.head_sha()
         baseline = gitutil.ensure_baseline_branch(name, runid, base_sha)
-        print(f"[ai-checker] {name}: baseline {baseline} @ {base_sha[:7]}",
+        print(f"[ai-checker] {_label(name)}: baseline {baseline} @ {base_sha[:7]}",
               file=sys.stderr)
         ctx["baseline_branch"] = baseline
         gitutil.cleanup_project_baselines(name, keep_runid=runid)
