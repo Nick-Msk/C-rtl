@@ -3,7 +3,7 @@
 FORCE=false  add only MISSING Doxygen comments
 FORCE=true   regenerate ALL comments
 Afterwards runs the check target from params:doxy.verify_targets
-(default test-<project>).
+(default test-<module>).
 """
 from __future__ import annotations
 
@@ -167,10 +167,10 @@ def _insert(file: Path, o, comment: str) -> None:
     file.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _verify(project: str, workdir: Path) -> bool:
-    targets = [t.strip().replace("{project}", project)
+def _verify(module: str, workdir: Path) -> bool:
+    targets = [t.strip().replace("{module}", module)
                for t in str(db.get_param("doxy", "verify_targets",
-                                         "test-{project}")).split(",")
+                                         "test-{module}")).split(",")
                if t.strip()]
     for t in targets:
         r = subprocess.run(["make", t],
@@ -234,7 +234,7 @@ def _ensure_run(state, base_url, model) -> int:
     return state["runid"]
 
 
-def print_stats(project: str, 
+def print_stats(module: str, 
                 processed: int, 
                 created: int, 
                 recreated: int,
@@ -242,10 +242,10 @@ def print_stats(project: str,
                 total_dur: float = 0.0,
                 branch: str | None = None) -> None:
     if branch:
-        print(f"[doxy] {project}: ready branch -> {branch}", file=sys.stderr)
+        print(f"[doxy] {module}: ready branch -> {branch}", file=sys.stderr)
 
     dur_part = f" [{fmt_dur(total_dur)}]" if total_dur > 0 else ""
-    print(f"[doxy] {project}: processed objects {processed}, "
+    print(f"[doxy] {module}: processed objects {processed}, "
           f"created doxygens {created}, recreated {recreated}{dur_part}",
           file=sys.stderr)
 
@@ -255,20 +255,20 @@ def print_stats(project: str,
         spd = (f" · avg {out_tok / total_dur:.1f} out tok/s "
                f"({(in_tok + out_tok) / total_dur:.1f} total tok/s)"
                if total_dur > 0 else "")
-        print(f"{usage_line(f'doxy:{project}', usage)}{spd}", file=sys.stderr)
+        print(f"{usage_line(f'doxy:{module}', usage)}{spd}", file=sys.stderr)
 
 
-def process(project: str, 
+def process(module: str, 
             force: bool, 
             model: str, 
             base_url: str,
             lang: str, 
             state: dict) -> None:
-    files = gather_files(ROOT / project)
+    files = gather_files(ROOT / module)
     if not files:
-        print(f"[doxy] {project}: no files", file=sys.stderr)
+        print(f"[doxy] {module}: no files", file=sys.stderr)
         return
-    rctx = engines.RunContext(project=project, lang=lang, root=ROOT,
+    rctx = engines.RunContext(module=module, lang=lang, root=ROOT,
                               out_root=OUT_ROOT, budget=0, tag_chars=0,
                               runid=0, engine="ast_libclang")
     eng = engines.create(db.get_param("doxy", "engine", "ast_libclang"), rctx)
@@ -305,7 +305,7 @@ def process(project: str,
             if force or not re.search(r"@file\b|\\file\b",
                                       f.read_text(encoding="utf-8"))]
         if not work and not files_need:
-            print(f"[doxy] {project}: nothing to do", file=sys.stderr)
+            print(f"[doxy] {module}: nothing to do", file=sys.stderr)
             return                      # ЛЛМ не трогали, run не создаём
 
         runid = _ensure_run(state, base_url, model)   # печатает runid один раз
@@ -345,32 +345,32 @@ def process(project: str,
 
         changed += created + recreated
         if changed == 0:
-            print(f"[doxy] {project}: nothing to do", file=sys.stderr)
+            print(f"[doxy] {module}: nothing to do", file=sys.stderr)
             return
 
-        if not _verify(project, workdir):
-            print(f"[doxy] {project}: verify FAILED — inspect {workdir}",
+        if not _verify(module, workdir):
+            print(f"[doxy] {module}: verify FAILED — inspect {workdir}",
                   file=sys.stderr)
             return
 
-        branch = f"ai-doxy-{project}-d{runid}"
+        branch = f"ai-doxy-{module}-d{runid}"
         _git("checkout", "-b", branch, workdir=workdir)
         _git("add", "-A", workdir=workdir)
-        _git("commit", "-m", f"doxy: generate Doxygen comments for {project}",
+        _git("commit", "-m", f"doxy: generate Doxygen comments for {module}",
              workdir=workdir)
-        removed = cleanup_doxy_branches(eng.projname, project, keep=branch)
-        print(f"[doxy] {project}: {branch} (+{changed}), "
+        removed = cleanup_doxy_branches(eng.projname, module, keep=branch)
+        print(f"[doxy] {module}: {branch} (+{changed}), "
               f"removed {removed} old branch(es)", file=sys.stderr)
     finally:
         eng.close()
         total_dur = time.perf_counter() - t_start
-        print_stats(project, processed, created, recreated, usage,
+        print_stats(module, processed, created, recreated, usage,
                     total_dur=total_dur, branch=branch)
         
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Generate Doxygen comments.")
-    ap.add_argument("--project")
+    ap.add_argument("--module")
     ap.add_argument("--force", action="store_true",
                     help="regenerate ALL comments (default: only missing)")
     ap.add_argument("--model", default="")
@@ -391,10 +391,10 @@ def main() -> int:
 
     
     projects = [p.name for p in discover_projects()]
-    if args.project:
-        if args.project not in projects:
-            sys.exit(f"ERROR: unknown project '{args.project}'")
-        projects = [args.project]
+    if args.module:
+        if args.module not in projects:
+            sys.exit(f"ERROR: unknown module '{args.module}'")
+        projects = [args.module]
 
     if args.cleanup:
         
