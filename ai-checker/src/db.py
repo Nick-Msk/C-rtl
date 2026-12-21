@@ -254,7 +254,7 @@ def ensure_report(report_path: Path | str, *,
             "VALUES ('check', '(adopted)', ?, ?, ?, 'ok', 0, 0, 0)",
             (model, ts, ts)).lastrowid
 
-    ingest_report(project=module, report_path=p, model=model,
+    ingest_report(module=module, report_path=p, model=model,
                   kind=kind, started=started, duration_s=None,
                   findings=findings, runid=runid,
                   excluded_dirs=excluded_dirs)
