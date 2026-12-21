@@ -1,4 +1,4 @@
-"""AI code review for ngutils projects via LM Studio (OpenAI-compatible API)."""
+"""AI code review for projects via (OpenAI-compatible API)."""
 from __future__ import annotations
 
 import argparse
@@ -150,7 +150,7 @@ def _prompt_subs(lang: str) -> dict[str, str]:
 
 
 def _prepare_run(args) -> dict:
-    """One-time setup shared by every project in this invocation."""
+    """One-time setup shared by every module in this invocation."""
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
     sysinfo = system_info()
     db.seed_defaults()          # BEFORE any prompt lookup: fresh DB gets rows here
@@ -216,11 +216,11 @@ def _label(module: str) -> str:
     return proj if module == ProjectPaths.MODULE_ROOT else f"{proj}:{module}"
 
 
-# ── per-project state ──────────────────────────────────────────────
+# ── per-module state ──────────────────────────────────────────────
 
 def _build_ctx(name: str, args, model: 
                str, state: dict) -> dict:
-    """Per-project accumulator. Report paths are pure path math here —
+    """Per-module accumulator. Report paths are pure path math here —
     no directory is created until _process_project decides to write."""
 
     pp = ProjectPaths.current()
@@ -380,7 +380,7 @@ def _project_summary_line(ctx: dict, total_dur: float) -> str:
             f"({u['requests']} request(s))]")
 
 
-def _push_tracker(project: str, state: dict) -> None:
+def _push_tracker(module: str, state: dict) -> None:
     """Auto-upload at end of ai-check, gated by track.autoupload.
     Explicit `make ai-push-<proj>` ignores this flag. When off but the
     integration is enabled, print a reminder so a forgotten push is
@@ -390,17 +390,17 @@ def _push_tracker(project: str, state: dict) -> None:
     if mode not in ("dry", "live"):
         return
     if not db.get_param("track", "autoupload", False):
-        print(f"[ai-checker] {project}: tracker autoupload OFF — "
-              f"run make ai-push-{project}", file=sys.stderr)
+        print(f"[ai-checker] {module}: tracker autoupload OFF — "
+              f"run make ai-push-{module}", file=sys.stderr)
         return
     try:
         import tracker_common
-        tracker_common.push_project(project, events=state["push_events"])
+        tracker_common.push_project(module, events=state["push_events"])
     except Exception as exc:  # noqa: BLE001
         print(f"[ai-checker] warn: tracker push failed: {exc}", file=sys.stderr)
 
         
-# ── project loop ───────────────────────────────────────────────────
+# ── module loop ───────────────────────────────────────────────────
 
 def _process_project(name, 
                      files, 
@@ -409,7 +409,7 @@ def _process_project(name,
                      state) -> None:
     ctx = _build_ctx(name, args, state["model"], state)
     rctx = engines.RunContext(
-        project=name, 
+        module=name, 
         lang=state["lang"], 
         root=ROOT, 
         out_root=OUT_ROOT,
@@ -494,7 +494,7 @@ def _run_checks(args, model: str, runid: int) -> tuple[int, dict]:
 
     jobs = _resolve_jobs(args)
     if not jobs:
-        sys.exit(f"ERROR: no projects found under {ROOT}")
+        sys.exit(f"ERROR: no modules found under {ROOT}")
 
     done = 0
     for name, files in jobs:
@@ -504,7 +504,7 @@ def _run_checks(args, model: str, runid: int) -> tuple[int, dict]:
         _process_project(name, files, args, runid, state)
         done += 1
 
-    # Per-project 'done:' lines and the run total are printed by main
+    # Per-module 'done:' lines and the run total are printed by main
     # AFTER the tracker summary: closing must precede statistics.
     return 0, state
 
@@ -513,8 +513,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--all", action="store_true",
-                   help="review every discovered project (default)")
-    g.add_argument("--module", help="one module of the current project")
+                   help="review every discovered module (default)")
+    g.add_argument("--module", help="one module of the current module")
     g.add_argument("--file", help="review a single source file")
 
     ap.add_argument("--model", default="")
