@@ -436,5 +436,38 @@ CREATE TABLE IF NOT EXISTS ast_strategy_values (
     PRIMARY KEY (strategyname, paramname)
 );
 
-PRAGMA user_version = 22;
+-- Глобальные категории анализа (общие для всех движков/языков)
+CREATE TABLE IF NOT EXISTS check_categories (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL,
+    enginetype  TEXT NOT NULL REFERENCES engines(type),
+    lang        TEXT NOT NULL CHECK(lang IN ('ru','en')),
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    descr       TEXT,
+    dt          TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(name, enginetype, lang)
+);
+
+-- Переопределения на уровне проекта/модуля
+CREATE TABLE IF NOT EXISTS check_projcategories (
+    projname    TEXT NOT NULL,
+    module      TEXT NOT NULL,
+    categoryid  INTEGER NOT NULL REFERENCES check_categories(id) ON DELETE CASCADE,
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    descr       TEXT,
+    dt          TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (projname, module, categoryid),
+    FOREIGN KEY (projname, module) REFERENCES projmodules(projname, name) ON DELETE CASCADE
+);
+
+-- Кэш-файлы движков (chunk-cache для chunk, _types.h/_machine.json для ast и т.д.)
+CREATE TABLE IF NOT EXISTS check_engine_caches (
+    enginetype  TEXT NOT NULL REFERENCES engines(type),
+    lang        TEXT NOT NULL CHECK(lang IN ('ru','en')),
+    pattern     TEXT NOT NULL,
+    descr       TEXT,
+    PRIMARY KEY (enginetype, lang, pattern)
+);
+
+PRAGMA user_version = 23;
 
