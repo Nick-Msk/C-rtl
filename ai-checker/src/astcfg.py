@@ -124,6 +124,8 @@ def capture_build_flags(cmd: str, cwd: Path) -> dict:
             toks = shlex.split(ln, comments=True)
         except ValueError:
             continue
+        if not toks or not _CC_BASE.search(toks[0]):
+            continue
 
         cc = cc or toks[0]
         i = 1
