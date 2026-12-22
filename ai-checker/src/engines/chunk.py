@@ -148,7 +148,7 @@ class Engine:
                   f" — raise check.tag_context_chars", file=sys.stderr)
         if tagged:
             digest = digest + "\n\n" + tagged if digest else tagged
-        if digest and ctx.project:
+        if digest and ctx.module:
             dump = ctx.engine_root() / "_types.h"
             dump.parent.mkdir(parents=True, exist_ok=True)
             dump.write_text(digest + "\n", encoding="utf-8")
@@ -158,7 +158,7 @@ class Engine:
             return ""
         fence = "cpp" if any(h.suffix.lower() in CPP_EXTS
                              for h in headers) else "c"
-        return ("### GENERATED CACHE: _types.h — NOT a project file\n"
+        return ("### GENERATED CACHE: _types.h — NOT a module file\n"
                 "(declarations extracted from include/*.h for type "
                 "resolution only; never report or edit it)\n"
                 f"```{fence}\n{digest}\n```\n")
@@ -176,7 +176,7 @@ class Engine:
             types_block = self._types_block(headers)
 
         hint = base.suppression_hint(
-            ctx.project, enabled=ctx.carry_hint, lang=ctx.lang)
+            ctx.module, enabled=ctx.carry_hint, lang=ctx.lang)
         if hint:
             types_block += hint
 
@@ -214,7 +214,7 @@ class Engine:
     def prompt(self, unit: base.Unit) -> str:
         body = (unit.context + "\n" + unit.payload) if unit.context else unit.payload
         return db.load_prompt("chunk", self.ctx.lang,
-                              project=self.ctx.project, body=body)
+                              module=self.ctx.module, body=body)
 
     def render(self, unit: base.Unit, response: str) -> str:
         return response          # verbatim stream, exactly as before
