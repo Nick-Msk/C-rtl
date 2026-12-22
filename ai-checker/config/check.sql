@@ -469,5 +469,17 @@ CREATE TABLE IF NOT EXISTS check_engine_caches (
     PRIMARY KEY (enginetype, lang, pattern)
 );
 
+-- Журнал применения дефолтов конфигурации.
+-- Одна строка на применённый набор дефолтов.
+-- logdt — метка самого набора (не время загрузки!), чтобы можно было
+-- точно сравнивать: набор новее последнего применённого или нет.
+CREATE TABLE IF NOT EXISTS logstat (
+    dbname  TEXT NOT NULL,             -- check | check-prj1 | test_check
+    logdt   TEXT NOT NULL,             -- метка набора дефолтов
+    dbpath  TEXT NOT NULL,             -- runsdata/check-prj1.db относительно AI_ROOT
+    user    TEXT NOT NULL DEFAULT 'CLI',
+    PRIMARY KEY (dbname, logdt)
+);
+
 PRAGMA user_version = 23;
 
