@@ -2256,6 +2256,8 @@ def projmodules_sync(scanned: dict[str, str],
         for name, del_flag in cur.items():
             if name == ProjectPaths.MODULE_ROOT:
                 continue                  # structural, always alive
+            if name == AST_SYSTEM_SCOPE:
+                continue                  # служебный модуль системных include
             if name not in want and del_flag == 0:
                 con.execute("UPDATE projmodules SET del=1, dt=? "
                             "WHERE projname=? AND name=?",
@@ -2584,9 +2586,14 @@ def get_engine_cache_hint(engine: str, lang: str) -> str:
 def _seed_projcategories_con(con, projname: str, module: str) -> int:
     """Слепок check_categories в проектные переопределения.
     INSERT OR IGNORE: уже существующие строки — выбор проекта."""
+
     now = _now_iso()
-    cats = con.execute(
-        "SELECT id, descr, enabled FROM check_categories").fetchall()
+    try:
+        cats = con.execute(
+            "SELECT id, descr, enabled FROM check_categories").fetchall()
+    except sqlite3.OperationalError:
+        return 0  # таблица ещё не добавлена в схему
+    
     added = 0
     for c in cats:
         cur = con.execute(

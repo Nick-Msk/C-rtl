@@ -170,7 +170,9 @@ def refresh() -> None:
         real = {n: p for n, p in scanned.items()
                 if n != ProjectPaths.MODULE_ROOT}
         named = [m["name"] for m in db.proj_modules(pp.name)
-                 if m["name"] != ProjectPaths.MODULE_ROOT]
+                 if m["name"] != ProjectPaths.MODULE_ROOT
+                    and m["name"] != db.AST_SYSTEM_SCOPE
+                    and not m.get("excl")]
         if not real and named:
             sys.exit(f"ERROR: {pp.name}: scan of {pp.repo_path} found no "
                      f"modules, but the project has {len(named)} named "
