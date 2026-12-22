@@ -9,9 +9,9 @@ import argparse
 import sys
 
 import db
-import db_conf
-import db_status
 import gitutil
+from db import conf as db_conf
+from db import status as db_status
 
 
 def _discard_git(r: dict) -> None:

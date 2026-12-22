@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
+import db.seeds as seeds
 from common import (
     FILE_REF_RE,
     OUT_ROOT,
@@ -25,6 +26,7 @@ from common import (
     parse_excluded_tag,
     parse_findings,
 )
+from db.seed.params import PARAMS
 from paths import ProjectPaths
 
 from . import status as db_status
@@ -35,11 +37,11 @@ from .conf import (
     _IDENT_RE,
     _RESOLVED_SQL,
     _TOKENS_AGG,
+    APPMODULES,
     DATA_TRANSFER,
     DEFAULTS,
     FILE_TYPE_MAP,
     FILE_TYPE_NAMES,
-    MODULES,
     PROJ_DEF_EXCLUDE,
     PROJ_FILE_TYPES,
     PROMPT_FILES_META,
@@ -70,19 +72,81 @@ from .validate import validate_params
 
 _schema_cache: str | None = None
 
-# Один источник меток; раскладывается по всем бэкендам автоматически.
-_LABEL_SPEC: dict[str, tuple[str, str]] = {
-    "ai-checker":  ("1d76db", "created by ai-checker integration"),
-    "Критично":    ("b60205", "ai-checker section: critical"),
-    "Важно":       ("d93f0b", "ai-checker section: important"),
-    "Мелочи":      ("fbca04", "ai-checker section: minor"),
-    "ai-accepted": ("0e8a16", "human confirmed: defect, fix wanted"),
-    "ai-rejected": ("535353", "human declined: not a defect / won't fix"),
-}
 _TESTING        = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
 AST_SYSTEM_SCOPE = "*" 
 
 _schema_cache: str | None = None
+
+
+class DbBase:
+    """Owner of one sqlite db: schema presence, defaults loading, logstat."""
+
+    def __init__(self, db_path: Path):
+        self.db_path = db_path
+        self.dbname = db_path.stem
+        self._dbpath_rel = self._rel_to_ai_root(db_path)
+
+    # ------------------------------------------------------------------
+    # connection
+    # ------------------------------------------------------------------
+
+    @contextmanager
+    def connect(self):
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(self.db_path)
+        con.execute("PRAGMA foreign_keys = ON")
+        con.execute("PRAGMA journal_mode = WAL")
+        con.row_factory = sqlite3.Row
+        try:
+            self._ensure_schema(con)
+            yield con
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
+    # ------------------------------------------------------------------
+    # bootstrap / defaults
+    # ------------------------------------------------------------------
+
+    def bootstrap(self) -> None:
+        """Ensure logstat exists and apply only new default sets."""
+        with self.connect() as con:
+            self._ensure_logstat(con)
+            self._load_defaults(con)
+
+    def _ensure_logstat(self, con: sqlite3.Connection) -> None:
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS logstat ("
+            " dbname TEXT NOT NULL,"
+            " logdt  TEXT NOT NULL,"
+            " dbpath TEXT NOT NULL,"
+            " user   TEXT NOT NULL DEFAULT 'CLI',"
+            " PRIMARY KEY (dbname, logdt))")
+
+    def _last_logdt(self, con: sqlite3.Connection) -> str | None:
+        row = con.execute(
+            "SELECT MAX(logdt) FROM logstat WHERE dbname = ?",
+            (self.dbname,)).fetchone()
+        return row[0] if row else None
+
+    def _load_defaults(self, con: sqlite3.Connection) -> None:
+        last = self._last_logdt(con) or ""
+
+        for seed in seed_registry():
+            if seed.once and seed.dt <= last:
+                continue
+
+            seed.apply(con)
+
+            if seed.once:
+                con.execute(
+                    "INSERT OR IGNORE INTO logstat "
+                    "(dbname, logdt, dbpath, user) VALUES (?, ?, ?, ?)",
+                    (self.dbname, seed.dt, self._dbpath_rel, "CLI"))
+
 
 def _current_project_db() -> Path:
     lf = current_lock()
@@ -174,7 +238,7 @@ def check_extensions() -> list[str]:
 def param(module: str, name: str):
     """Typed value; the default comes from DEFAULTS, so no caller ever
     repeats a literal (works even before the row exists)."""
-    return get_param(module, name, DEFAULTS[(module, name)])
+    return get_param(module, name, PARAMS[(module, name)])
 
 
 def test_param(name: str):
@@ -363,6 +427,22 @@ def _rel(path: Path | str) -> str:
         return str(p)
 
 
+_seeded: set[str] = set()      # DB_PATH, для которых сиды применены
+
+def _apply_seeds(con: sqlite3.Connection) -> None:
+    """Реестр сидов + валидация, к открытому соединению."""
+    from seeds import run_all
+    run_all(con)
+    errors, critical = validate_params()
+    if critical:
+        for e in critical:
+            print(f"[ai-checker] ERROR: {e}", file=sys.stderr)
+        sys.exit("Parameter validation failed")
+    if errors:
+        for e in errors:
+            print(f"[ai-checker] warn: {e}", file=sys.stderr)
+
+
 @contextmanager
 def connect():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -374,14 +454,17 @@ def connect():
         v = con.execute("PRAGMA user_version").fetchone()[0]
         if v == 0:
             con.executescript(_schema_sql())
-            _seed_all(con)
-            db_status.seed(con)
             con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         elif v != SCHEMA_VERSION:
             raise RuntimeError(
                 f"check.db schema v{v}, expected v{SCHEMA_VERSION}; "
-                f"delete {DB_PATH} to recreate (data will be lost)"
-            )
+                f"delete {DB_PATH} to recreate (data will be lost)")
+        # Сиды — один раз за процесс. Помечаем ДО вызова, чтобы
+        # вложенные connect() (из get_param в сидах) не рекурсились.
+        key = str(DB_PATH)
+        if key not in _seeded:
+            _seeded.add(key)
+            seeds.run_all(con)
         yield con
         con.commit()
     except Exception:
@@ -390,6 +473,22 @@ def connect():
     finally:
         con.close()
 
+
+def seed_defaults() -> None:
+    try:
+        with connect():
+            pass                    # connect() применил реестр сидов
+    except Exception as exc:        # noqa: BLE001
+        print(f"[ai-checker] warn: seed_defaults failed: {exc}",
+              file=sys.stderr)
+    errors, critical = validate_params()
+    if critical:
+        for e in critical:
+            print(f"[ai-checker] ERROR: {e}", file=sys.stderr)
+        sys.exit("Parameter validation failed")
+    if errors:
+        for e in errors:
+            print(f"[ai-checker] warn: {e}", file=sys.stderr)
 
 def current_commit() -> tuple[str | None, str | None]:
     """Return (sha40, branch). None on non-git checkout."""
@@ -830,61 +929,6 @@ def _seed_statuses(con: sqlite3.Connection) -> None:
         con.execute("UPDATE statuses SET proposals = ? WHERE name = ?",
                             (text, st))
 
-def _seed_modules(con: sqlite3.Connection) -> None:
-    """Insert missing modules. Idempotent."""
-    for name, descr in MODULES.items():
-        con.execute(
-            "INSERT OR IGNORE INTO modules (name, descr) VALUES (?, ?)",
-            (name, descr))
-
-def _seed_tracker_mapping(con: sqlite3.Connection) -> None:
-    for (backend, status), remote in TRACKER_MAP.items():
-        con.execute("INSERT OR IGNORE INTO tracker_mapping "
-                    "(backend, status, remote_status) VALUES (?, ?, ?)",
-                    (backend, status, remote))
-
-def _seed_trackers(con: sqlite3.Connection) -> None:
-    """descr code-owned (refreshed); enabled DB-owned (preserved).
-    On FIRST seed exactly one backend is enabled — the code default
-    from DEFAULTS['track','backend'] — so the single-enabled validator
-    passes on a fresh DB. Existing rows keep their enabled flag."""
-    default_backend = str(DEFAULTS.get(("track", "backend"), "jira"))
-    for name, descr in TRACKERS_META.items():
-        con.execute(
-            "INSERT INTO trackers (tracker, descr, enabled) VALUES (?, ?, ?) "
-            "ON CONFLICT(tracker) DO UPDATE SET descr = excluded.descr",
-            (name, descr, int(name == default_backend)))
-
-
-def _seed_tracker_params(con: sqlite3.Connection) -> None:
-    """value DB-owned (insert-if-missing, never reset); descr code-owned."""
-    for (tracker, param), (default, descr) in TRACKER_PARAMS.items():
-        con.execute(
-            "INSERT INTO tracker_params (tracker, param, value, descr) "
-            "VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(tracker, param) DO UPDATE SET descr = excluded.descr",
-            (tracker, param, default, descr))
-
-
-def _seed_tracker_labels(con: sqlite3.Connection) -> None:
-    """color DB-owned (user may recolor); descr code-owned."""
-    for (tracker, name), (color, descr) in TRACKER_LABELS.items():
-        con.execute(
-            "INSERT INTO tracker_labels (tracker, label_name, color, descr) "
-            "VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(tracker, label_name) DO UPDATE SET descr = excluded.descr",
-            (tracker, name, color, descr))
-
-
-def _seed_tracker_milestones(con: sqlite3.Connection) -> None:
-    for (tracker, name), descr in TRACKER_MILESTONES.items():
-        con.execute(
-            "INSERT INTO tracker_milestones (tracker, milestone_name, descr) "
-            "VALUES (?, ?, ?) "
-            "ON CONFLICT(tracker, milestone_name) DO UPDATE SET descr = excluded.descr",
-            (tracker, name, descr))
-
-        
 
 def _param_str(value) -> str:
     """Canonical storage form: booleans as '1'/'0' (never 'True'/'False'),
@@ -1007,12 +1051,6 @@ def seed_defaults() -> None:
 
 def _seed_all(con: sqlite3.Connection) -> None:
     _seed_statuses(con)
-    _seed_tracker_mapping(con)
-    _seed_trackers(con)          # parents before child (FK)
-    _seed_tracker_params(con)
-    _seed_tracker_labels(con)
-    _seed_tracker_milestones(con)
-    _seed_modules(con)
     _seed_engines(con)
     _seed_params(con)
     _seed_prompt_levels(con)
@@ -1216,7 +1254,7 @@ def all_params() -> list[dict]:
         rows = con.execute(
             "SELECT p.module, m.descr, p.name, p.value, "
             "       p.default_value, p.dt "
-            "FROM params p JOIN modules m ON m.name = p.module "
+            "FROM params p JOIN appmodules m ON m.name = p.module "
             "ORDER BY p.module, p.name").fetchall()
     return [dict(r) for r in rows]
 
@@ -1224,7 +1262,7 @@ def all_params() -> list[dict]:
 def all_modules() -> list[dict]:
     with connect() as con:
         rows = con.execute(
-            "SELECT name, descr FROM modules ORDER BY name").fetchall()
+            "SELECT name, descr FROM appmodules ORDER BY name").fetchall()
     return [dict(r) for r in rows]
 
 def summary_by_project_status(latest_only: bool = True) -> dict[str, dict[str, int]]:

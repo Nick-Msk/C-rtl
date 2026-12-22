@@ -10,9 +10,10 @@ from __future__ import annotations
 import sqlite3
 import sys
 
-import db
-import db_conf
 import gitutil
+
+from . import base as db
+from . import conf as db_conf
 
 ACT_CLASSIFY = "classify"
 ACT_COMMIT   = "commit"

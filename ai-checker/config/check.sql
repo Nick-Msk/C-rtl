@@ -150,10 +150,12 @@ CREATE TABLE IF NOT EXISTS modules (
 );
 
 CREATE TABLE IF NOT EXISTS params (
-    module        TEXT NOT NULL REFERENCES modules(name),
+    module        TEXT NOT NULL REFERENCES appmodules(name),
     name          TEXT NOT NULL,
     value         TEXT NOT NULL,
     default_value TEXT NOT NULL,
+    descr         TEXT NOT NULL DEFAULT '',
+    is_del        INTEGER NOT NULL DEFAULT 0 CHECK (is_del in (0, 1))
     dt            TEXT NOT NULL,
     PRIMARY KEY (module, name)
 );

@@ -19,8 +19,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-import db
 import db_conf
+
+import db
 from common import OUT_ROOT, discover_projects
 
 MODES = ("off", "dry", "live")
