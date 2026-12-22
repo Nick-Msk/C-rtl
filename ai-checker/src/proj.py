@@ -15,6 +15,7 @@ from pathlib import Path
 import db
 import db_propagation
 import gitutil
+from common import brief_list
 from paths import ProjectPaths
 
 
@@ -109,6 +110,29 @@ def _validate_target(root_str: str) -> Path:
     return root
 
 
+def _verify_attachment(pp: ProjectPaths) -> list[str]:
+    """Сверка БД ↔ репозиторий перед сменой current. Ничего не пишет."""
+    problems: list[str] = []
+    repo = pp.repo_path                    # init-only -> громкий отказ с attach-подсказкой
+    with db.use_db(pp.db_path):
+        roots = db.get_project_paths()
+        if not roots:
+            problems.append(f"{pp.db_path.name}: projpaths пуст — "
+                            f"make ai-global-attach PROJPATH=<dir> PROJNAME={pp.name}")
+        elif {Path(r).resolve() for r in roots} != {repo}:
+            problems.append(f"projpaths != lock: db={roots}, lock={repo}")
+        alive = {r["name"] for r in db.get_project_files(include_excluded=True)}
+        missing = sorted(n for n in alive if not (repo / n).is_file())
+        if missing:
+            problems.append(f"{len(missing)} inventory file(s) missing on disk: "
+                            f"{brief_list(missing)}")
+        extra = sorted(set(scan_project(repo)) - alive)
+        if extra:
+            problems.append(f"{len(extra)} file(s) on disk not in inventory: "
+                            f"{brief_list(extra)}")
+    return problems
+
+
 def attach(root_str: str, projname: str) -> None:
     root = _validate_target(root_str)
     if not root.is_dir():
@@ -138,7 +162,7 @@ def _make_current(pp: ProjectPaths) -> None:
 def refresh() -> None:
     """Пересканировать ТЕКУЩИЙ проект. db-слой везде опирается на
     current, поэтому refresh намеренно без параметра."""
-    
+
     pp = ProjectPaths.current()
     db.point_at_lock()
     with db.use_db(pp.db_path):
@@ -159,8 +183,21 @@ def refresh() -> None:
           f"{c['retyped']} retyped, {c['deleted']} deleted", file=sys.stderr)
 
 
-def use(projname: str) -> None:
+def use(projname: str, 
+        *, 
+        force: bool = False) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", projname):
+        sys.exit(f"ERROR: PROJNAME is required for ai-global-use "
+                 f"(got {projname!r}); attached: make ai-global-list")
     pp = ProjectPaths.by_name(projname)
+    problems = _verify_attachment(pp)
+    if problems:
+        for p in problems:
+            print(f"[proj] {pp.name}: {p}", file=sys.stderr)
+        if not force:
+            sys.exit(f"ERROR: {pp.name}: DB and repo disagree — not switching.\n"
+                     f"       FORCE=1 to switch anyway, then make ai-proj-refresh")
+        print(f"[proj] {pp.name}: FORCE=1 — switching despite drift", file=sys.stderr)
     _make_current(pp)
     db.point_at_lock()
     print(f"[proj] current: {pp.name}")
@@ -314,6 +351,7 @@ def main() -> int:
 
     u = sub.add_parser("use", help="switch current project")
     u.add_argument("name")
+    u.add_argument("--force", action="store_true")
 
     d = sub.add_parser("delete", help="wipe project dirs (runsdata kept)")
     d.add_argument("name")

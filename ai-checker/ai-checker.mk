@@ -40,8 +40,8 @@ ai-global-delete:     ## wipe project dirs + DB + lock (PROJNAME=)
 	@$(AI_RUN) src/proj.py delete "$(PROJNAME)"
 ai-global-recreatedb: ## rebuild template check.db from check.sql (+ CONFIG=)
 	@$(AI_RUN) src/proj.py recreatedb $(if $(CONFIG),"$(abspath $(CONFIG))",)
-ai-global-use:        ## switch current attachment (PROJNAME=, no re-scan)
-	@$(AI_RUN) src/proj.py use "$(PROJNAME)"
+ai-global-use:  ## switch current attachment (PROJNAME=; verifies DB↔repo, FORCE=1 overrides)
+	@$(AI_RUN) src/proj.py use "$(PROJNAME)" $(if $(call ai-true,$(FORCE)),--force,)
 ai-global-detach:     ## drop attachment (PROJNAME=, empty = current); DB kept
 	@$(AI_RUN) src/proj.py detach $(PROJNAME)"
 ai-global-apply:      ## carry template into project DBs (PROJECT=, empty=all)
@@ -103,6 +103,9 @@ ai-help:  ## full AI help (knobs, examples, env vars)
 	@echo "  AI_CONFIG_ARGS=--long"
 	@echo "  FORCE=1 DRY_RUN=1        (ai-del-branches)"
 	@echo "  LLM_API_URL=...          env-override для params llm.url"
+	@echo "  PROJNAME=<name>          ai-global-init/attach/use/delete"
+	@echo "  FORCE=1                  ai-global-use: switch despite DB/repo drift"
+	@echo "  example: make ai-global-use PROJNAME=prj1"
 
 # Machine-readable target list for shell completion.
 # Concrete ai-* targets + per-project expansion. 

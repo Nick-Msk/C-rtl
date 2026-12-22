@@ -241,6 +241,8 @@ class ProjectPaths:
 
     @classmethod
     def by_name(cls, name: str) -> ProjectPaths:
+        if not name.strip():
+            sys.exit("ERROR: empty project name; attached: make ai-global-list")
         for pp in cls.all():
             if pp.name == name:
                 return pp
