@@ -1209,19 +1209,28 @@ def all_modules() -> list[dict]:
     return [dict(r) for r in rows]
 
 def summary_by_project_status(latest_only: bool = True) -> dict[str, dict[str, int]]:
-    """Returns {module: {status: count}} for the latest report per module."""
+    """Returns {module: {status: count}} for the latest report per module.
+    Uses LEFT JOIN so projects with 0 issues (empty reports) still appear
+    and get an aggregate status like 'empty'.
+    """
+
     where = ("WHERE r.id = (SELECT MAX(id) FROM report WHERE module = r.module) "
              if latest_only else "")
     with connect() as con:
         rows = con.execute(
-            "SELECT r.module, i.status, COUNT(*) AS n "
-            "FROM issue i JOIN report r ON r.id = i.report_id "
-            f"{where}"
+            "SELECT r.module, i.status, COUNT(i.id) AS n "
+            "FROM report r LEFT JOIN issue i ON r.id = i.report_id "
+            f"{where} "
             "GROUP BY r.module, i.status "
             "ORDER BY r.module, i.status").fetchall()
+            
     out: dict[str, dict[str, int]] = {}
     for r in rows:
-        out.setdefault(r["module"], {})[r["status"]] = r["n"]
+        mod = r["module"]
+        if mod not in out:
+            out[mod] = {}
+        if r["status"]:  # skip the NULL status row produced by LEFT JOIN
+            out[mod][r["status"]] = r["n"]
     return out
 
 
@@ -1234,6 +1243,7 @@ def project_aggregate_status(counts: dict[str, int]) -> str:
       solved         — only terminal (fixed/rejected/stale/no-action)
       empty          — no issues at all
     """
+    
     if not counts:
         return "empty"
     attention = counts.get(STATUS_ANALYZE, 0) + counts.get(STATUS_FAILED, 0)
