@@ -224,7 +224,7 @@ def store_system_includes(projname: str, dirs: list[str]) -> None:
               f"(cc -x c -E -v returned nothing)", file=sys.stderr)
         return
     db.ast_store_params(
-        projname, ".",
+        projname, db.AST_SYSTEM_SCOPE,
         {"include_dirs": (" ".join(dirs), 1)},
         descrs={"include_dirs": "system include dirs from cc -x c -E -v"})
     print(f"[ast] {projname}.'.': sys inc={len(dirs)} dir(s)", file=sys.stderr)
@@ -248,8 +248,12 @@ def init_module(projname: str,
           f"as module API: {brief_list(hdrs)}", file=sys.stderr)
     print(f"[ast] {projname}.{module}: {len(srcs)} built source(s): "
           f"{brief_list(srcs)}", file=sys.stderr)
-    store_system_includes(projname,
-                          capture_system_includes(flags.get("cc") or "cc"))
+    sysdirs = capture_system_includes(flags.get("cc") or "cc")
+    if not sysdirs:
+        sys.exit(f"ERROR: cc={flags.get('cc')!r} gave no system include dirs — "
+                 f"AST engine cannot parse without them; "
+                 f"check that the captured compiler is real")
+    store_system_includes(projname, sysdirs)
 
 
 def show_params(projname: str, module: str) -> None:

@@ -78,6 +78,7 @@ _LABEL_SPEC: dict[str, tuple[str, str]] = {
     "ai-rejected": ("535353", "human declined: not a defect / won't fix"),
 }
 _TESTING        = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
+AST_SYSTEM_SCOPE = "*" 
 
 _schema_cache: str | None = None
 

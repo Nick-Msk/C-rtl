@@ -381,7 +381,7 @@ class Engine:
     def _flags(self) -> list[str]:
         self._log(f"[ast] DEBUG _flags: projname={self.projname}, module={self.module}")
         p = db.ast_params(self.projname, self.module)
-        sys_p = db.ast_params(self.projname, ".")
+        sys_p = db.ast_params(self.projname, db.AST_SYSTEM_SCOPE)
 
         flags = []
         if p.get("std"):
