@@ -2382,9 +2382,16 @@ def ast_store_params(projname: str, module: str,
     """Upsert AST params for (projname, module).
     values: {name: (value, is_parsed)}. is_parsed: 0 = user-typed,
     1 = auto-parsed from build output."""
+
     now = _now_iso()
     descrs = descrs or {}
     with connect() as con:
+        if module == AST_SYSTEM_SCOPE:
+            con.execute(
+                "INSERT OR IGNORE INTO projmodules "
+                "(projname, name, relativepath, descr, del, excl, dt) "
+                "VALUES (?, ?, '', 'system include scope', 0, 1, ?)",
+                (projname, AST_SYSTEM_SCOPE, now))
         for name, (val, parsed) in values.items():
             row = con.execute(
                 "SELECT value FROM ast_projparams "
