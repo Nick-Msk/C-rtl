@@ -805,7 +805,10 @@ class Engine:
     def prompt(self, unit: base.Unit) -> str:
         body = (unit.context + "\n" + unit.payload) if unit.context else unit.payload
         return db.load_prompt("ast", self.ctx.lang,
-                              module=self.ctx.module, body=body)
+                          engine="ast",
+                          projname=self.projname,
+                          module=self.ctx.module,
+                          body=body)
 
     def render(self, unit: base.Unit, response: str) -> str:
         return response

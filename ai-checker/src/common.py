@@ -106,6 +106,7 @@ _NO_OP_RE = re.compile(
 def is_no_op(text: str) -> bool:
     """The verdict is 'the code is fine': such a 'finding' carries no
     defect. Single predicate for the parser and for any cleanup tooling."""
+
     return bool(_NO_OP_RE.search(text))
 
 _LOOP_COUNTER_RE = re.compile(r"\(закрытие\s+\d+\)\.?$", re.IGNORECASE)
@@ -200,6 +201,7 @@ def rel_display(p: Path) -> str:
     """Human-readable path relative to the workspace (AI_ROOT.parent),
     which holds BOTH the tool and the reviewed repo. Tool artifacts
     (reports, fix logs) live OUTSIDE ROOT, so relative_to(ROOT) raises."""
+
     p = Path(p).resolve()
     anchor = AI_ROOT.parent
     try:
@@ -214,6 +216,7 @@ def rotate_reports(project_dir: Path) -> list[Path]:
     touched; `_types.h` and other files stay put. `_files/` handled
     by the same function if called with that directory.
     """
+    
     reports = sorted(project_dir.glob("*.md"),
                      key=lambda p: p.stat().st_mtime)
     if len(reports) <= 1:
@@ -647,6 +650,7 @@ def wc_files(files: list[Path]) -> tuple[int, int]:
     """(chars, lines) over the given files, each read once.
     The single place volume is measured for the 'incoming' stats
     column. Chars, not bytes — consistent with measure()."""
+
     chars = lines = 0
     for p in files:
         try:

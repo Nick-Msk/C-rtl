@@ -94,13 +94,6 @@ def main_db_path() -> Path:
     """The original single-project db: source of infra config."""
     return ProjectPaths.global_runs_path / "check.db"
 
-def _lock_files() -> list[Path]:
-    ov = os.environ.get("AI_CHECKER_LOCK", "").strip()
-    if ov:
-        p = Path(ov)
-        return [p] if p.is_file() else []
-    return sorted(ProjectPaths.global_runs_path.glob("lock.*"))
-
         
 def _test_db_path() -> Path:
     """test.db lives in MAIN params; raw read, connect() not usable yet."""
@@ -197,6 +190,7 @@ def report_excluded(report_path) -> list[str]:
 def status_proposals(status: str, project: str = "", keys: str = "") -> str:
     """English next-step guidance for a status, with <project>/<keys>
     substituted. Empty for terminal/no-guidance statuses."""
+
     with connect() as con:
         row = con.execute("SELECT proposals FROM statuses WHERE name = ?",
                           (status,)).fetchone()
@@ -218,6 +212,7 @@ def ensure_report(report_path: Path | str, *,
     """Make sure an on-disk report has a row in the DB; adopt it if not.
     An existing row with zero issues is healed (re-parsed, insert-only);
     an existing row WITH issues is never touched."""
+
     rel = _rel(report_path)
     p = Path(report_path)
 
@@ -948,17 +943,38 @@ def prompt_filename(ptype: str, lang: str) -> str:
     return row["filename"]
 
 
-def load_prompt(ptype: str, lang: str, **subs: str) -> str:
+def load_prompt(ptype: str, lang: str, engine: str | None = None,
+                projname: str | None = None, module: str | None = None,
+                **subs: str) -> str:
     """Read prompts/<filename> from the registry, substitute
-    {placeholders} literally. Missing row/file = loud error: a silent
-    fallback would review code with a prompt nobody can find."""
+    {placeholders} literally. Missing row/file = loud error.
+    
+    NEW: {analyze-categories} and {engine-cache} are auto-generated
+    from check_categories and check_engine_caches tables.
+    """
+    
     from common import AI_ROOT
     path = AI_ROOT / "prompts" / prompt_filename(ptype, lang)
     if not path.is_file():
         raise FileNotFoundError(f"prompt file missing: {path}")
+    
     text = path.read_text(encoding="utf-8")
+    
+    # Auto-generate dynamic sections
+    if "{analyze-categories}" in text and engine:
+        cats = get_check_categories(engine, lang, projname or "", module or ".")
+        if cats:
+            cat_lines = "\n".join(f"- {c['descr']}" for c in cats)
+            text = text.replace("{analyze-categories}", cat_lines)
+    
+    if "{engine-cache}" in text and engine:
+        cache_hint = get_engine_cache_hint(engine, lang)
+        text = text.replace("{engine-cache}", cache_hint)
+    
+    # Standard substitutions
     for key, val in subs.items():
         text = text.replace("{" + key + "}", val)
+    
     return text
 
 
@@ -1004,7 +1020,9 @@ def _seed_all(con: sqlite3.Connection) -> None:
     _seed_projmodules_default(con)
     _seed_projfiletypes(con)
     _seed_projdefexclude(con)
-    seed_strategy_defaults(con)
+    _seed_strategy_defaults(con)
+    _seed_check_categories(con)
+    _seed_engine_caches(con)
     import db_status
     db_status.seed(con)
 
@@ -1243,7 +1261,7 @@ def project_aggregate_status(counts: dict[str, int]) -> str:
       solved         — only terminal (fixed/rejected/stale/no-action)
       empty          — no issues at all
     """
-    
+
     if not counts:
         return "empty"
     attention = counts.get(STATUS_ANALYZE, 0) + counts.get(STATUS_FAILED, 0)
@@ -2456,7 +2474,7 @@ def ast_strategy_values(strategy: str) -> dict[str, str]:
             "WHERE strategyname = ?", (strategy,))}
 
 
-def seed_strategy_defaults(con: sqlite3.Connection) -> None:
+def _seed_strategy_defaults(con: sqlite3.Connection) -> None:
     """Idempotent seed of the 'standard' strategy bundle.
     Runs in the caller's connection/transaction like every _seed_* helper.
     Parents before children: ast_strategy_values has FKs to both
@@ -2481,6 +2499,83 @@ def seed_strategy_defaults(con: sqlite3.Connection) -> None:
         con.execute("INSERT OR IGNORE INTO ast_strategy_values "
                     "(strategyname, paramname, value) VALUES ('standard', ?, ?)",
                     (param, val))
+
+
+def _seed_check_categories(con: sqlite3.Connection) -> None:
+    """Базовые категории анализа для chunk/ast движков."""
+    now = _now_iso()
+    categories = [
+        # chunk engine
+        ('logic-bugs',      'chunk', 'ru', 1, 'Ошибки логики и потенциальные баги'),
+        ('ub-memory',       'chunk', 'ru', 1, 'UB, утечки памяти, double-free, неинициализированные данные'),
+        ('error-handling',  'chunk', 'ru', 1, 'Обработка ошибок и граничные случаи'),
+        ('thread-safety',   'chunk', 'ru', 1, 'Нарушения thread-safety, если применимо'),
+        ('api-design',      'chunk', 'ru', 1, 'Недоработки API, неудобные интерфейсы'),
+        ('portability',     'chunk', 'ru', 1, 'Переносимость (Linux/macOS x86/macOS Arm)'),
+        ('style',           'chunk', 'ru', 1, 'Несоответствия стилю (если видно)'),
+        ('docs-tests',      'chunk', 'ru', 1, 'Пробелы в тестах/документации'),
+        # ast_libclang engine
+        ('logic-bugs',      'ast',   'ru', 1, 'Ошибки логики и потенциальные баги'),
+        ('ub-memory',       'ast',   'ru', 1, 'UB, утечки памяти, double-free'),
+        ('error-handling',  'ast',   'ru', 1, 'Обработка ошибок и граничные случаи'),
+        ('thread-safety',   'chunk', 'ru', 1, 'Нарушения thread-safety, если применимо'),
+        ('api-design',      'chunk', 'ru', 1, 'Недоработки API, неудобные интерфейсы'),
+        ('portability',     'chunk', 'ru', 1, 'Переносимость (Linux/macOS x86/macOS Arm)'),
+        ('style',           'chunk', 'ru', 1, 'Несоответствия стилю (если видно)'),
+        ('docs-tests',      'chunk', 'ru', 1, 'Пробелы в тестах/документации'),
+    ]
+    for name, eng, lang, en, descr in categories:
+        con.execute(
+            "INSERT OR IGNORE INTO check_categories "
+            "(name, enginetype, lang, enabled, descr, dt) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (name, eng, lang, en, descr, now))
+
+def _seed_engine_caches(con: sqlite3.Connection) -> None:
+    """Паттерны кэш-файлов для каждого движка."""
+    caches = [
+        ('chunk', 'ru', '_types.h', 'type definitions and constructor macros'),
+        ('chunk', 'ru', '_machine.json', 'tool-generated state machine cache'),
+        ('ast', 'ru', '_types.h', 'type definitions (NOT generated by AST engine)'),
+        ('ast', 'ru', '_machine.json', 'state machine cache (NOT generated by AST engine)'),
+    ]
+    for eng, lang, pattern, descr in caches:
+        con.execute(
+            "INSERT OR IGNORE INTO check_engine_caches "
+            "(enginetype, lang, pattern, descr) VALUES (?, ?, ?, ?)",
+            (eng, lang, pattern, descr))
+
+
+def get_check_categories(engine: str, lang: str, 
+                         projname: str, module: str) -> list[dict]:
+    """Возвращает список активных категорий для движка/языка с учётом
+    переопределений на уровне проекта/модуля."""
+    with connect() as con:
+        rows = con.execute("""
+            SELECT c.id, c.name, c.descr,
+                   COALESCE(pc.enabled, c.enabled) AS enabled
+            FROM check_categories c
+            LEFT JOIN check_projcategories pc 
+              ON pc.categoryid = c.id 
+              AND pc.projname = ? AND pc.module = ?
+            WHERE c.enginetype = ? AND c.lang = ?
+            ORDER BY c.id
+        """, (projname, module, engine, lang)).fetchall()
+        return [dict(r) for r in rows if r['enabled']]
+
+def get_engine_cache_hint(engine: str, lang: str) -> str:
+    """Формирует текст-подсказку о кэш-файлах движка для промпта."""
+    with connect() as con:
+        rows = con.execute("""
+            SELECT pattern, descr FROM check_engine_caches
+            WHERE enginetype = ? AND lang = ?
+        """, (engine, lang)).fetchall()
+        if not rows:
+            return ""
+        lines = ["\nThe following files are tool-generated caches and should NOT be reviewed:"]
+        for r in rows:
+            lines.append(f"- `{r['pattern']}` — {r['descr']}")
+        return "\n".join(lines)
 
 
 def latest_run_info(module: str) -> tuple[int | None, str | None]:
