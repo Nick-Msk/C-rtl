@@ -26,9 +26,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-import db
 import db_conf
-import db_status
+
+import db
 import llm
 from common import (
     DEFAULT_LIMIT,
@@ -50,6 +50,7 @@ from common import (
     types_digest_path,
     wc_files,
 )
+from db import transition_state_machine as db_status
 from gitutil import (
     blob_text,
     commit_patch,

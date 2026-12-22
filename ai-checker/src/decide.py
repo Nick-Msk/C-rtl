@@ -11,7 +11,7 @@ import sys
 import db
 import gitutil
 from db import conf as db_conf
-from db import status as db_status
+from db import transition_state_machine as db_status
 
 
 def _discard_git(r: dict) -> None:

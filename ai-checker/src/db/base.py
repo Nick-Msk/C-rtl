@@ -29,7 +29,7 @@ from common import (
 from db.seed.params import PARAMS
 from paths import ProjectPaths
 
-from . import status as db_status
+from . import transition_state_machine as db_status
 
 # Import all configuration data from db_conf
 from .conf import (
@@ -135,7 +135,7 @@ class DbBase:
     def _load_defaults(self, con: sqlite3.Connection) -> None:
         last = self._last_logdt(con) or ""
 
-        for seed in seed_registry():
+        for seed in seeds.seed_registry():
             if seed.once and seed.dt <= last:
                 continue
 
@@ -938,36 +938,6 @@ def _param_str(value) -> str:
     return str(value)
 
 
-def _seed_params(con: sqlite3.Connection) -> None:
-    """Insert missing params; normalize legacy bool spellings. Idempotent.
-
-    default_value is code-owned -> always refreshed to canonical.
-    A user-set value keeps its meaning: only legacy 'true'/'false' are
-    rewritten to '1'/'0'; an explicit '1'/'0' is left untouched.
-    """
-    now = _now_iso()
-    for (cat, name), default in DEFAULTS.items():
-        sv = _param_str(default)
-        con.execute(
-            "INSERT OR IGNORE INTO params "
-            "(module, name, value, default_value, dt) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (cat, name, sv, sv, now))
-        if isinstance(default, bool):
-            con.execute(
-                "UPDATE params SET default_value = ? "
-                "WHERE module = ? AND name = ?",
-                (sv, cat, name))
-            con.execute(
-                "UPDATE params SET value = '1' "
-                "WHERE module = ? AND name = ? AND lower(value) = 'true'",
-                (cat, name))
-            con.execute(
-                "UPDATE params SET value = '0' "
-                "WHERE module = ? AND name = ? AND lower(value) = 'false'",
-                (cat, name))
-
-
 def _seed_prompt_files(con: sqlite3.Connection) -> None:
     for (ptype, lang), (filename, descr) in PROMPT_FILES_META.items():
         con.execute(
@@ -1052,7 +1022,6 @@ def seed_defaults() -> None:
 def _seed_all(con: sqlite3.Connection) -> None:
     _seed_statuses(con)
     _seed_engines(con)
-    _seed_params(con)
     _seed_prompt_levels(con)
     _seed_prompt_files(con)
     _seed_data_transfer(con)
@@ -1062,7 +1031,7 @@ def _seed_all(con: sqlite3.Connection) -> None:
     _seed_strategy_defaults(con)
     _seed_check_categories(con)
     _seed_engine_caches(con)
-    from . import status as db_status
+    from . import transition_state_machine as db_status
     db_status.seed(con)
 
 def all_statuses() -> list[dict]:

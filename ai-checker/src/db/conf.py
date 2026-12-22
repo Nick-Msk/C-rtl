@@ -57,53 +57,6 @@ STATUS_SUPPRESSED = "suppressed"
 STATUS_MERGED = "merged"
 STATUS_LLM_ERROR = "llm-error"
 
-STATUSES_META: dict[str, tuple[str, bool, bool]] = {
-    STATUS_ADDED: ("found by ai-review, not triaged yet", False, False),
-    STATUS_PROPOSED: ("validated local patch cached, not committed", False, False),
-    STATUS_ANALYZE: ("non-local change, needs a human", False, True),
-    STATUS_FIXED: ("committed to a fix branch, awaiting merge", False, True),
-    STATUS_MERGED: ("patch merged into the base branch", True, True),
-    STATUS_REJECTED: ("rejected by a human", True, True),
-    STATUS_FAILED: ("LLM/validation/commit failed", True, True),
-    STATUS_STALE: ("superseded by a newer project report", True, True),
-    STATUS_NO_ACTION: ("classifier verified: not a defect", True, True),
-    STATUS_SUPPRESSED: ("matches an earlier rejected/no-action finding", True, True),
-    STATUS_LLM_ERROR: ("LLM/network error during classification; rerun ai-fix to retry", False, False),
-}
-
-STATUSES = set(STATUSES_META)
-
-STATUS_PROPOSALS = {
-    "analyze-by-dev":
-        "Draft a fix anyway: make ai-fix-propose-<project> FIXLIST=<keys> "
-        "(propose overrides the needs_review verdict); one-shot "
-        "propose+commit: make ai-fix-propose-commit-<project> FIXLIST=<keys>",
-    "no-action":
-        "Override the not-a-defect verdict: make ai-fix-propose-<project> "
-        "FIXLIST=<keys> (or ai-fix-propose-commit-<project> for "
-        "propose+commit)",
-    "proposed-to-fix":
-        "Proposal ready: make ai-fix-commit-<project> FIXLIST=<keys>",
-    "failed":
-        "Fresh LLM pass: make ai-fix-<project> FIXLIST=<keys> "
-        "AI_FIX_REFETCH=1; a cached proposal, if any, can be committed "
-        "directly: make ai-fix-commit-<project> FIXLIST=<keys>",
-    "fixed":
-        "Merge: make ai-merge-<project>; inspect: git show <commit>; "
-        "drop: git branch -D <branch>",
-    "rejected":
-        "Reopen: make ai-reopen-<project> FIXLIST=<keys>",
-    "added":
-        "Classify: make ai-fix-<project> FIXLIST=<keys>; "
-        "or force a patch draft straight away: "
-        "make ai-fix-propose-<project> FIXLIST=<keys> "
-        "(one-shot propose+commit: ai-fix-propose-commit-<project>)",
-    "llm-error":
-        "Retry: make ai-fix-<project>  (retries all eligible findings); "
-        "retry specific: make ai-fix-<project> FIXLIST=<keys>; "
-        "give up: make ai-reject-<project> FIXLIST=<keys>",
-}
-
 # ─── Data transfer rules ─────────────────────────────────────────────
 DATA_TRANSFER: list[tuple[str, str, str, str, str]] = [
     ("statuses", "terminal,resolved", "name",
@@ -231,3 +184,13 @@ TEST_EXPECTED = [
     (2, 6, 4, "remote status 1/2 = open", "needs-review keeps ticket open"),
     (2, 6, 5, "calls classify = 2", "one stub call per finding"),
 ]
+
+# ─── Actors ────────────────────────────────────────────────────────
+ACT_CLASSIFY = "classify"
+ACT_COMMIT   = "commit"
+ACT_PROPOSE  = "propose"
+ACT_MERGE    = "merge"
+ACT_REJECT   = "reject"
+ACT_CARRY    = "carry"
+ACT_STALE    = "stale"
+ACT_DECIDE   = "decide"

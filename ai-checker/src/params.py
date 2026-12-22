@@ -10,8 +10,8 @@ from datetime import datetime
 from pathlib import Path
 
 import db
-import db_status
 from common import AI_ROOT, rel_display
+from db import transition_state_machine as db_status
 
 DEFAULT_SAVE = AI_ROOT / "config" / "ai-config-save.sql"
 

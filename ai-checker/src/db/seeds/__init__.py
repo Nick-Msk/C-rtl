@@ -3,10 +3,10 @@
 определяет само состояние БД (наличие строки, is_del)."""
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Callable
 
 from . import (
+    actors,
     appmodules,
     data_transfer,
     engines,
@@ -18,12 +18,15 @@ from . import (
     statuses,
     strategies,
     trackers,
+    transition_status,
 )
 
 
 def seed_registry():
     return [
+        ("actors",              actors.seed),
         ("statuses",            statuses.seed),
+        ("transition_status",   transition_status.seed),
         ("tracker_mapping",     trackers.mapping_seed),
         ("trackers",            trackers.seed),          # родители для детей
         ("tracker_params",      trackers.params_seed),
@@ -39,7 +42,7 @@ def seed_registry():
         ("projfiletypes",       projfiletypes.seed),
         ("projdefexclude",      projdefexclude.seed),
         ("strategy_defaults",   strategies.defaults_seed),
-        ("status_transitions",  statuses.transitions_seed),  # было db_status.seed
+        ("status_transitions",  statuses.transitions_seed),
     ]
 
 def run_all(con):
