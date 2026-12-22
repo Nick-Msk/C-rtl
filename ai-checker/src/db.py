@@ -952,7 +952,7 @@ def load_prompt(ptype: str, lang: str, engine: str | None = None,
     NEW: {analyze-categories} and {engine-cache} are auto-generated
     from check_categories and check_engine_caches tables.
     """
-    
+
     from common import AI_ROOT
     path = AI_ROOT / "prompts" / prompt_filename(ptype, lang)
     if not path.is_file():
@@ -2072,6 +2072,7 @@ def _seed_projmodules_default(con: sqlite3.Connection) -> None:
             "(projname, name, relativepath, descr, del, excl, dt) "
             "VALUES (?, ?, ?, 'all proj defaulted', 0, 0, ?)",
             (projname, ProjectPaths.MODULE_ROOT, ProjectPaths.MODULE_ROOT, _now_iso()))
+        _seed_projcategories_con(con, projname, ProjectPaths.MODULE_ROOT)
 
 
 def _seed_projfiletypes(con: sqlite3.Connection) -> None:
@@ -2220,6 +2221,7 @@ def projmodules_sync(scanned: dict[str, str],
     reset. '.' lives only while no real submodule exists.
     projname is the PROJECT (FK -> projpaths.name), never the module
     name; defaults to the current attachment."""
+
     projname = projname or get_current_project()
     if not projname:
         sys.exit("[ai-proj] no current project for projmodules_sync")
@@ -2242,6 +2244,7 @@ def projmodules_sync(scanned: dict[str, str],
                     "(projname, name, relativepath, descr, del, excl, dt) "
                     "VALUES (?, ?, ?, ?, 0, 0, ?)",
                     (projname, name, rel, descr, now))
+                _seed_projcategories_con(con, projname, name)
                 c["added"] += 1
                 print(f"[ai-proj] module {name} ({rel}) added")
             elif old == 1:
@@ -2576,6 +2579,27 @@ def get_engine_cache_hint(engine: str, lang: str) -> str:
         for r in rows:
             lines.append(f"- `{r['pattern']}` — {r['descr']}")
         return "\n".join(lines)
+
+
+def _seed_projcategories_con(con, projname: str, module: str) -> int:
+    """Слепок check_categories в проектные переопределения.
+    INSERT OR IGNORE: уже существующие строки — выбор проекта."""
+    now = _now_iso()
+    cats = con.execute(
+        "SELECT id, descr, enabled FROM check_categories").fetchall()
+    added = 0
+    for c in cats:
+        cur = con.execute(
+            "INSERT OR IGNORE INTO check_projcategories "
+            "(projname, module, categoryid, enabled, descr, dt) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (projname, module, c["id"], c["enabled"], c["descr"], now))
+        added += cur.rowcount
+    return added
+
+def seed_projcategories(projname: str, module: str) -> int:
+    with connect() as con:
+        return _seed_projcategories_con(con, projname, module)
 
 
 def latest_run_info(module: str) -> tuple[int | None, str | None]:

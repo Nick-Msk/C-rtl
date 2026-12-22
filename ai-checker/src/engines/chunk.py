@@ -12,7 +12,6 @@ import sys
 from pathlib import Path
 
 import bytag
-import db
 from common import CPP_EXTS, HEADER_EXTS, lang_of
 
 from . import base
@@ -129,9 +128,9 @@ def build_types_digest(headers: list[Path], root: Path) -> str:
     return "\n\n".join(parts)
 
 
-class Engine:
+class Engine(base.Engine):
     def __init__(self, ctx: base.RunContext):
-        self.ctx = ctx
+        super().__init__(ctx)
         self.stat = {"units_planned": 0, "context_chars": 0,
                      "payload_chars": 0, "dropped_tags": 0}
 
@@ -210,21 +209,3 @@ class Engine:
         self.stat["context_chars"] = len(types_block)
         self.stat["payload_chars"] = sum(len(u.payload) for u in units)
         return units
-
-    def prompt(self, unit: base.Unit) -> str:
-        body = (unit.context + "\n" + unit.payload) if unit.context else unit.payload
-        return db.load_prompt("chunk", self.ctx.lang,
-                              module=self.ctx.module, body=body)
-
-    def render(self, unit: base.Unit, response: str) -> str:
-        return response          # verbatim stream, exactly as before
-
-    def parse(self, body: str) -> list[dict]:
-        return base.parse_markdown(body)
-
-    def getstat(self) -> dict:
-        return dict(self.stat)
-
-    def close(self) -> None:
-        pass
-    

@@ -38,8 +38,9 @@ class _Obj:
     usr: str
     text: str
 
-class Engine:    
+class Engine(base.Engine):
     def __init__(self, ctx: base.RunContext):
+        super().__init__(ctx)
         # logging first: _log() is used below
         self.verbose = str(db.get_param("ast", "logging", "1")
                            ).strip().lower() not in ("0", "false", "no", "off")
@@ -133,6 +134,10 @@ class Engine:
         self.module_rel = self._module_relpath()
         self.orig_module_root = pp.module_root_rel(self.module_rel)
         self.module_root = pp.checkout_module_root(self.module_rel)
+        self.stat = {"units_planned": 0, "files_parsed": 0,
+                     "files_failed": 0, "diag_errors": 0,
+                     "units_overflow": 0,
+                     "context_chars": 0, "payload_chars": 0}
 
     def _get_clang(self):
         """Load libclang and bind the one C function the Python bindings
@@ -681,7 +686,7 @@ class Engine:
             if 0 <= idx < len(self._units):
                 f["graph_name"] = self._units[idx].raw_name
         return fs
-
+    
     # ── parsing ─────────────────────────────────────────────────────
     def _parse_sources(self, paths: list[Path], flags: list[str]
                        ) -> tuple[dict[Path, list[_Obj]], list[Path]]:

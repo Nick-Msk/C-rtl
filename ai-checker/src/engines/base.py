@@ -23,6 +23,7 @@ import importlib
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import ClassVar
 
 import db
 from common import AI_ROOT, parse_findings
@@ -64,11 +65,60 @@ class RunContext:
         движка: отчёт, rawdata, graphs, ast-error, _types.h, fix.
         check.py задаёт его через report_dir; при запуске движка вне
         оркестратора — фолбэк по имени движка."""
+
         if self.report_dir is not None:
             return self.report_dir
         if self.engine:
             return self.out_root / self.module / self.engine
         return self.out_root / self.module
+
+
+class Engine:
+    """Базовый класс для всех движков.
+    Движки должны переопределить как минимум units().
+    Остальные методы имеют разумные реализации по умолчанию."""
+
+    #: Маппинг имени движка -> тип промпта в prompt_files.
+    #: Если имя совпадает с типом промпта, запись не нужна.
+    PROMPT_TYPE_MAP: ClassVar[dict[str, str]] = {
+        "ast_libclang": "ast",
+    }
+
+    def __init__(self, ctx: RunContext):
+        self.ctx = ctx
+        self.stat: dict = {}
+
+    def units(self, files: list[Path]) -> list[Unit]:
+        raise NotImplementedError("Engine must implement units()")
+
+    def _prompt_type(self) -> str:
+        """Определяет тип промпта для этого движка."""
+        name = self.ctx.engine or "check"
+        return self.PROMPT_TYPE_MAP.get(name, name)
+
+    def prompt(self, unit: Unit) -> str:
+        """Формирует полный промпт для одного юнита.
+        Передаёт engine и модуль в db.load_prompt, чтобы та могла
+        подставить динамические категории и кэш-файлы движка."""
+        
+        body = (unit.context + "\n" + unit.payload) if unit.context else unit.payload
+        ptype = self._prompt_type()
+        return db.load_prompt(ptype, self.ctx.lang,
+                              engine=self.ctx.engine,
+                              module=self.ctx.module,
+                              body=body)
+
+    def render(self, unit: Unit, response: str) -> str:
+        return response
+
+    def parse(self, body: str) -> list[dict]:
+        return parse_markdown(body)
+
+    def getstat(self) -> dict:
+        return dict(self.stat)
+
+    def close(self) -> None:
+        pass
 
 
 ENGINE_DIR = AI_ROOT / "src" / "engines"
