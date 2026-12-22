@@ -140,16 +140,27 @@ def cmd_list(module: str | None,
                   file=sys.stderr)
             return 0
     if not rows and not (as_json or keys_only):
-        print("no issues in db"
-              + (f" for module '{module}'" if module else "")
-              + (f" with status '{status}'" if status else ""),
-              file=sys.stderr)
-        if module and (OUT_ROOT / module).is_dir():
-            print(f"  reports exist on disk: {OUT_ROOT / module}\n"
-                  f"  they are not ingested yet — run "
-                  f"'make ai-fix-{module}' (adopts them, no LLM cost)\n"
-                  f"  or 'make ai-check-{module}' for a fresh review",
-                  file=sys.stderr)
+        projname = db.get_current_project() or "<project>"
+        runid = None
+        ts = None
+        if module:
+            runid, ts = db.latest_run_info(module)
+            
+        if runid is not None:
+            ts_fmt = (ts or "").replace("T", " ")
+            print(f"No issues found for project {projname} module {module} "
+                  f"on baseline {runid} ({ts_fmt})")
+        else:
+            print("no issues in db"
+                + (f" for module '{module}'" if module else "")
+                + (f" with status '{status}'" if status else ""),
+                file=sys.stderr)
+            if module and (OUT_ROOT / module).is_dir():
+                print(f"  reports exist on disk: {OUT_ROOT / module}\n"
+                    f"  they are not ingested yet — run "
+                    f"'make ai-fix-{module}' (adopts them, no LLM cost)\n"
+                    f"  or 'make ai-check-{module}' for a fresh review",
+                    file=sys.stderr)
         return 0
     if keys_only:
         for r in rows:

@@ -2471,4 +2471,24 @@ def seed_strategy_defaults(con: sqlite3.Connection) -> None:
         con.execute("INSERT OR IGNORE INTO ast_strategy_values "
                     "(strategyname, paramname, value) VALUES ('standard', ?, ?)",
                     (param, val))
-           
+
+
+def latest_run_info(module: str) -> tuple[int | None, str | None]:
+    """Return (runid, timestamp) for the latest report of a module.
+    Uses a LEFT JOIN on llmruns to get the most accurate finish/start time
+    even when no issues were ingested into the DB.
+    """
+    with connect() as con:
+        row = con.execute(
+            "SELECT r.run_id, "
+            "       COALESCE(l.end_time, l.start_time, r.started) AS ts "
+            "FROM report r "
+            "LEFT JOIN llmruns l ON l.runid = r.run_id "
+            "WHERE r.module = ? "
+            "ORDER BY r.run_id DESC LIMIT 1",
+            (module,)
+        ).fetchone()
+        if not row:
+            return None, None
+        return row["run_id"], row["ts"]
+    
