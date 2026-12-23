@@ -25,7 +25,9 @@ from common import (
     parse_findings,
 )
 from db import seeds
-from db.seed.params import PARAMS
+from db.seeds.check_categories import projcategories_con
+from db.seeds.params import PARAMS
+from db.seeds.projmodules import insert_module
 from paths import ProjectPaths
 
 from . import transition_state_machine as db_status
@@ -55,34 +57,38 @@ _schema_cache: str | None = None
 
 AST_SYSTEM_SCOPE = "*" 
 
-from .testbase import TESTING, test_db_path
-
-DB_PATH = test_db_path() if TESTING else _current_project_db()
-
-_schema_cache: str | None = None
-
-
 class DbBase:
-    """Owner of one sqlite db: schema presence, defaults loading, logstat."""
+    """Владелец одной БД: расположение, схема, посев.
+    Наружу — только getconn(). Путь инкапсулирован: соединение
+    открывает класс, снаружи его не считать и не подменять."""
 
     def __init__(self, db_path: Path):
-        self.db_path = db_path
-        self.dbname = db_path.stem
-        self._dbpath_rel = self._rel_to_ai_root(db_path)
+        self._path = Path(db_path)
+        self._ready = False       # схема + сиды применены УСПЕШНО
+        self._seeding = False     # посев идёт (защита от рекурсии)
 
-    # ------------------------------------------------------------------
-    # connection
-    # ------------------------------------------------------------------
+    @property
+    def path(self) -> Path:
+        """ТОЛЬКО для диагностики (rel_display, текст ошибки).
+        Открывать через него соединение нельзя — для этого getconn()."""
+        return self._path
+
+    @property
+    def dbname(self) -> str:
+        return self._path.stem
+
+    def exists(self) -> bool:
+        return self._path.is_file()
 
     @contextmanager
-    def connect(self):
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        con = sqlite3.connect(self.db_path)
+    def getconn(self):
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(self._path)
         con.execute("PRAGMA foreign_keys = ON")
         con.execute("PRAGMA journal_mode = WAL")
         con.row_factory = sqlite3.Row
         try:
-            self._ensure_schema(con)
+            self._bootstrap(con)
             yield con
             con.commit()
         except Exception:
@@ -92,49 +98,66 @@ class DbBase:
             con.close()
 
     # ------------------------------------------------------------------
-    # bootstrap / defaults
+    # схема + посев: один раз на экземпляр
     # ------------------------------------------------------------------
 
-    def bootstrap(self) -> None:
-        """Ensure logstat exists and apply only new default sets."""
-        with self.connect() as con:
-            self._ensure_logstat(con)
+    def _bootstrap(self, con: sqlite3.Connection) -> None:
+        if self._ready or self._seeding:
+            return
+        self._seeding = True
+        try:
+            v = con.execute("PRAGMA user_version").fetchone()[0]
+            if v == 0:
+                con.executescript(_schema_sql())
+                con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            elif v != SCHEMA_VERSION:
+                raise RuntimeError(
+                    f"{self._path.name}: schema v{v}, expected "
+                    f"v{SCHEMA_VERSION}; delete {self._path} to recreate "
+                    f"(data will be lost)")
             self._load_defaults(con)
-
-    def _ensure_logstat(self, con: sqlite3.Connection) -> None:
-        con.execute(
-            "CREATE TABLE IF NOT EXISTS logstat ("
-            " dbname TEXT NOT NULL,"
-            " logdt  TEXT NOT NULL,"
-            " dbpath TEXT NOT NULL,"
-            " user   TEXT NOT NULL DEFAULT 'CLI',"
-            " PRIMARY KEY (dbname, logdt))")
-
-    def _last_logdt(self, con: sqlite3.Connection) -> str | None:
-        row = con.execute(
-            "SELECT MAX(logdt) FROM logstat WHERE dbname = ?",
-            (self.dbname,)).fetchone()
-        return row[0] if row else None
+            self._ready = True
+        finally:
+            self._seeding = False
 
     def _load_defaults(self, con: sqlite3.Connection) -> None:
-        last = self._last_logdt(con) or ""
-
-        for seed in seeds.seed_registry():
-            if seed.once and seed.dt <= last:
-                continue
-
-            seed.apply(con)
-
-            if seed.once:
-                con.execute(
-                    "INSERT OR IGNORE INTO logstat "
-                    "(dbname, logdt, dbpath, user) VALUES (?, ?, ?, ?)",
-                    (self.dbname, seed.dt, self._dbpath_rel, "CLI"))
+        """Посев — реестр seeds (Seed(name, fn, policy)).
+        Никаких dt/logstat: необходимость работы сида определяет
+        состояние БД, а не метка в коде."""
+        seeds.run_all(con)
 
 
-def _current_project_db() -> Path:
-    lf = current_lock()
-    return ProjectPaths.global_runs_path / (f"check-{lock_project(lf)}.db" if lf else "check.db")
+_current: DbBase | None = None
+
+
+def set_current(db: DbBase) -> None:
+    global _current
+    _current = db
+
+
+def current() -> DbBase:
+    if _current is None:
+        raise RuntimeError(
+            "no db loaded: call db.bootstrap.load_db(...) first")
+    return _current
+
+
+@contextmanager
+def getconn():
+    with current().getconn() as con:
+        yield con
+
+
+@contextmanager
+def use_db(path: Path):
+    """Point every db consumer at an explicit db for the block."""
+    global _current
+    old, _current = _current, DbBase(path)
+    try:
+        yield
+    finally:
+        _current = old
+
 
 def project_db_path(name: str) -> Path:
     return ProjectPaths.global_runs_path / f"check-{name}.db"
@@ -380,19 +403,6 @@ def _rel(path: Path | str) -> str:
 
 _seeded: set[str] = set()      # DB_PATH, для которых сиды применены
 
-def _apply_seeds(con: sqlite3.Connection) -> None:
-    """Реестр сидов + валидация, к открытому соединению."""
-    from seeds import run_all
-    run_all(con)
-    errors, critical = validate_params()
-    if critical:
-        for e in critical:
-            print(f"[ai-checker] ERROR: {e}", file=sys.stderr)
-        sys.exit("Parameter validation failed")
-    if errors:
-        for e in errors:
-            print(f"[ai-checker] warn: {e}", file=sys.stderr)
-
 
 @contextmanager
 def connect():
@@ -426,13 +436,14 @@ def connect():
 
 
 def seed_defaults() -> None:
+    """Сиды (через connect) + валидация ПОСЛЕ коммита."""
     try:
         with connect():
-            pass                    # connect() применил реестр сидов
-    except Exception as exc:        # noqa: BLE001
+            pass                      # connect() применил реестр
+    except Exception as exc:          # noqa: BLE001
         print(f"[ai-checker] warn: seed_defaults failed: {exc}",
               file=sys.stderr)
-    errors, critical = validate_params()
+    errors, critical = validate_params()   # видит уже закоммиченное
     if critical:
         for e in critical:
             print(f"[ai-checker] ERROR: {e}", file=sys.stderr)
@@ -999,8 +1010,7 @@ def mark_merged(issue_id: int, merge_commit: str) -> bool:
 
 def get_current_project() -> str | None:
     """Current attachment name (runsdata/lock.current.<proj>), or None."""
-    if TESTING:
-        return None
+
     lf = current_lock()
     return lock_project(lf) if lf else None
 
@@ -1839,13 +1849,9 @@ def projmodules_sync(scanned: dict[str, str],
             old = cur.get(name)
             if old is None:
                 descr = ("all proj defaulted"
-                         if name == ProjectPaths.MODULE_ROOT else "")
-                con.execute(
-                    "INSERT INTO projmodules "
-                    "(projname, name, relativepath, descr, del, excl, dt) "
-                    "VALUES (?, ?, ?, ?, 0, 0, ?)",
-                    (projname, name, rel, descr, now))
-                _seed_projcategories_con(con, projname, name)
+                        if name == ProjectPaths.MODULE_ROOT else "")
+                insert_module(con, projname, name, rel, descr)
+                projcategories_con(con, projname, name)
                 c["added"] += 1
                 print(f"[ai-proj] module {name} ({rel}) added")
             elif old == 1:
@@ -1958,32 +1964,11 @@ def projfile_set_module(name: str, module: str) -> bool:
     return cur.rowcount > 0
 
 
-@contextmanager
-def use_db(path: Path):
-    """Point every db consumer at an explicit db for the block."""
-    global DB_PATH
-    old = DB_PATH
-    DB_PATH = Path(path)
-    try:
-        yield
-    finally:
-        DB_PATH = old
-
-
 def point_at_main() -> Path:
     """Runner-side: читать MAIN (инфраструктурные test.*/track.*);
     на TEST переключаемся через testbase.use_test_db()."""
     global DB_PATH
     DB_PATH = main_db_path()
-    return DB_PATH
-
-
-def point_at_lock() -> Path:
-    """Re-resolve DB_PATH from TESTING/lock. CLI tools call it after
-    changing lock files; import does it once."""
-    
-    global DB_PATH
-    DB_PATH = test_db_path() if TESTING else _current_project_db()
     return DB_PATH
 
 

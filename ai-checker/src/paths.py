@@ -276,4 +276,10 @@ class ProjectPaths:
             sys.exit("ERROR: several current locks: "
                      + ", ".join(p.name for p in cur))
         return cur[0] if cur else None
+
+    @classmethod
+    def db_path_by_name(cls, dbname: str) -> Path:
+        """'check' | 'check-ngutils' | 'test_check' -> runsdata/<dbname>.db.
+        Префикс НЕ добавляется: имя БД полное, его знает вызывающий."""
+        return cls.global_runs_path / f"{dbname}.db"
     
