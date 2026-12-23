@@ -9,7 +9,6 @@ import difflib
 import json
 import re
 import sqlite3
-import subprocess
 import sys
 from contextlib import contextmanager
 from datetime import datetime
@@ -17,8 +16,6 @@ from pathlib import Path
 
 from common import (
     FILE_REF_RE,
-    OUT_ROOT,
-    ROOT,
     current_lock,
     lock_project,
     parse_excluded_tag,
@@ -26,9 +23,8 @@ from common import (
 )
 from db import seeds
 from db.seeds.check_categories import projcategories_con
-from db.seeds.params import PARAMS
 from db.seeds.projmodules import insert_module
-from paths import ProjectPaths
+from paths import MODULE_ROOT, ProjectPaths
 
 from . import transition_state_machine as db_status
 
@@ -62,10 +58,16 @@ class DbBase:
     Наружу — только getconn(). Путь инкапсулирован: соединение
     открывает класс, снаружи его не считать и не подменять."""
 
-    def __init__(self, db_path: Path):
+    def __init__(self, db_path: Path, schema_sql: str):
         self._path = Path(db_path)
+        self._schema_sql = schema_sql 
         self._ready = False       # схема + сиды применены УСПЕШНО
         self._seeding = False     # посев идёт (защита от рекурсии)
+
+    @property
+    def schema_sql(self) -> str:
+        """Для schema_drift(): сравнение с эталоном без похода на ФС."""
+        return self._schema_sql
 
     @property
     def path(self) -> Path:
@@ -108,7 +110,7 @@ class DbBase:
         try:
             v = con.execute("PRAGMA user_version").fetchone()[0]
             if v == 0:
-                con.executescript(_schema_sql())
+                con.executescript(self.schema_sql)
                 con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             elif v != SCHEMA_VERSION:
                 raise RuntimeError(
@@ -156,22 +158,11 @@ def getconn():
 def use_db(path: Path):
     """Point every db consumer at an explicit db for the block."""
     global _current
-    old, _current = _current, DbBase(path)
+    old, _current = _current, DbBase(path, current().schema_sql)
     try:
         yield
     finally:
         _current = old
-
-
-def project_db_path(name: str) -> Path:
-    return ProjectPaths.global_runs_path / f"check-{name}.db"
-
-
-def main_db_path() -> Path:
-    """The original single-project db: source of infra config."""
-    return ProjectPaths.global_runs_path / "check.db"
-
-        
 
 def get_prompt_levels(lang: str) -> list[str]:
     """Section names in placement order (ORDER BY level)."""
@@ -196,18 +187,6 @@ def _tokens_bucket(con, where: str, params: tuple) -> dict | None:
     return dict(row) if row and row["runs"] else None
 
 
-def _schema_sql() -> str:
-    """Load schema from config/check.sql. Cached after first read.
-
-    Schema lives in a separate .sql file so it can be viewed/diffed
-    as plain SQL, opened in sqlite3/dbeaver/pgAdmin, syntax-highlighted
-    by editors — without the triple-quoted Python string noise.
-    """
-    global _schema_cache
-    if _schema_cache is None:
-        _schema_cache = ProjectPaths.global_schema_path.read_text(encoding="utf-8")
-    return _schema_cache
-
 def _now_iso() -> str:
     return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
 
@@ -217,19 +196,30 @@ def check_extensions() -> list[str]:
     return [e.strip().lower() for e in raw.split(",") if e.strip()]
 
 
-def param(module: str, name: str):
-    """Typed value; the default comes from DEFAULTS, so no caller ever
-    repeats a literal (works even before the row exists)."""
-    return get_param(module, name, PARAMS[(module, name)])
+def param(module: str, name: str, cast: type = str):
+    """СТРОГОЕ чтение: строка обязана существовать. Отсутствие — не
+    «возьми дефолт», а бутстрап не отработал / параметр мягко удалён."""
+    with connect() as con:
+        row = con.execute(
+            "SELECT value FROM params "
+            "WHERE module = ? AND name = ? AND is_del = 0",
+            (module, name)).fetchone()
+    if row is None:
+        raise KeyError(f"params: {module}.{name} absent or soft-deleted — "
+                       f"bootstrap did not run")
+    raw = row["value"]
+    if cast is bool:
+        return raw.strip().lower() in ("1", "true", "yes", "y", "on")
+    return cast(raw)
 
 
-def report_excluded(report_path) -> list[str]:
+def report_excluded(report_key: str) -> list[str]:
     with connect() as con:
         row = con.execute("SELECT excluded_dirs FROM report WHERE path = ?",
-                          (_rel(report_path),)).fetchone()
+                          (report_key,)).fetchone()
     if row and row["excluded_dirs"]:
         return row["excluded_dirs"].split(",")
-    return parse_excluded_tag(report_path.stem)   # not ingested yet
+    return parse_excluded_tag(Path(report_key).stem)   # not ingested yet
 
 def status_proposals(status: str, project: str = "", keys: str = "") -> str:
     """English next-step guidance for a status, with <project>/<keys>
@@ -245,11 +235,12 @@ def status_proposals(status: str, project: str = "", keys: str = "") -> str:
 def report_kind(report_path) -> str:
     with connect() as con:
         row = con.execute("SELECT kind FROM report WHERE path = ?",
-                          (_rel(report_path),)).fetchone()
+                          (report_path,)).fetchone()
     return (row["kind"] if row else "") or ""
 
 
-def ensure_report(report_path: Path | str, *,
+def ensure_report(report_path: Path | str, 
+                  *,
                   module: str,
                   kind: str = "full",
                   model: str | None = None) -> int | None:
@@ -257,19 +248,19 @@ def ensure_report(report_path: Path | str, *,
     An existing row with zero issues is healed (re-parsed, insert-only);
     an existing row WITH issues is never touched."""
 
-    rel = _rel(report_path)
+    key = ProjectPaths.report_key(report_path)
     p = Path(report_path)
 
-    existing = report_id_by_path(report_path)
+    existing = report_id_by_path(key)
     if existing is not None:
-        runid = report_runid(report_path)
-        _heal_empty_report(existing, runid, p, rel)
+        runid = report_runid(key)
+        _heal_empty_report(existing, runid, p, key)
         return runid
 
     try:
         findings = parse_findings(p.read_text(encoding="utf-8"))
     except OSError as exc:
-        print(f"[ai-checker] db: cannot adopt {rel}: {exc}", file=sys.stderr)
+        print(f"[ai-checker] db: cannot adopt {key}: {exc}", file=sys.stderr)
         return None
 
     # rotate_reports() may have moved an already-ingested report into
@@ -280,8 +271,8 @@ def ensure_report(report_path: Path | str, *,
             (module, "%/" + p.name)).fetchone()
         if row:
             con.execute("UPDATE report SET path = ? WHERE id = ?",
-                        (rel, row["id"]))
-            _heal_empty_report(row["id"], row["run_id"], p, rel)
+                        (key, row["id"]))
+            _heal_empty_report(row["id"], row["run_id"], p, key)
             return row["run_id"]
 
     started = datetime.fromtimestamp(p.stat().st_mtime)
@@ -294,14 +285,14 @@ def ensure_report(report_path: Path | str, *,
             (model, ts, ts)).lastrowid
 
     ingest_report(module=module, 
-                  report_path=p, 
+                  report_key=key, 
                   model=model,
                   kind=kind, 
                   started=started, 
                   duration_s=None,
                   findings=findings, 
                   runid=runid)
-    print(f"[ai-checker] db: adopted {rel} "
+    print(f"[ai-checker] db: adopted {key} "
           f"({len(findings)} issue(s), runid={runid})", file=sys.stderr)
     return runid
 
@@ -312,14 +303,10 @@ def has_any_report() -> bool:
     Does not create the DB if it is missing; does not raise on a
     half-built or corrupt file — callers get False and decide.
     """
-    if not DB_PATH.is_file():
-        return False
-    try:
-        with connect() as con:
-            n = con.execute("SELECT COUNT(*) FROM report").fetchone()[0]
-            return n > 0
-    except Exception:  # noqa: BLE001
-        return False
+
+    with connect() as con:
+        return con.execute("SELECT 1 FROM report limit 1").fetchone()[0]
+
     
 
 def finding_key_str(finding) -> str:
@@ -368,41 +355,29 @@ def split_finding_id(fid: str) -> tuple[int, int]:
         return int(a), int(b)
     return 1, TABLE_LOCAL_BASE + int(fid)
 
-def resolved_finding_keys(report_path: Path | str,
+def resolved_finding_keys(report_path: str,
                           reopen: frozenset[str] = frozenset()
                           ) -> set[tuple[int, int]]:
     """Keys of resolved findings. `reopen` excludes specific statuses
     from the resolved set, so propose mode can re-process
     analyze-by-dev / no-action while merged/rejected stay closed."""
-    rel = _rel(report_path)
     q = ("SELECT chunk_id, local_id, status FROM issue "
          "WHERE report_id = (SELECT id FROM report WHERE path = ?) "
          f"AND {_RESOLVED_SQL}")
     with connect() as con:
-        rows = con.execute(q, (rel,)).fetchall()
+        rows = con.execute(q, (report_path,)).fetchall()
     return {(r["chunk_id"], r["local_id"]) for r in rows
             if r["status"] not in reopen}
 
 
 def resolved_finding_ids(report_path: Path | str) -> set[str]:
     """Тот же предикат, что и resolved_finding_keys (раньше расходились)."""
-    rel = _rel(report_path)
     with connect() as con:
         rows = con.execute(
             "SELECT finding_id FROM issue "
             "WHERE report_id = (SELECT id FROM report WHERE path = ?) "
-            f"AND {_RESOLVED_SQL}", (rel,)).fetchall()
+            f"AND {_RESOLVED_SQL}", (report_path,)).fetchall()
     return {r["finding_id"] for r in rows}
-
-def _rel(path: Path | str) -> str:
-    """Store report path relative to OUT_ROOT (tool data dir), not ROOT.
-    Reports live OUTSIDE the reviewed repo now."""
-
-    p = Path(path)
-    try:
-        return str(p.resolve().relative_to(OUT_ROOT))
-    except ValueError:
-        return str(p)
 
 
 def seed_defaults() -> None:
@@ -421,27 +396,12 @@ def seed_defaults() -> None:
     if errors:
         for e in errors:
             print(f"[ai-checker] warn: {e}", file=sys.stderr)
-
-def current_commit() -> tuple[str | None, str | None]:
-    """Return (sha40, branch). None on non-git checkout."""
-    try:
-        sha = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True,
-            stderr=subprocess.DEVNULL, timeout=2).strip()
-        branch = subprocess.check_output(
-            ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=ROOT,
-            text=True, stderr=subprocess.DEVNULL, timeout=2).strip()
-        if sha and sha != "HEAD":
-            return sha, branch
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return None, None
+            
 
 def report_id_by_path(report_path: Path | str) -> int | None:
-    rel = _rel(report_path)
     with connect() as con:
         row = con.execute(
-            "SELECT id FROM report WHERE path = ?", (rel,)).fetchone()
+            "SELECT id FROM report WHERE path = ?", (report_path,)).fetchone()
     return row["id"] if row else None
 
 
@@ -504,8 +464,11 @@ def _insert_issues(con, report_id: int,
     return inserted
 
 
-def ingest_report(*, module: str, report_path: Path, model: str,
-                  kind: str, started: datetime, duration_s: float,
+def ingest_report(*, module: str, 
+                  report_key: str, 
+                  model: str,
+                  kind: str, started: 
+                  datetime, duration_s: float,
                   findings: list[dict],
                   runid: int | None = None,
                   baseline_branch: str | None = None,
@@ -515,27 +478,27 @@ def ingest_report(*, module: str, report_path: Path, model: str,
     Idempotent w.r.t. report.path: if a report with the same path was
     already ingested, it is deleted (cascade) and re-inserted.
     """
-    
+
+    from gitutil import current_commit
     sha, branch = current_commit()
     if sha is None:
         print("[ai-checker] db: not a git repo, skipping ingest",
               file=sys.stderr)
         return
     now = _now_iso()
-    rel = _rel(report_path)
 
     with connect() as con:
         con.execute(
             "INSERT OR IGNORE INTO base_commit "
             "(sha, short_sha, branch, first_dt) VALUES (?, ?, ?, ?)",
             (sha, sha[:7], branch, now))
-        con.execute("DELETE FROM report WHERE path = ?", (rel,))
+        con.execute("DELETE FROM report WHERE path = ?", (report_key,))
         cur = con.execute(
             "INSERT INTO report "
             "(module, path, base_sha, model, kind, started, "
             " duration_s, run_id, baseline_branch, dt) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (module, rel, sha, model, kind,
+            (module, report_key, sha, model, kind,
              started.strftime("%Y-%m-%dT%H:%M:%S"), duration_s,
              runid, baseline_branch, now))
         report_id = cur.lastrowid
@@ -623,7 +586,7 @@ def close_period(runid: int) -> tuple[int, list[str]]:
 
     return total, branches
 
-def update_issue_status(report_path, 
+def update_issue_status(report_key: str, 
                         finding, 
                         status, *,
                         reason=None, 
@@ -640,7 +603,6 @@ def update_issue_status(report_path,
         _fid, chunk_id, local_id = _key_for(finding)
     except (ValueError, TypeError):
         return False
-    rel = _rel(report_path)
     with connect() as con:
         cur = con.execute(
             "UPDATE issue SET "
@@ -655,25 +617,28 @@ def update_issue_status(report_path,
             "  AND chunk_id = ? AND local_id = ?",
             (status, _now_iso(), reason, direction,
              fix_branch, fix_commit, fix_subject, fix_runid,
-             rel, chunk_id, local_id))
+             report_key, chunk_id, local_id))
         return cur.rowcount > 0
 
-def get_status(report_path: Path | str, finding) -> str | None:
+def get_status(report_path: str, finding) -> str | None:
     try:
         _fid, chunk_id, local_id = _key_for(finding)
     except (ValueError, TypeError):
         return None
-    rel = _rel(report_path)
     with connect() as con:
         row = con.execute(
             "SELECT status FROM issue WHERE "
             "report_id = (SELECT id FROM report WHERE path = ?) "
             "AND chunk_id = ? AND local_id = ?",
-            (rel, chunk_id, local_id)).fetchone()
+            (report_path, chunk_id, local_id)).fetchone()
     return row["status"] if row else None
 
-def save_proposal(report_path, finding, *,
-                  edits, commit_msg, reason,
+def save_proposal(report_path, 
+                  finding, 
+                  *,
+                  edits, 
+                  commit_msg, 
+                  reason,
                   runid: int,              # check-runid (from issue)
                   fix_runid: int,           # fix-runid (from llmruns)
                   commit_subject: str = "",
@@ -691,7 +656,6 @@ def save_proposal(report_path, finding, *,
         _fid, chunk_id, local_id = _key_for(finding)
     except (ValueError, TypeError):
         return False
-    rel = _rel(report_path)
     first = edits[0]
 
     with connect() as con:
@@ -699,7 +663,7 @@ def save_proposal(report_path, finding, *,
             "SELECT id FROM issue WHERE "
             "report_id = (SELECT id FROM report WHERE path = ?) "
             "AND chunk_id = ? AND local_id = ?",
-            (rel, chunk_id, local_id)).fetchone()
+            (report_path, chunk_id, local_id)).fetchone()
         if not row:
             return False
         issue_id = row["id"]
@@ -740,13 +704,12 @@ def latest_runid_by_project() -> dict[str, int]:
         ).fetchall()
     return {r["module"]: r["rid"] for r in rows if r["rid"]}
 
-def report_runid(report_path: Path | str) -> int | None:
+def report_runid(report_path: str) -> int | None:
     """Return report.run_id for this report, or None (legacy / not ingested)."""
 
-    rel = _rel(report_path)
     with connect() as con:  # обычный connect
         row = con.execute(
-            "SELECT run_id FROM report WHERE path = ?", (rel,)).fetchone()
+            "SELECT run_id FROM report WHERE path = ?", (report_path,)).fetchone()
     return row["run_id"] if row else None
 
 def load_proposal(report_path: Path | str, finding) -> dict | None:
@@ -755,7 +718,6 @@ def load_proposal(report_path: Path | str, finding) -> dict | None:
         _fid, chunk_id, local_id = _key_for(finding)
     except (ValueError, TypeError):
         return None
-    rel = _rel(report_path)
     with connect() as con:
         row = con.execute(
             "SELECT p.runid, p.seq, p.fix_runid, p.commit_msg, "
@@ -766,7 +728,7 @@ def load_proposal(report_path: Path | str, finding) -> dict | None:
             "JOIN report r ON r.id = i.report_id "
             "WHERE r.path = ? AND i.chunk_id = ? AND i.local_id = ? "
             "ORDER BY p.seq DESC LIMIT 1",
-            (rel, chunk_id, local_id)).fetchone()
+            (report_path, chunk_id, local_id)).fetchone()
     if not row:
         return None
     edits: list[dict]
@@ -794,29 +756,27 @@ def load_proposal(report_path: Path | str, finding) -> dict | None:
             "dt": row["dt"] or "",
             "edits": edits}
 
-def issue_runid(report_path: Path | str, finding) -> int | None:
+def issue_runid(report_path: str, finding) -> int | None:
     """Return issue.runid (check-runid) for this finding, or None."""
     try:
         _fid, chunk_id, local_id = _key_for(finding)
     except (ValueError, TypeError):
         return None
-    rel = _rel(report_path)
     with connect() as con:
         row = con.execute(
             "SELECT runid FROM issue WHERE "
             "report_id = (SELECT id FROM report WHERE path = ?) "
             "AND chunk_id = ? AND local_id = ?",
-            (rel, chunk_id, local_id)).fetchone()
+            (report_path, chunk_id, local_id)).fetchone()
     return row["runid"] if row else None
 
-def clear_proposal(report_path: Path | str, finding,
+def clear_proposal(report_path: str, finding,
                    seq: int | None = None) -> int:
     """Delete one proposal (seq given) or all for an issue. Returns count."""
     try:
         _fid, chunk_id, local_id = _key_for(finding)
     except (ValueError, TypeError):
         return 0
-    rel = _rel(report_path)
     with connect() as con:
         if seq is None:
             cur = con.execute(
@@ -824,14 +784,14 @@ def clear_proposal(report_path: Path | str, finding,
                 "  SELECT id FROM issue WHERE "
                 "    report_id = (SELECT id FROM report WHERE path = ?) "
                 "    AND chunk_id = ? AND local_id = ?)",
-                (rel, chunk_id, local_id))
+                (report_path, chunk_id, local_id))
         else:
             cur = con.execute(
                 "DELETE FROM proposal_commit WHERE seq = ? AND issue_id = ("
                 "  SELECT id FROM issue WHERE "
                 "    report_id = (SELECT id FROM report WHERE path = ?) "
                 "    AND chunk_id = ? AND local_id = ?)",
-                (seq, rel, chunk_id, local_id))
+                (seq, report_path, chunk_id, local_id))
         return cur.rowcount
 
 
@@ -1278,7 +1238,7 @@ def standing_decisions(module: str, limit: int = 20) -> list[dict]:
     return out
 
 
-def carry_decisions(module: str, report_path: Path | str) -> list[dict]:
+def carry_decisions(module: str, report_path: str) -> list[dict]:
     """Suppress fresh 'added' issues matching a standing decision.
     
     Returns list of suppressed issues with keys:
@@ -1288,13 +1248,12 @@ def carry_decisions(module: str, report_path: Path | str) -> list[dict]:
     if not carry:
         return []
     min_score = get_param("check", "carry_similarity", 0.80)
-    rel = _rel(report_path)
     now = _now_iso()
     suppressed: list[dict] = []
     
     with connect() as con:
         r = con.execute("SELECT id, run_id FROM report WHERE path = ?",
-                        (rel,)).fetchone()
+                        (report_path,)).fetchone()
         if not r:
             return []
         rid, runid = r["id"], r["run_id"]
@@ -1336,14 +1295,13 @@ def carry_decisions(module: str, report_path: Path | str) -> list[dict]:
     return suppressed
 
 
-def proposed_finding_keys(report_path: Path | str) -> set[tuple[int, int]]:
+def proposed_finding_keys(report_path: str) -> set[tuple[int, int]]:
     """Keys of findings with status='proposed-to-fix' in this report."""
-    rel = _rel(report_path)
     with connect() as con:
         rows = con.execute(
             "SELECT chunk_id, local_id FROM issue "
             "WHERE report_id = (SELECT id FROM report WHERE path = ?) "
-            "AND status = ?", (rel, STATUS_PROPOSED)).fetchall()
+            "AND status = ?", (report_path, STATUS_PROPOSED)).fetchall()
     return {(r["chunk_id"], r["local_id"]) for r in rows}
 
 
@@ -1359,7 +1317,7 @@ def report_base(report_path) -> dict | None:
     with connect() as con:
         r = con.execute(
             "SELECT module, run_id, base_sha, baseline_branch "
-            "FROM report WHERE path = ?", (_rel(report_path),)).fetchone()
+            "FROM report WHERE path = ?", (report_path,)).fetchone()
     return dict(r) if r else None
 
 
@@ -1389,19 +1347,26 @@ def all_baselines() -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def update_report_base(report_path, sha: str) -> None:
-    """Advance report.base_sha to `sha` (used on --refetch / --propose)."""
-    rel = _rel(report_path)
+def update_report_base(report_key: str, sha: str, *,
+                       branch: str | None = None) -> bool:
+    """Advance report.base_sha to `sha` (--refetch / --propose).
+    False = отчёт не найден: ключ не совпал, base_sha НЕ продвинут."""
     now = _now_iso()
-    _, branch = current_commit()
+    if branch is None:
+        from gitutil import current_commit  # лениво: gitutil тянет db
+        _, branch = current_commit()
     with connect() as con:
         con.execute(
             "INSERT OR IGNORE INTO base_commit "
             "(sha, short_sha, branch, first_dt) VALUES (?, ?, ?, ?)",
             (sha, sha[:7], branch or "HEAD", now))
-        con.execute(
+        n = con.execute(
             "UPDATE report SET base_sha = ? WHERE path = ?",
-            (sha, rel))
+            (sha, report_key)).rowcount
+    if not n:
+        print(f"[ai-checker] db: update_report_base: no report "
+              f"{report_key!r} — base_sha not advanced", file=sys.stderr)
+    return n > 0
 
 def config_snapshot() -> dict[str, list[dict]]:
     """DB-owned configuration for ai-config-save. descr/default_value
@@ -1539,7 +1504,7 @@ def issue_id_by_key(report_path, finding) -> int | None:
             "SELECT id FROM issue WHERE report_id = "
             "(SELECT id FROM report WHERE path = ?) "
             "AND chunk_id = ? AND local_id = ?",
-            (_rel(report_path), chunk, local)).fetchone()
+            (report_path, chunk, local)).fetchone()
     return r["id"] if r else None
 
 
@@ -1667,7 +1632,7 @@ def schema_drift() -> list[str]:
     Fresh-DB consumers (selftest) must not discover drift mid-case."""
     fresh = sqlite3.connect(":memory:")
     try:
-        fresh.executescript(_schema_sql())
+        fresh.executescript(current().schema_sql)
         out: list[str] = []
         with connect() as con:
             tables = [r["name"] for r in con.execute(
@@ -1809,7 +1774,7 @@ def projmodules_sync(scanned: dict[str, str],
     now = _now_iso()
     c = {"added": 0, "restored": 0, "deleted": 0}
     real = {n: p for n, p in scanned.items()
-            if n != ProjectPaths.MODULE_ROOT}
+            if n != MODULE_ROOT}
     want = real if real else dict(scanned)
     with connect() as con:
         cur = {r["name"]: r["del"] for r in con.execute(
@@ -1819,7 +1784,7 @@ def projmodules_sync(scanned: dict[str, str],
             old = cur.get(name)
             if old is None:
                 descr = ("all proj defaulted"
-                        if name == ProjectPaths.MODULE_ROOT else "")
+                        if name == MODULE_ROOT else "")
                 insert_module(con, projname, name, rel, descr)
                 projcategories_con(con, projname, name)
                 c["added"] += 1
@@ -1831,7 +1796,7 @@ def projmodules_sync(scanned: dict[str, str],
                     (rel, now, projname, name))
                 c["restored"] += 1
         for name, del_flag in cur.items():
-            if name == ProjectPaths.MODULE_ROOT:
+            if name == MODULE_ROOT:
                 continue                  # structural, always alive
             if name == AST_SYSTEM_SCOPE:
                 continue                  # служебный модуль системных include
@@ -1856,10 +1821,10 @@ def projfiles_sync(scanned: dict[str, str]) -> dict[str, int]:
     def auto(name: str) -> str:
         for m in mods:
             rel = m["relativepath"]
-            if rel != ProjectPaths.MODULE_ROOT and (
+            if rel != MODULE_ROOT and (
                     name == rel or name.startswith(rel + "/")):
                 return m["name"]
-        return ProjectPaths.MODULE_ROOT
+        return MODULE_ROOT
 
     with connect() as con:
         cur = {r["name"]: (r["del"], r["type"], r["module"])
@@ -1878,7 +1843,7 @@ def projfiles_sync(scanned: dict[str, str]) -> dict[str, int]:
                 continue
             del_flag, old_t, old_mod = old
             # named module = pin; default/ dead module = re-auto
-            mod = old_mod if (old_mod != ProjectPaths.MODULE_ROOT
+            mod = old_mod if (old_mod != MODULE_ROOT
                               and old_mod in alive) else auto(name)
             if del_flag == 1:
                 con.execute("UPDATE projfiles SET type=?, module=?, del=0, "
@@ -1934,14 +1899,6 @@ def projfile_set_module(name: str, module: str) -> bool:
     return cur.rowcount > 0
 
 
-def point_at_main() -> Path:
-    """Runner-side: читать MAIN (инфраструктурные test.*/track.*);
-    на TEST переключаемся через testbase.use_test_db()."""
-    global DB_PATH
-    DB_PATH = main_db_path()
-    return DB_PATH
-
-
 def get_data_transfer() -> list[dict]:
     """All transfer rules; editable in the DB to change carry behavior."""
     with connect() as con:
@@ -1951,12 +1908,19 @@ def get_data_transfer() -> list[dict]:
 
 
 def projpath_name_for(path: Path) -> str:
-    p = Path(path).resolve()
+    """Имя проекта по зарегистрированному корню сканирования.
+    Незарегистрированный корень — громкий отказ: раньше здесь
+    возвращался MODULE_ROOT ('.'), и он попадал в
+    ast_projparams.projname как несуществующий проект."""
+
+    p = str(Path(path).resolve())
     with connect() as con:
-        for r in con.execute("SELECT name, path FROM projpaths"):
-            if Path(r["path"]).resolve() == p:
-                return r["name"]
-    return ProjectPaths.MODULE_ROOT
+        row = con.execute("SELECT name FROM projpaths WHERE path = ?",
+                          (p,)).fetchone()
+    if row is None:
+        sys.exit(f"ERROR: {p} is not a registered scan root; attach it: "
+                 f"make ai-global-attach PROJPATH={p} PROJNAME=<name>")
+    return row["name"]
 
 
 def ast_params(projname: str, module: str = ".") -> dict[str, str]:
@@ -2042,33 +2006,6 @@ def ast_strategy_values(strategy: str) -> dict[str, str]:
         return {r["paramname"]: r["value"] for r in con.execute(
             "SELECT paramname, value FROM ast_strategy_values "
             "WHERE strategyname = ?", (strategy,))}
-
-
-def _seed_strategy_defaults(con: sqlite3.Connection) -> None:
-    """Idempotent seed of the 'standard' strategy bundle.
-    Runs in the caller's connection/transaction like every _seed_* helper.
-    Parents before children: ast_strategy_values has FKs to both
-    ast_strategies and ast_strategy_params."""
-    con.execute(
-        "INSERT OR IGNORE INTO ast_strategies (name, descr) "
-        "VALUES ('standard', 'one object per request, no packing')")
-    for name, descr in (
-        ("review_kinds",    "object kinds that get their own LLM request"),
-        ("macro_min_lines", "min extent lines for a macro (functions always sent)"),
-        ("packtype",        "unit | chunk"),
-        ("unitmaxsize",     "hard cap on context+payload of ONE unit"),
-        ("loadexternal",    "1 = put libc/brew declarations into slice context"),
-    ):
-        con.execute("INSERT OR IGNORE INTO ast_strategy_params (name, descr) "
-                    "VALUES (?, ?)", (name, descr))
-    for param, val in (("review_kinds", "fn,macro,struct,union"),
-                       ("macro_min_lines", "3"),
-                       ("packtype", "unit"),
-                       ("unitmaxsize", "25000"),
-                       ("loadexternal", "1")):
-        con.execute("INSERT OR IGNORE INTO ast_strategy_values "
-                    "(strategyname, paramname, value) VALUES ('standard', ?, ?)",
-                    (param, val))
         
 
 def get_check_categories(engine: str, lang: str, 

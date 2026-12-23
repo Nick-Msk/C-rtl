@@ -25,11 +25,10 @@ TOOL = Path(__file__).resolve().parent.parent
 TESTS = TOOL / "tests"
 sys.path.insert(0, str(TOOL / "src"))
 
-import llm_stub  # noqa: E402  tests/, sys.path[0]
-from db import base as db  # noqa: E402  main_db_path/get_param/schema_drift/point_at_main
+import llm_stub
+from db import base as db  #   main_db_path/get_param/schema_drift/point_at_main
 from db import (
-    testbase,  # noqa: E402  всё test_* + ensure/use_test_db
-    testparams,  # noqa: E402  OVERRIDES (бывш. db_testparams)
+    testbase,
 )
 
 db.point_at_main()               # runner читает MAIN; TEST — через use_test_db()

@@ -1052,6 +1052,23 @@ def cleanup_doxy_branches(projname: str, module: str, keep: str | None = None) -
     return n
 
 
+def current_commit() -> tuple[str | None, str | None]:
+    """(sha40, branch) или (None, None) вне git. МЯГКИЙ вариант
+    head_sha(): ingest не должен ронять прогон на не-git каталоге."""
+    try:
+        sha = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True,
+            stderr=subprocess.DEVNULL, timeout=2).strip()
+        branch = subprocess.check_output(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=ROOT,
+            text=True, stderr=subprocess.DEVNULL, timeout=2).strip()
+        if sha and sha != "HEAD":
+            return sha, branch
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None, None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="ai-checker git artifacts: branch cleanup and worktree teardown")

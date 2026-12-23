@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import ClassVar
 
+MODULE_ROOT = "."
 
 def _find_home() -> Path:
     """Корень ai-checker = ближайший предок с маркерами инструмента.
@@ -57,7 +58,6 @@ class ProjectPaths:
         return (self.global_runs_path
                 / f"{self.global_lock_current_prefix}{self.name}")
 
-    MODULE_ROOT: ClassVar[str] = "." # type: ignore
     global_lock_path: ClassVar[Path] = global_runs_path / "ai-checker.lock" # type: ignore
     
     @property
@@ -282,4 +282,17 @@ class ProjectPaths:
         """'check' | 'check-ngutils' | 'test_check' -> runsdata/<dbname>.db.
         Префикс НЕ добавляется: имя БД полное, его знает вызывающий."""
         return cls.global_runs_path / f"{dbname}.db"
-    
+
+    # paths.py
+    @classmethod
+    def report_key(cls, path: Path | str) -> str:
+        """Ключ report.path. Якорь ФИКСИРОВАННЫЙ (global_reports_path),
+        не env-зависимый OUT_ROOT: смена AI_CHECKER_OUT не должна менять
+        ключи уже записанных отчётов. Вне корня — громко."""
+
+        p = Path(path).resolve()
+        try:
+            return str(p.relative_to(cls.global_reports_path))
+        except ValueError:
+            raise ValueError(f"report outside reports root: {p} "
+                            f"(root={cls.global_reports_path})")
