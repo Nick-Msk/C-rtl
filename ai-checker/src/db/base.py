@@ -16,7 +16,6 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-import db.seeds as seeds
 from common import (
     FILE_REF_RE,
     OUT_ROOT,
@@ -26,6 +25,7 @@ from common import (
     parse_excluded_tag,
     parse_findings,
 )
+from db import seeds
 from db.seed.params import PARAMS
 from paths import ProjectPaths
 
@@ -37,11 +37,7 @@ from .conf import (
     _IDENT_RE,
     _RESOLVED_SQL,
     _TOKENS_AGG,
-    DATA_TRANSFER,
-    FILE_TYPE_MAP,
-    FILE_TYPE_NAMES,
     PROJ_DEF_EXCLUDE,
-    PROJ_FILE_TYPES,
     SCHEMA_VERSION,
     STATUS_ADDED,
     STATUS_ANALYZE,

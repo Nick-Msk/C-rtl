@@ -7,23 +7,18 @@ alias. ai-check is the ORIGIN (inserts 'added'), so it has no actor.
 """
 from __future__ import annotations
 
-import sqlite3
 import sys
 
 import gitutil
-from db.seeds.transition_status import TRANSITIONS
 
 from . import base as db
 from . import conf as db_conf
 from .conf import (
-    ACT_CARRY,
     ACT_CLASSIFY,
     ACT_COMMIT,
     ACT_DECIDE,
-    ACT_MERGE,
     ACT_PROPOSE,
     ACT_REJECT,
-    ACT_STALE,
 )
 
 DECIDE_ACTOR = {
