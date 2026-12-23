@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import difflib
 import json
-import os
 import re
 import sqlite3
 import subprocess
@@ -55,28 +54,11 @@ from .validate import validate_params
 
 _schema_cache: str | None = None
 
-_TESTING        = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
 AST_SYSTEM_SCOPE = "*" 
 
-def _test_db_path() -> Path:
-    """test.db lives in MAIN params; raw read, connect() not usable yet."""
-    try:
-        con = sqlite3.connect(ProjectPaths.global_runs_path / "check.db")
-        row = con.execute("SELECT value FROM params "
-                          "WHERE module='test' AND name='db'").fetchone()
-        con.close()
-    except sqlite3.Error:
-        row = None
-    raw = (row[0] if row else "") or "runsdata/test_check.db"
-    p = Path(raw)
-    return p if p.is_absolute() else ProjectPaths.global_home_path.parent / p
+from .testbase import TESTING, test_db_path
 
-
-def test_db_path() -> Path:
-    return _test_db_path()
-
-DB_PATH = _test_db_path() if _TESTING else _current_project_db()
-
+DB_PATH = test_db_path() if TESTING else _current_project_db()
 
 _schema_cache: str | None = None
 
@@ -213,10 +195,6 @@ def param(module: str, name: str):
     """Typed value; the default comes from DEFAULTS, so no caller ever
     repeats a literal (works even before the row exists)."""
     return get_param(module, name, PARAMS[(module, name)])
-
-
-def test_param(name: str):
-    return param("test", name)
 
 
 def report_excluded(report_path) -> list[str]:
@@ -1074,7 +1052,7 @@ def mark_merged(issue_id: int, merge_commit: str) -> bool:
 
 def get_current_project() -> str | None:
     """Current attachment name (runsdata/lock.current.<proj>), or None."""
-    if _TESTING:
+    if TESTING:
         return None
     lf = current_lock()
     return lock_project(lf) if lf else None
@@ -1765,117 +1743,7 @@ def _seed_engines(con) -> None:
             "INSERT INTO engines (type, descr, enabled, dt) VALUES (?,?,1,?) "
             "ON CONFLICT(type) DO UPDATE SET descr = excluded.descr",
             (name, meta.get("descr", ""), _now_iso()))
-
-
-def ensure_test_db() -> Path:
-    """Same check.sql + _seed_all as prod, then the test catalog.
-    test.* AND track.* carried from MAIN: link/token/owner are shared
-    infra; only the destination repo differs."""
-    path = _test_db_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    carried = [(r["module"], r["name"], r["value"])
-               for r in all_params() if r["module"] in ("test", "track")]
-    sandbox = str(get_param("test", "track_repo", "test-sandbox"))
-    real = str(get_param("track", "gitea_repo", ""))
-    backend = str(get_param("track", "backend", "gitea"))
-    if not sandbox or sandbox == real:
-        raise RuntimeError(
-            f"test.track_repo={sandbox!r} must differ from "
-            f"track.gitea_repo={real!r}: test tickets must not reach "
-            f"the real repo")
-    global DB_PATH
-    old = DB_PATH
-    DB_PATH = path
-    try:
-        with connect() as con:
-            _seed_testcases(con)
-            _seed_testreplies(con)
-            _seed_testexpected(con)
-            for mod, name, value in carried:
-                con.execute(
-                    "INSERT INTO params(module,name,value,default_value,dt) "
-                    "VALUES (?,?,?,?,?) ON CONFLICT(module,name) "
-                    "DO UPDATE SET value=excluded.value",
-                    (mod, name, value, value, _now_iso()))
-            con.execute("UPDATE params SET value=?, dt=? "
-                        "WHERE module='track' AND name='gitea_repo'",
-                        (sandbox, _now_iso()))
-            con.execute("UPDATE trackers SET enabled = (tracker = ?)",
-                        (backend,))
-    finally:
-        DB_PATH = old
-    return path
-
-
-@contextmanager
-def use_test_db():
-    """Point ALL db consumers (tracker backends included) at the test
-    DB for the duration of the block. Runner-side bootstrap needs it:
-    it reads MAIN for test.* but must act on TEST params."""
-    global DB_PATH
-    old = DB_PATH
-    DB_PATH = _test_db_path()
-    try:
-        with use_db(DB_PATH): yield
-    finally:
-        DB_PATH = old
-
-
-@contextmanager
-def connect_test():
-    con = sqlite3.connect(_test_db_path())
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA foreign_keys = ON")
-    try:
-        yield con
-        con.commit()
-    finally:
-        con.close()
-
-
-def test_set_param(mod: str, name: str, value: str) -> None:
-    with connect_test() as con:
-        con.execute("UPDATE params SET value = ?, dt = ? "
-                    "WHERE module = ? AND name = ?",
-                    (value, _now_iso(), mod, name))
-
-
-def test_cases() -> list[dict]:
-    with connect_test() as con:
-        return [dict(r) for r in con.execute(
-            "SELECT * FROM testcases ORDER BY id")]
-
-
-def test_path(name: str) -> Path:
-    """Absolute sandbox path for a test.* path param; relative values
-    resolve against the tool root (same anchor as _test_db_path)."""
-    p = Path(str(test_param(name)))
-    return p if p.is_absolute() else ProjectPaths.global_home_path.parent / p
-
-
-def test_fixture(kind: str) -> str:
-    """Fixture filename by role: 'report' | 'classifier'."""
-    return str(test_param(f"{kind}_fixture"))
-
-
-def test_fixture_files() -> list[str]:
-    """All fixture filenames — for the 'not in the project tree' guard."""
-    return [test_fixture("report"), test_fixture("classifier")]
-
-
-def test_replies(category: str) -> list[dict]:
-    with connect_test() as con:
-        return [dict(r) for r in con.execute(
-            "SELECT * FROM testreplies WHERE category = ? ORDER BY seq",
-            (category,))]
-
-
-def test_expectations(case_id: int, replyid: int) -> list[dict]:
-    with connect_test() as con:
-        return [dict(r) for r in con.execute(
-            "SELECT seq, expected_result, descr FROM testexpected "
-            "WHERE id = ? AND replyid = ? ORDER BY seq", (case_id, replyid))]
-
+        
 
 def schema_drift() -> list[str]:
     """Column-set diff between MAIN db and a fresh check.sql db.
@@ -1898,75 +1766,6 @@ def schema_drift() -> list[str]:
         return out
     finally:
         fresh.close()
-
-def test_issue_status(module: str, chunk_id: int, local_id: int) -> str:
-    """Latest status of a sandbox issue; '(none)' if absent."""
-    with connect_test() as con:
-        row = con.execute(
-            "SELECT i.status FROM issue i JOIN report r "
-            "ON r.id = i.report_id WHERE r.module = ? "
-            "AND i.chunk_id = ? AND i.local_id = ? "
-            "ORDER BY r.id DESC LIMIT 1",
-            (module, chunk_id, local_id)).fetchone()
-    return row["status"] if row else "(none)"
-
-
-def test_remote_count(module: str) -> int:
-    """Live (non-dry) remote tickets of a sandbox project."""
-    with connect_test() as con:
-        return con.execute(
-            "SELECT COUNT(*) FROM issue_remote rm "
-            "JOIN issue i ON i.id = rm.issue_id "
-            "JOIN report r ON r.id = i.report_id "
-            "WHERE r.module = ? AND rm.dry = 0 "
-            "AND rm.remote_id != ''", (module,)).fetchone()[0]
-
-
-def test_remote_status(module: str, chunk_id: int, local_id: int) -> str:
-    with connect_test() as con:
-        row = con.execute(
-            "SELECT rm.remote_status FROM issue_remote rm "
-            "JOIN issue i ON i.id = rm.issue_id "
-            "JOIN report r ON r.id = i.report_id "
-            "WHERE r.module = ? AND i.chunk_id = ? AND i.local_id = ? "
-            "AND rm.dry = 0 ORDER BY rm.rowid DESC LIMIT 1",
-            (module, chunk_id, local_id)).fetchone()
-    return row["remote_status"] if row else "(none)"
-
-
-def test_project_statuses(module: str) -> set[str]:
-    with connect_test() as con:
-        return {r["status"] for r in con.execute(
-            "SELECT i.status FROM issue i JOIN report r "
-            "ON r.id = i.report_id WHERE r.module = ?", (module,))}
-
-
-def test_clear_project(module: str) -> None:
-    """Drop report rows (issues/links cascade) of a sandbox module."""
-    with connect_test() as con:
-        con.execute("DELETE FROM report WHERE module = ?", (module,))
-
-
-def test_issue_lines(module: str) -> list[str]:
-    """Compact per-issue state for failure diagnostics."""
-    with connect_test() as con:
-        rows = con.execute(
-            "SELECT i.chunk_id, i.local_id, i.status, i.reason "
-            "FROM issue i JOIN report r ON r.id = i.report_id "
-            "WHERE r.module = ? ORDER BY i.chunk_id, i.local_id",
-            (module,)).fetchall()
-    return [f"issue {r['chunk_id']}/{r['local_id']} {r['status']}: "
-            f"{(r['reason'] or '')[:200]}" for r in rows]
-
-
-def test_sync_tracker_enabled() -> None:
-    """Single-enabled invariant after the backend override."""
-    with connect_test() as con:
-        backend = con.execute(
-            "SELECT value FROM params WHERE module='track' "
-            "AND name='backend'").fetchone()[0]
-        con.execute("UPDATE trackers SET enabled = (tracker = ?)",
-                    (backend,))
 
 
 def _seed_projmodules_default(con: sqlite3.Connection) -> None:
@@ -2251,7 +2050,7 @@ def point_at_lock() -> Path:
     changing lock files; import does it once."""
     
     global DB_PATH
-    DB_PATH = _test_db_path() if _TESTING else _current_project_db()
+    DB_PATH = _test_db_path() if TESTING else _current_project_db()
     return DB_PATH
 
 

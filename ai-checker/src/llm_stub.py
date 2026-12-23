@@ -12,10 +12,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import ClassVar
 
-import db
-
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from common import parse_findings
+
+from common import parse_findings  # noqa: E402sx
+from db import base as db  # noqa: E402  param(): llm.*
+from db import testbase  # noqa: E402  test_param(): test.stub_*
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -136,13 +137,13 @@ def serve(fixtures: Path, journal: Path, names: dict[str, str], *,
         "journal": journal, 
         "names": names,
         "project": project,
-        "model": str(db.test_param("stub_model")),
-        "chunk": int(db.test_param("stub_chunk")),
+        "model": str(testbase.test_param("stub_model")),
+        "chunk": int(testbase.test_param("stub_chunk")),
         "models_path": prefix + str(db.param("llm", "models_path")),
         "chat_path": prefix + str(db.param("llm", "chat_path")),
     })
-    host = str(db.test_param("stub_host"))
-    srv = ThreadingHTTPServer((host, int(db.test_param("stub_port"))), h)
+    host = str(testbase.test_param("stub_host"))
+    srv = ThreadingHTTPServer((host, int(testbase.test_param("stub_port"))), h)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, f"http://{host}:{srv.server_address[1]}"
 
