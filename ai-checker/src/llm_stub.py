@@ -120,30 +120,43 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
 
-def serve(fixtures: Path, journal: Path, names: dict[str, str], *,
+def serve(fixtures: Path, 
+          journal: Path, 
+          names: dict[str, str], 
+          *,
           project: str):
     """One stub instance per case, bound to that case's project.
-    Routes and identity come from params — the same api shape the
-    system under test is configured with."""
-
+    Все параметры снимаются из ТЕСТОВОЙ БД: система под тестом
+    (TESTING=1) читает её же, значит маршруты/порт обязаны совпасть."""
     d = fixtures / project
     for role in ("report", "classifier"):
         p = d / names[role]
         if not p.is_file():
             raise AssertionError(f"stub: missing fixture {p}")
-    prefix = str(db.param("llm", "api_prefix")).rstrip("/")
+
+    # Снимок один раз, внутри test-контекста. Живой поток БД не читает:
+    # хендлер работает с ClassVar, запечёнными ниже — поэтому обёртка
+    # нужна только вокруг снятия, не вокруг времени жизни сервера.
+    with testbase.use_test_db():
+        prefix = str(db.param("llm", "api_prefix")).rstrip("/")
+        model = str(testbase.test_param("stub_model"))
+        chunk = int(testbase.test_param("stub_chunk"))
+        models_path = prefix + str(db.param("llm", "models_path"))
+        chat_path = prefix + str(db.param("llm", "chat_path"))
+        host = str(testbase.test_param("stub_host"))
+        port = int(testbase.test_param("stub_port"))
+
     h = type("H", (_Handler,), {
-        "fixtures": fixtures, 
-        "journal": journal, 
+        "fixtures": fixtures,
+        "journal": journal,
         "names": names,
         "project": project,
-        "model": str(testbase.test_param("stub_model")),
-        "chunk": int(testbase.test_param("stub_chunk")),
-        "models_path": prefix + str(db.param("llm", "models_path")),
-        "chat_path": prefix + str(db.param("llm", "chat_path")),
+        "model": model,
+        "chunk": chunk,
+        "models_path": models_path,
+        "chat_path": chat_path,
     })
-    host = str(testbase.test_param("stub_host"))
-    srv = ThreadingHTTPServer((host, int(testbase.test_param("stub_port"))), h)
+    srv = ThreadingHTTPServer((host, port), h)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, f"http://{host}:{srv.server_address[1]}"
 
