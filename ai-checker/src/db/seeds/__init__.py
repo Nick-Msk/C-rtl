@@ -50,13 +50,29 @@ def seed_registry() -> list[Seed]:
         Seed("data_transfer",      data_transfer.seed,       DB),
         Seed("projfiletypes",      projfiletypes.seed,       CODE),
         # когда будут:
-        # Seed("projdefexclude", projdefexclude.seed, EMPTY),
-        # Seed("projmodules_default", projmodules.default_seed, DB),
-        # Seed("strategy_defaults", strategies.defaults_seed, DB),
-        # Seed("engines", engines.seed, CODE),
+        Seed("projdefexclude", projdefexclude.seed, EMPTY),
+        Seed("projmodules_default", projmodules.default_seed, DB),
+        Seed("strategy_defaults", strategies.defaults_seed, DB),
+        Seed("engines", engines.seed, CODE),
     ]
 
+
 def run_all(con: sqlite3.Connection) -> None:
-    for seed in seed_registry():
-        seed.fn(con)
+    """Применить реестр. Проверки здесь, а не в seed_registry():
+    реестр — чистая декларация, валидация — в момент исполнения,
+    ДО первой записи в БД."""
+    seeds = seed_registry()
+
+    names = [s.name for s in seeds]
+    dupes = sorted({n for n in names if names.count(n) > 1})
+    if dupes:
+        raise RuntimeError(f"duplicate seeds in registry: {', '.join(dupes)}")
+
+    bad = [f"{s.name}:{s.policy}" for s in seeds
+           if s.policy not in (CODE, DB, EMPTY)]
+    if bad:
+        raise RuntimeError(f"unknown load_policy: {', '.join(bad)}")
+
+    for s in seeds:
+        s.fn(con)
 

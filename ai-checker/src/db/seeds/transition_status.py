@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import sqlite3
 
-import db_conf
-
 from ..conf import (
     ACT_CARRY,
     ACT_CLASSIFY,
@@ -18,6 +16,7 @@ from ..conf import (
     ACT_STALE,
     STATUS_LLM_ERROR,
 )
+from . import conf as db_conf
 
 # (source, actor, target, descr) — descr поясняет суть перехода человеку
 TRANSITIONS: list[tuple[str, str, str, str]] = [
@@ -108,7 +107,7 @@ def seed(con: sqlite3.Connection) -> None:
 
 def seed_llm_error(con: sqlite3.Connection) -> None:
     """Идемпотентный доводчик переходов через/в llm-error."""
-    
+
     for src, actor, dst, descr in TRANSITIONS:
         if dst == STATUS_LLM_ERROR or src == STATUS_LLM_ERROR:
             con.execute(
