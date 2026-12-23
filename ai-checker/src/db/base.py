@@ -977,7 +977,6 @@ def _seed_all(con: sqlite3.Connection) -> None:
     _seed_statuses(con)
     _seed_engines(con)
     _seed_projmodules_default(con)
-    _seed_projfiletypes(con)
     _seed_projdefexclude(con)
     _seed_strategy_defaults(con)
     _seed_check_categories(con)
@@ -2032,21 +2031,6 @@ def _seed_projmodules_default(con: sqlite3.Connection) -> None:
             "VALUES (?, ?, ?, 'all proj defaulted', 0, 0, ?)",
             (projname, ProjectPaths.MODULE_ROOT, ProjectPaths.MODULE_ROOT, _now_iso()))
         _seed_projcategories_con(con, projname, ProjectPaths.MODULE_ROOT)
-
-
-def _seed_projfiletypes(con: sqlite3.Connection) -> None:
-    now = _now_iso()
-    tokens: dict[str, list[str]] = {}
-    for ext, t in FILE_TYPE_MAP.items():
-        tokens.setdefault(t, []).append(ext)
-    for name, t in FILE_TYPE_NAMES.items():
-        tokens.setdefault(t, []).append(name)
-    for t, descr in PROJ_FILE_TYPES.items():
-        con.execute(
-            "INSERT INTO projfiletypes (type, extension, descr, dt) "
-            "VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(type) DO UPDATE SET descr = excluded.descr",
-            (t, ",".join(sorted(tokens.get(t, []))), descr, now))
 
 
 def _file_type_tokens() -> dict[str, str]:

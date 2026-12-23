@@ -57,24 +57,6 @@ STATUS_SUPPRESSED = "suppressed"
 STATUS_MERGED = "merged"
 STATUS_LLM_ERROR = "llm-error"
 
-# ─── Project structure ───────────────────────────────────────────────
-FILE_TYPE_MAP: dict[str, str] = {
-    ".c": "source", ".cpp": "source", ".cc": "source", ".cxx": "source",
-    ".h": "include", ".hpp": "include", ".hxx": "include", ".inl": "include",
-    ".mk": "make",
-}
-
-FILE_TYPE_NAMES: dict[str, str] = {
-    "Makefile": "make", "makefile": "make", "GNUmakefile": "make",
-    "Makefile.common": "make",
-}
-
-PROJ_FILE_TYPES: dict[str, str] = {
-    "source": "C/C++ implementation files",
-    "include": "Header files (declarations, macros, inline)",
-    "make": "Makefiles and make fragments (build description)",
-}
-
 PROJ_DEF_EXCLUDE: list[tuple[str, int, str]] = [
     ("build", 0, "build artifacts"),
     ("bkp", 0, "backups"),
