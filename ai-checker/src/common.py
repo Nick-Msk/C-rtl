@@ -11,7 +11,7 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-from paths import ProjectPaths
+from paths import MODULE_ROOT, ProjectPaths
 
 # ── Paths ────────────────────────────────────────────────────────────
 AI_ROOT   = ProjectPaths.global_home_path      # алиас, не второй владелец
@@ -216,7 +216,7 @@ def rotate_reports(project_dir: Path) -> list[Path]:
     touched; `_types.h` and other files stay put. `_files/` handled
     by the same function if called with that directory.
     """
-    
+
     reports = sorted(project_dir.glob("*.md"),
                      key=lambda p: p.stat().st_mtime)
     if len(reports) <= 1:
@@ -674,4 +674,4 @@ def display_label(module: str) -> str:
     Ключ в БД остаётся модулем — это разные вещи."""
     pp = ProjectPaths.current_or_none()
     name = pp.name if pp else "sandbox"
-    return name if module == ProjectPaths.MODULE_ROOT else f"{name}:{module}"
+    return name if module == MODULE_ROOT else f"{name}:{module}"

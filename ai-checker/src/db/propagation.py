@@ -13,6 +13,8 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+from db.seeds.params import PARAMS
+
 from . import base as db
 from . import conf as db_conf
 
@@ -425,7 +427,7 @@ def carry_ddls(src: Path) -> dict:
     """One-way DDL sync of CURRENT db from src. Loud: every action prints.
     Order matters: tables -> columns -> indexes -> checks. DDL removal is
     intentionally NOT performed (deferred); extras are reported & kept."""
-    if not src.is_file() or src.resolve() == db.DB_PATH.resolve():
+    if not src.is_file() or src.resolve() == db.current().resolve():
         return {}
     allow_drop = str(db.get_param("check", "ddl_allow_drop", True)
                      ).strip().lower() not in ("0", "false", "no", "off")
@@ -458,11 +460,13 @@ def _backup_db() -> Path:
     sqlite3 backup API (consistent even mid-transaction), read-only source."""
     
     from paths import ProjectPaths
-    backups = ProjectPaths.backup_path_for(db.DB_PATH)
+
+    current_path = db.current().path
+    backups = ProjectPaths.backup_path_for(current_path)
     backups.mkdir(parents=True, exist_ok=True)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    dst = backups / f"{db.DB_PATH.stem}_{ts}{db.DB_PATH.suffix}"
-    src = sqlite3.connect(f"file:{db.DB_PATH}?mode=ro", uri=True)
+    dst = backups / f"{db.current_path.stem}_{ts}{current_path.suffix}"
+    src = sqlite3.connect(f"file:{current_path}?mode=ro", uri=True)
     dst_con = sqlite3.connect(dst)
     with dst_con:
         src.backup(dst_con)
@@ -581,7 +585,7 @@ def carry_config_from(src: Path) -> dict[str, int]:
                               f"KEPT (local override {tr['value']!r}, "
                               f"absent in source)")
                         continue
-                    if (tr["module"], tr["name"]) in db_conf.DEFAULTS:
+                    if (tr["module"], tr["name"]) in PARAMS:
                         print(f"[carry] config: params {tr['module']}.{tr['name']} "
                               f"KEPT (in DEFAULTS, template is behind)")
                         continue

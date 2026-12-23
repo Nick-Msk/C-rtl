@@ -18,7 +18,7 @@ from pathlib import Path
 
 import db
 from common import ROOT, rel_display
-from paths import ProjectPaths
+from paths import MODULE_ROOT, ProjectPaths
 
 MERGE_AREA = ProjectPaths.global_mergearea_path
 
@@ -73,7 +73,7 @@ def baseline_branch_name(module: str, runid: int) -> str:
     компонент, начинающийся с '.'. Одиночный модуль = ОТСУТСТВИЕ
     сегмента, а не подстановка: '-c9' с ведущим дефисом git съест
     как флаг."""
-    seg = "" if module == ProjectPaths.MODULE_ROOT else f"{module}-"
+    seg = "" if module == MODULE_ROOT else f"{module}-"
     return f"ai-baseline/{seg}c{runid}"
 
 def mergearea_path(project: str, runid: int) -> Path:
@@ -553,7 +553,7 @@ def make_verifier(project: str, targets: list[str],
     """Return verify(wt) running `make <target>` inside the worktree."""
 
     sub = work_prefix()
-    name = "" if project == ProjectPaths.MODULE_ROOT else project
+    name = "" if project == MODULE_ROOT else project
 
     def verify(wt: Path) -> None:
         for tpl in targets:
@@ -599,7 +599,7 @@ _BASE_PREFIX = "ai-baseline/"
 def _baseline_re(module: str) -> re.Pattern:
     """Членство + runid в ОДНОМ месте. Якорь обязателен: 'c\\d+$' не
     должен ловить 'checker-c9', когда module == MODULE_ROOT."""
-    if module == ProjectPaths.MODULE_ROOT:
+    if module == MODULE_ROOT:
         return re.compile(r"^ai-baseline/c(?P<rid>\d+)$")
     return re.compile(rf"^ai-baseline/{re.escape(module)}-c(?P<rid>\d+)$")
 
@@ -607,7 +607,7 @@ def _baseline_re(module: str) -> re.Pattern:
 def _area_dir_re(module: str) -> re.Pattern[str]:
     # Проверьте по вашему коду создания worktree: если для '.' папка называется
     # просто '<runid>' (без префикса '.-'), используйте r"^(\d+)$"
-    if module == ProjectPaths.MODULE_ROOT:
+    if module == MODULE_ROOT:
         return re.compile(r"^(\d+)$")
     return re.compile(rf"^{re.escape(module)}-(\d+)$")
 

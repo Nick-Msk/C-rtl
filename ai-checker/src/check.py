@@ -27,7 +27,7 @@ from common import (
     rotate_reports,
     wc_files,
 )
-from paths import ProjectPaths
+from paths import MODULE_ROOT, ProjectPaths
 from report import (
     add_chunk_usage,
     fmt_dur,
@@ -213,7 +213,7 @@ def _label(module: str) -> str:
 
     pp = ProjectPaths.current_or_none()
     proj = pp.name if pp else "sandbox"
-    return proj if module == ProjectPaths.MODULE_ROOT else f"{proj}:{module}"
+    return proj if module == MODULE_ROOT else f"{proj}:{module}"
 
 
 # ── per-module state ──────────────────────────────────────────────

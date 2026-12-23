@@ -16,7 +16,7 @@ from clang.cindex import TranslationUnit, TranslationUnitLoadError
 import db
 import gitutil
 from common import HEADER_EXTS, lang_of
-from paths import ProjectPaths
+from paths import MODULE_ROOT, ProjectPaths
 
 from . import base
 
@@ -80,9 +80,9 @@ class Engine(base.Engine):
             self.orig_root, self.projname, pinned=self._pinned(ctx))
         self.module_rel = self._module_relpath()
         mr = self.module_rel
-        self.orig_module_root = (self.orig_root if mr == ProjectPaths.MODULE_ROOT
+        self.orig_module_root = (self.orig_root if mr == MODULE_ROOT
                                  else self.orig_root / mr)
-        self.module_root = (self.checkout if mr == ProjectPaths.MODULE_ROOT
+        self.module_root = (self.checkout if mr == MODULE_ROOT
                             else self.checkout / mr)
         
         self.ctx = base.RunContext(

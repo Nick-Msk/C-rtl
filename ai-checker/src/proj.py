@@ -16,7 +16,8 @@ import db
 import db.propagation
 import gitutil
 from common import brief_list
-from paths import ProjectPaths
+from db.bootstrap import load_db
+from paths import MODULE_ROOT, ProjectPaths
 
 
 # ── инвентаризация ────────────────────────────────────────────────
@@ -50,7 +51,7 @@ def scan_modules(root: Path) -> dict[str, str]:
     mods = {p.name: p.name for p in sorted(root.iterdir())
             if p.is_dir() and not p.name.startswith(".")
             and p.name not in excl_dirs and (p / "src").is_dir()}
-    return mods or {ProjectPaths.MODULE_ROOT: ProjectPaths.MODULE_ROOT}
+    return mods or {MODULE_ROOT: MODULE_ROOT}
 
 
 # ── formal: dirs + DB ─────────────────────────────────────────────
@@ -60,8 +61,7 @@ def _ensure_template() -> Path:
     tpl = ProjectPaths.global_initdb_path
     if tpl.is_file():
         return tpl
-    with db.use_db(tpl):
-        db.seed_defaults()
+    load_db(tpl)    # схема + реестр + валидация
     print(f"[proj] template created: {tpl.name}", file=sys.stderr)
     return tpl
 
@@ -75,10 +75,9 @@ def init(projname: str) -> ProjectPaths:
     if pp.db_path.is_file():
         print(f"[proj] {projname}: db exists — {pp.db_path.name}")
     else:
-        with db.use_db(pp.db_path):
-            db.seed_defaults()
-            db.propagation.carry_ddls(tpl)
-            carried = db.propagation.carry_config_from(tpl)
+        load_db(pp.db_path)
+        db.propagation.carry_ddls(tpl)
+        carried = db.propagation.carry_config_from(tpl)
         print(f"[proj] {projname}: cloned {tpl.name} -> {pp.db_path.name}"
               + (f", carried {carried}" if carried else ""),
               file=sys.stderr)
@@ -114,22 +113,22 @@ def _verify_attachment(pp: ProjectPaths) -> list[str]:
     """Сверка БД ↔ репозиторий перед сменой current. Ничего не пишет."""
     problems: list[str] = []
     repo = pp.repo_path                    # init-only -> громкий отказ с attach-подсказкой
-    with db.use_db(pp.db_path):
-        roots = db.get_project_paths()
-        if not roots:
-            problems.append(f"{pp.db_path.name}: projpaths пуст — "
-                            f"make ai-global-attach PROJPATH=<dir> PROJNAME={pp.name}")
-        elif {Path(r).resolve() for r in roots} != {repo}:
-            problems.append(f"projpaths != lock: db={roots}, lock={repo}")
-        alive = {r["name"] for r in db.get_project_files(include_excluded=True)}
-        missing = sorted(n for n in alive if not (repo / n).is_file())
-        if missing:
-            problems.append(f"{len(missing)} inventory file(s) missing on disk: "
-                            f"{brief_list(missing)}")
-        extra = sorted(set(scan_project(repo)) - alive)
-        if extra:
-            problems.append(f"{len(extra)} file(s) on disk not in inventory: "
-                            f"{brief_list(extra)}")
+    load_db(pp.db_path)               # читаем ЦЕЛЕВОЙ проект, не текущий
+    roots = db.get_project_paths()
+    if not roots:
+        problems.append(f"{pp.db_path.name}: projpaths пуст — "
+                        f"make ai-global-attach PROJPATH=<dir> PROJNAME={pp.name}")
+    elif {Path(r).resolve() for r in roots} != {repo}:
+        problems.append(f"projpaths != lock: db={roots}, lock={repo}")
+    alive = {r["name"] for r in db.get_project_files(include_excluded=True)}
+    missing = sorted(n for n in alive if not (repo / n).is_file())
+    if missing:
+        problems.append(f"{len(missing)} inventory file(s) missing on disk: "
+                        f"{brief_list(missing)}")
+    extra = sorted(set(scan_project(repo)) - alive)
+    if extra:
+        problems.append(f"{len(extra)} file(s) on disk not in inventory: "
+                        f"{brief_list(extra)}")
     return problems
 
 
@@ -142,7 +141,6 @@ def attach(root_str: str, projname: str) -> None:
     pre.lockfile_path.write_text(str(root) + "\n")
     pp = ProjectPaths.from_lock(pre.lockfile_path)   # post-attach: объект = состояние лока
     _make_current(pp)
-    db.point_at_lock()
     refresh()
     print(f"[proj] attached {projname}: root={root} db={pp.db_path.name}",
           file=sys.stderr)
@@ -164,23 +162,22 @@ def refresh() -> None:
     current, поэтому refresh намеренно без параметра."""
 
     pp = ProjectPaths.current()
-    db.point_at_lock()
-    with db.use_db(pp.db_path):
-        scanned = scan_modules(pp.repo_path)
-        real = {n: p for n, p in scanned.items()
-                if n != ProjectPaths.MODULE_ROOT}
-        named = [m["name"] for m in db.proj_modules(pp.name)
-                 if m["name"] != ProjectPaths.MODULE_ROOT
-                    and m["name"] != db.AST_SYSTEM_SCOPE
-                    and not m.get("excl")]
-        if not real and named:
-            sys.exit(f"ERROR: {pp.name}: scan of {pp.repo_path} found no "
-                     f"modules, but the project has {len(named)} named "
-                     f"module(s) ({', '.join(named[:5])}). Refusing to "
-                     f"relabel them into '.' — wrong PROJPATH?")
-        db.set_project_paths([str(pp.repo_path)], pp.name)
-        db.projmodules_sync(scanned, pp.name)
-        c = db.projfiles_sync(scan_project(pp.repo_path))
+    load_db(pp.db_path)
+    scanned = scan_modules(pp.repo_path)
+    real = {n: p for n, p in scanned.items()
+            if n != MODULE_ROOT}
+    named = [m["name"] for m in db.proj_modules(pp.name)
+                if m["name"] != MODULE_ROOT
+                and m["name"] != db.AST_SYSTEM_SCOPE
+                and not m.get("excl")]
+    if not real and named:
+        sys.exit(f"ERROR: {pp.name}: scan of {pp.repo_path} found no "
+                    f"modules, but the project has {len(named)} named "
+                    f"module(s) ({', '.join(named[:5])}). Refusing to "
+                    f"relabel them into '.' — wrong PROJPATH?")
+    db.set_project_paths([str(pp.repo_path)], pp.name)
+    db.projmodules_sync(scanned, pp.name)
+    c = db.projfiles_sync(scan_project(pp.repo_path))
     print(f"[proj] {pp.name}: +{c['added']} added, {c['restored']} restored, "
           f"{c['retyped']} retyped, {c['deleted']} deleted", file=sys.stderr)
 
@@ -201,7 +198,6 @@ def use(projname: str,
                      f"       FORCE=1 to switch anyway, then make ai-proj-refresh")
         print(f"[proj] {pp.name}: FORCE=1 — switching despite drift", file=sys.stderr)
     _make_current(pp)
-    db.point_at_lock()
     print(f"[proj] current: {pp.name}")
 
 
@@ -265,13 +261,14 @@ def list_modules() -> None:
     pp = ProjectPaths.current_or_none()
     if pp is None:
         return
-    with db.use_db(pp.db_path):
-        for m in db.proj_modules(pp.name):
-            print(m["name"])
+    load_db(pp.db_path)
+    for m in db.proj_modules(pp.name):
+        print(m["name"])
 
 def recreatedb(config_file: str = "") -> None:
     """Пересобрать ШАБЛОН check.db из config/check.sql + сид, затем
     опционально накатить дамп конфига. Проектные БД не трогаются."""
+
     tpl = ProjectPaths.global_initdb_path
     if tpl.is_file():
         bkp = ProjectPaths.backup_path_for(tpl)
@@ -286,16 +283,14 @@ def recreatedb(config_file: str = "") -> None:
             p = tpl.with_name(tpl.name + suffix)
             if p.exists():
                 p.unlink()
-    with db.use_db(tpl):
-        db.seed_defaults()
+    load_db(tpl)
     print(f"[proj] template rebuilt: {tpl.name} "
           f"(schema v{db.SCHEMA_VERSION})", file=sys.stderr)
     if config_file:
         p = Path(config_file).resolve()
         if not p.is_file():
             sys.exit(f"ERROR: config dump not found: {p}")
-        with db.use_db(tpl):
-            db.restore_config_sql(p.read_text(encoding="utf-8"))
+        db.restore_config_sql(p.read_text(encoding="utf-8"))
         print(f"[proj] config applied: {p.name}", file=sys.stderr)
 
 
