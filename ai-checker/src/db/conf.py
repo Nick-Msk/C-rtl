@@ -57,28 +57,6 @@ STATUS_SUPPRESSED = "suppressed"
 STATUS_MERGED = "merged"
 STATUS_LLM_ERROR = "llm-error"
 
-# ─── Data transfer rules ─────────────────────────────────────────────
-DATA_TRANSFER: list[tuple[str, str, str, str, str]] = [
-    ("statuses", "terminal,resolved", "name",
-     "status policy: terminal/resolved flags are local decisions", "oneway"),
-    ("trackers", "enabled", "tracker",
-     "which tracker backend is active", "oneway"),
-    ("tracker_params", "value", "tracker,param",
-     "tracker credentials and endpoint settings", "oneway"),
-    ("tracker_labels", "color", "tracker,label_name",
-     "label colors may be customized per install", "oneway"),
-    ("transition_status", "allowed", "status,actor,new_status",
-     "workflow transitions enabled/disabled", "oneway"),
-    ("data_transfer", "value,descr,direction,dt", "tname,colname",
-     "data transfer policy rules", "oneway"),
-    ("ast_strategies", "descr", "name",
-     "AST review strategy dictionary", "oneway"),
-    ("ast_strategy_params", "descr", "name",
-     "AST strategy parameter dictionary", "oneway"),
-    ("ast_strategy_values", "value", "strategyname,paramname",
-     "per-strategy review policy: kinds, limits, packing", "oneway"),
-]
-
 # ─── Project structure ───────────────────────────────────────────────
 FILE_TYPE_MAP: dict[str, str] = {
     ".c": "source", ".cpp": "source", ".cc": "source", ".cxx": "source",

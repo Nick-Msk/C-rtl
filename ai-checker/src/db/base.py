@@ -884,16 +884,6 @@ def clear_proposal(report_path: Path | str, finding,
                 (seq, rel, chunk_id, local_id))
         return cur.rowcount
 
-def _seed_data_transfer(con: sqlite3.Connection) -> None:
-    """Insert rules only if the row is missing: DB edits must survive reseeding."""
-    now = _now_iso()
-    for tname, colname, value, descr, direction in DATA_TRANSFER:
-        con.execute(
-            "INSERT OR IGNORE INTO data_transfer "
-            "(tname, colname, value, descr, direction, dt) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (tname, colname, value, descr, direction, now))
-
 def _seed_statuses(con: sqlite3.Connection) -> None:
     """Ensure all known statuses exist; refresh descr, preserve terminal.
 
@@ -986,7 +976,6 @@ def seed_defaults() -> None:
 def _seed_all(con: sqlite3.Connection) -> None:
     _seed_statuses(con)
     _seed_engines(con)
-    _seed_data_transfer(con)
     _seed_projmodules_default(con)
     _seed_projfiletypes(con)
     _seed_projdefexclude(con)
