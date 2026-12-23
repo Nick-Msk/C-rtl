@@ -35,25 +35,25 @@ class Seed:
 
 def seed_registry() -> list[Seed]:
     return [
-        Seed("statuses",           statuses.seed,            CODE),
-        Seed("actors",             actors.seed,              CODE),
-        Seed("transition_status",  transition_status.seed,   CODE),
-        Seed("appmodules",         appmodules.seed,          DB),
-        Seed("params",             params.seed,              CODE),
-        Seed("tracker_mapping",    trackers.mapping_seed,    DB),
-        Seed("trackers",           trackers.seed,            CODE),
-        Seed("tracker_params",     trackers.params_seed,     CODE),
-        Seed("tracker_labels",     trackers.labels_seed,     CODE),
-        Seed("tracker_milestones", trackers.milestones_seed, CODE),
-        Seed("prompt_levels",      prompts.levels_seed,      CODE),
-        Seed("prompt_files",       prompts.files_seed,       CODE),
-        Seed("data_transfer",      data_transfer.seed,       DB),
-        Seed("projfiletypes",      projfiletypes.seed,       CODE),
+        Seed("statuses",            statuses.seed,            CODE),
+        Seed("actors",              actors.seed,              CODE),
+        Seed("transition_status",   transition_status.seed,   CODE),
+        Seed("appmodules",          appmodules.seed,          DB),
+        Seed("params",              params.seed,              CODE),
+        Seed("tracker_mapping",     trackers.mapping_seed,    DB),
+        Seed("trackers",            trackers.seed,            CODE),
+        Seed("tracker_params",      trackers.params_seed,     CODE),
+        Seed("tracker_labels",      trackers.labels_seed,     CODE),
+        Seed("tracker_milestones",  trackers.milestones_seed, CODE),
+        Seed("prompt_levels",       prompts.levels_seed,      CODE),
+        Seed("prompt_files",        prompts.files_seed,       CODE),
+        Seed("data_transfer",       data_transfer.seed,       DB),
+        Seed("projfiletypes",       projfiletypes.seed,       CODE),
         # когда будут:
-        Seed("projdefexclude", projdefexclude.seed, EMPTY),
+        Seed("projdefexclude",      projdefexclude.seed,      EMPTY),
         Seed("projmodules_default", projmodules.default_seed, DB),
-        Seed("strategy_defaults", strategies.defaults_seed, DB),
-        Seed("engines", engines.seed, CODE),
+        Seed("strategy_defaults",   strategies.defaults_seed, DB),
+        Seed("engines",             engines.seed,             CODE),
     ]
 
 

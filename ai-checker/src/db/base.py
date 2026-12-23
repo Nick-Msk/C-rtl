@@ -37,7 +37,6 @@ from .conf import (
     _IDENT_RE,
     _RESOLVED_SQL,
     _TOKENS_AGG,
-    PROJ_DEF_EXCLUDE,
     SCHEMA_VERSION,
     STATUS_ADDED,
     STATUS_ANALYZE,
@@ -973,7 +972,6 @@ def _seed_all(con: sqlite3.Connection) -> None:
     _seed_statuses(con)
     _seed_engines(con)
     _seed_projmodules_default(con)
-    _seed_projdefexclude(con)
     _seed_strategy_defaults(con)
     _seed_check_categories(con)
     _seed_engine_caches(con)
@@ -2047,20 +2045,6 @@ def file_type_by_name() -> dict[str, str]:
     return {k: v for k, v in _file_type_tokens().items()
             if not k.startswith(".")}
 
-
-def _seed_projdefexclude(con: sqlite3.Connection) -> None:
-    """Defaults go into an EMPTY table only: seed_defaults() runs on
-    every invocation, insert-if-missing would resurrect a row the
-    user deleted one second later. descr of known names refreshed."""
-    now = _now_iso()
-    if con.execute("SELECT COUNT(*) FROM projdefexclude").fetchone()[0] == 0:
-        for name, isfile, descr in PROJ_DEF_EXCLUDE:
-            con.execute(
-                "INSERT INTO projdefexclude (name, isfile, descr, dt) "
-                "VALUES (?, ?, ?, ?)", (name, isfile, descr, now))
-    for name, _isfile, descr in PROJ_DEF_EXCLUDE:
-        con.execute("UPDATE projdefexclude SET descr = ? WHERE name = ?",
-                    (descr, name))
 
 def proj_excludes() -> tuple[set[str], set[str]]:
     """(dir_components, file_names) excluded from scanning, per current DB."""

@@ -57,31 +57,6 @@ STATUS_SUPPRESSED = "suppressed"
 STATUS_MERGED = "merged"
 STATUS_LLM_ERROR = "llm-error"
 
-PROJ_DEF_EXCLUDE: list[tuple[str, int, str]] = [
-    ("build", 0, "build artifacts"),
-    ("bkp", 0, "backups"),
-    ("docs", 0, "documentation"),
-    ("scripts", 0, "helper scripts"),
-    ("ai-checker", 0, "the tool itself"),
-    ("skeleton", 0, "project templates"),
-    (".git", 0, "git internals"),
-    (".github", 0, "CI config"),
-    (".vscode", 0, "editor config"),
-    ("__pycache__", 0, "python bytecode"),
-    ("node_modules", 0, "npm deps"),
-    ("venv", 0, "python venv"),
-    (".venv", 0, "python venv"),
-    ("Makefile", 1, "root build file"),
-    ("Makefile.common", 1, "shared build file"),
-    ("Doxyfile", 1, "doxygen config"),
-    ("Dockerfile.dev", 1, "dev image"),
-    ("README.md", 1, "documentation"),
-    ("CHANGELOG.md", 1, "documentation"),
-    ("DISCLAIMER.md", 1, "documentation"),
-    ("LICENSE", 1, "legal"),
-    (".gitignore", 1, "git config"),
-]
-
 # ─── Test cases ──────────────────────────────────────────────────────
 TESTCASES_META: dict[int, tuple[str, str, str, int]] = {
     1: ("simulation", "testprj1",
