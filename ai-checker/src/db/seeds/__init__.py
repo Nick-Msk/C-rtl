@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from . import (
     actors,
     appmodules,
+    check_categories,
     data_transfer,
     engines,
     params,
@@ -55,6 +56,8 @@ def seed_registry() -> list[Seed]:
         Seed("projmodules_default", projmodules.default_seed, DB),
         Seed("strategy_defaults",   strategies.defaults_seed, DB),
         Seed("engines",             engines.seed,             CODE),
+        Seed("check_categories",    check_categories.seed,       DB),
+        Seed("check_engine_caches", check_categories.caches_seed, DB),
         # тестовый каталог: cases/replies ДО expected (он читает их из БД)
         Seed("testcases",           tests.cases_seed,         CODE),
         Seed("testreplies",         tests.replies_seed,       CODE),

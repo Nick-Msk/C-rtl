@@ -42,7 +42,6 @@ from .conf import (
     STATUS_FAILED,
     STATUS_FIXED,
     STATUS_MERGED,
-    STATUS_PROPOSALS,
     STATUS_PROPOSED,
     STATUS_STALE,
     STATUS_SUPPRESSED,
@@ -854,23 +853,6 @@ def clear_proposal(report_path: Path | str, finding,
                 (seq, rel, chunk_id, local_id))
         return cur.rowcount
 
-def _seed_statuses(con: sqlite3.Connection) -> None:
-    """Ensure all known statuses exist; refresh descr, preserve terminal.
-
-    descr comes from code (docs must follow the code, e.g. after a
-    translation change). terminal is local policy — a user may flip
-    'failed' to 0 to allow retries, and seeding must not undo that.
-    """
-    for name, (descr, terminal, resolved) in STATUSES_META.items():
-        con.execute(
-            "INSERT INTO statuses (name, descr, terminal) "
-            "VALUES (?, ?, ?) "
-            "ON CONFLICT(name) DO UPDATE SET descr = excluded.descr",
-            (name, descr, int(terminal)))
-    for st, text in STATUS_PROPOSALS.items():
-        con.execute("UPDATE statuses SET proposals = ? WHERE name = ?",
-                            (text, st))
-
 
 def prompt_filename(ptype: str, lang: str) -> str:
     with connect() as con:
@@ -915,41 +897,6 @@ def load_prompt(ptype: str, lang: str, engine: str | None = None,
         text = text.replace("{" + key + "}", val)
     
     return text
-
-
-def seed_defaults() -> None:
-    """Public entry point: ensure all known params exist.
-
-    Best-effort: a failure here must not abort a run — callers always
-    have their in-code defaults as a fallback. We log once, so a
-    persistent problem (corrupt DB, read-only mount) is visible.
-    """
-    try:
-        with connect() as con:
-            _seed_all(con)
-    except Exception as exc:  # noqa: BLE001
-        print(f"[ai-checker] warn: seed_defaults failed: {exc}",
-              file=sys.stderr)
-        
-    # Validate params AFTER seeding (otherwise validate_params may
-    # read an empty table on first run)
-    errors, critical = validate_params()
-    if critical:
-        for e in critical:
-            print(f"[ai-checker] ERROR: {e}", file=sys.stderr)
-        sys.exit("Parameter validation failed")
-    if errors:
-        for e in errors:
-            print(f"[ai-checker] warn: {e}", file=sys.stderr)
-
-
-def _seed_all(con: sqlite3.Connection) -> None:
-    _seed_statuses(con)
-    _seed_engines(con)
-    _seed_projmodules_default(con)
-    _seed_strategy_defaults(con)
-    _seed_check_categories(con)
-    _seed_engine_caches(con)
 
 
 def all_statuses() -> list[dict]:
@@ -1733,17 +1680,7 @@ def mark_remote_reopened(issue_id: int, backend: str) -> None:
         con.execute("UPDATE issue_remote SET closed = 0 "
                     "WHERE issue_id = ? AND backend = ?",
                     (issue_id, backend))
-        
 
-def _seed_engines(con) -> None:
-    import engines
-    for name in engines.available():
-        meta = getattr(engines.load(name), "META", {})
-        con.execute(
-            "INSERT INTO engines (type, descr, enabled, dt) VALUES (?,?,1,?) "
-            "ON CONFLICT(type) DO UPDATE SET descr = excluded.descr",
-            (name, meta.get("descr", ""), _now_iso()))
-        
 
 def schema_drift() -> list[str]:
     """Column-set diff between MAIN db and a fresh check.sql db.
@@ -1766,18 +1703,6 @@ def schema_drift() -> list[str]:
         return out
     finally:
         fresh.close()
-
-
-def _seed_projmodules_default(con: sqlite3.Connection) -> None:
-    """Seed the default '.' module for every attached project."""
-    projects = [r["name"] for r in con.execute("SELECT name FROM projpaths")]
-    for projname in projects:
-        con.execute(
-            "INSERT OR IGNORE INTO projmodules "
-            "(projname, name, relativepath, descr, del, excl, dt) "
-            "VALUES (?, ?, ?, 'all proj defaulted', 0, 0, ?)",
-            (projname, ProjectPaths.MODULE_ROOT, ProjectPaths.MODULE_ROOT, _now_iso()))
-        _seed_projcategories_con(con, projname, ProjectPaths.MODULE_ROOT)
 
 
 def _file_type_tokens() -> dict[str, str]:
@@ -2189,52 +2114,7 @@ def _seed_strategy_defaults(con: sqlite3.Connection) -> None:
         con.execute("INSERT OR IGNORE INTO ast_strategy_values "
                     "(strategyname, paramname, value) VALUES ('standard', ?, ?)",
                     (param, val))
-
-
-def _seed_check_categories(con: sqlite3.Connection) -> None:
-    """Базовые категории анализа для chunk/ast движков."""
-    now = _now_iso()
-    categories = [
-        # chunk engine
-        ('logic-bugs',      'chunk', 'ru', 1, 'Ошибки логики и потенциальные баги'),
-        ('ub-memory',       'chunk', 'ru', 1, 'UB, утечки памяти, double-free, неинициализированные данные'),
-        ('error-handling',  'chunk', 'ru', 1, 'Обработка ошибок и граничные случаи'),
-        ('thread-safety',   'chunk', 'ru', 1, 'Нарушения thread-safety, если применимо'),
-        ('api-design',      'chunk', 'ru', 1, 'Недоработки API, неудобные интерфейсы'),
-        ('portability',     'chunk', 'ru', 1, 'Переносимость (Linux/macOS x86/macOS Arm)'),
-        ('style',           'chunk', 'ru', 1, 'Несоответствия стилю (если видно)'),
-        ('docs-tests',      'chunk', 'ru', 1, 'Пробелы в тестах/документации'),
-        # ast_libclang engine
-        ('logic-bugs',      'ast',   'ru', 1, 'Ошибки логики и потенциальные баги'),
-        ('ub-memory',       'ast',   'ru', 1, 'UB, утечки памяти, double-free'),
-        ('error-handling',  'ast',   'ru', 1, 'Обработка ошибок и граничные случаи'),
-        ('thread-safety',   'chunk', 'ru', 1, 'Нарушения thread-safety, если применимо'),
-        ('api-design',      'chunk', 'ru', 1, 'Недоработки API, неудобные интерфейсы'),
-        ('portability',     'chunk', 'ru', 1, 'Переносимость (Linux/macOS x86/macOS Arm)'),
-        ('style',           'chunk', 'ru', 1, 'Несоответствия стилю (если видно)'),
-        ('docs-tests',      'chunk', 'ru', 1, 'Пробелы в тестах/документации'),
-    ]
-    for name, eng, lang, en, descr in categories:
-        con.execute(
-            "INSERT OR IGNORE INTO check_categories "
-            "(name, enginetype, lang, enabled, descr, dt) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (name, eng, lang, en, descr, now))
-
-def _seed_engine_caches(con: sqlite3.Connection) -> None:
-    """Паттерны кэш-файлов для каждого движка."""
-    caches = [
-        ('chunk', 'ru', '_types.h', 'type definitions and constructor macros'),
-        ('chunk', 'ru', '_machine.json', 'tool-generated state machine cache'),
-        ('ast', 'ru', '_types.h', 'type definitions (NOT generated by AST engine)'),
-        ('ast', 'ru', '_machine.json', 'state machine cache (NOT generated by AST engine)'),
-    ]
-    for eng, lang, pattern, descr in caches:
-        con.execute(
-            "INSERT OR IGNORE INTO check_engine_caches "
-            "(enginetype, lang, pattern, descr) VALUES (?, ?, ?, ?)",
-            (eng, lang, pattern, descr))
-
+        
 
 def get_check_categories(engine: str, lang: str, 
                          projname: str, module: str) -> list[dict]:
@@ -2267,32 +2147,10 @@ def get_engine_cache_hint(engine: str, lang: str) -> str:
             lines.append(f"- `{r['pattern']}` — {r['descr']}")
         return "\n".join(lines)
 
-
-def _seed_projcategories_con(con, projname: str, module: str) -> int:
-    """Слепок check_categories в проектные переопределения.
-    INSERT OR IGNORE: уже существующие строки — выбор проекта."""
-
-    now = _now_iso()
-    try:
-        cats = con.execute(
-            "SELECT id, descr, enabled FROM check_categories").fetchall()
-    except sqlite3.OperationalError:
-        return 0  # таблица ещё не добавлена в схему
-    
-    added = 0
-    for c in cats:
-        cur = con.execute(
-            "INSERT OR IGNORE INTO check_projcategories "
-            "(projname, module, categoryid, enabled, descr, dt) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (projname, module, c["id"], c["enabled"], c["descr"], now))
-        added += cur.rowcount
-    return added
-
 def seed_projcategories(projname: str, module: str) -> int:
+    from .seeds.check_categories import projcategories_con
     with connect() as con:
-        return _seed_projcategories_con(con, projname, module)
-
+        return projcategories_con(con, projname, module)
 
 def latest_run_info(module: str) -> tuple[int | None, str | None]:
     """Return (runid, timestamp) for the latest report of a module.
