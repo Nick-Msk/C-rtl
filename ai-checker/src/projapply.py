@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 import db
-import db_propagation
+import db.propagation
 from common import AI_ROOT, rel_display
 
 RUNS = AI_ROOT / "runsdata"

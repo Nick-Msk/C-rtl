@@ -57,46 +57,6 @@ STATUS_SUPPRESSED = "suppressed"
 STATUS_MERGED = "merged"
 STATUS_LLM_ERROR = "llm-error"
 
-# ─── Test cases ──────────────────────────────────────────────────────
-TESTCASES_META: dict[int, tuple[str, str, str, int]] = {
-    1: ("simulation", "testprj1",
-        "happy path: adopt -> classify -> commit -> merge", 1),
-    2: ("refusal", "testprj2",
-        "classifier refuses: no-action closes ticket, needs-review stays open", 0),
-}
-
-TESTREPLIES_META = {
-    1: ("simulation", 1, "ai-check-{name}", "review + autoupload tickets"),
-    2: ("simulation", 2, "ai-fix-{name}", "classify"),
-    3: ("simulation", 3, "ai-fix-commit-{name}", "commit cached proposals"),
-    4: ("simulation", 4, "ai-merge-{name}", "merge into sandbox master"),
-    5: ("refusal", 1, "ai-check-{name}", "review + autoupload tickets"),
-    6: ("refusal", 2, "ai-fix-{name}", "classify refuses both findings"),
-}
-
-TEST_EXPECTED = [
-    (1, 1, 1, "remote count = 3", "check autoupload created live tickets"),
-    (1, 1, 2, "status 1/1 = added", "ingested, not triaged"),
-    (1, 2, 1, "status 1/1 = proposed-to-fix", "local proposal cached"),
-    (1, 2, 2, "status 1/2 = analyze-by-dev", "non-local verdict"),
-    (1, 2, 3, "status 1/1001 = no-action", "not-a-defect verdict"),
-    (1, 2, 4, "calls classify = 3", "one stub call per finding"),
-    (1, 3, 1, "status 1/1 = fixed", "commit landed"),
-    (1, 3, 2, "branch ai-checker-{name}-* count = 1", "one fix branch"),
-    (1, 4, 1, "status 1/1 = merged", "merge recorded"),
-    (1, 4, 2, "master contains Check fopen result in parse_int", "subject on master"),
-    (1, 4, 3, "branch ai-checker-{name}-* count = 0", "branch deleted"),
-    (1, 4, 4, "file {name}/src/main.c contains if (!f)", "patch in tree"),
-    (1, 4, 5, "remote status 1/1 = closed", "merged ticket closed"),
-    (2, 5, 1, "remote count = 2", "check autoupload created live tickets"),
-    (2, 5, 2, "status 1/1 = added", "ingested, not triaged"),
-    (2, 5, 3, "status 1/2 = added", "ingested, not triaged"),
-    (2, 6, 1, "status 1/1 = no-action", "not-a-defect verdict"),
-    (2, 6, 2, "status 1/2 = analyze-by-dev", "non-local verdict"),
-    (2, 6, 3, "remote status 1/1 = closed", "no-action decision closes ticket"),
-    (2, 6, 4, "remote status 1/2 = open", "needs-review keeps ticket open"),
-    (2, 6, 5, "calls classify = 2", "one stub call per finding"),
-]
 
 # ─── Actors ────────────────────────────────────────────────────────
 ACT_CLASSIFY = "classify"

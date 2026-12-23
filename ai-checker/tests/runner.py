@@ -21,19 +21,22 @@ import subprocess
 import sys
 from pathlib import Path
 
-import db
-import db_testparams
-import llm_stub
-
 TOOL = Path(__file__).resolve().parent.parent
 TESTS = TOOL / "tests"
 sys.path.insert(0, str(TOOL / "src"))
-db.DB_PATH = db.main_db_path()  # not sure
 
-TESTDB = db.test_db_path()
+import llm_stub  # noqa: E402  tests/, sys.path[0]
+from db import base as db  # noqa: E402  main_db_path/get_param/schema_drift/point_at_main
+from db import (
+    testbase,  # noqa: E402  всё test_* + ensure/use_test_db
+    testparams,  # noqa: E402  OVERRIDES (бывш. db_testparams)
+)
+
+db.point_at_main()               # runner читает MAIN; TEST — через use_test_db()
+TESTDB = testbase.test_db_path()
 
 def _p(name: str) -> Path:
-    return db.test_path(name)
+    return testbase.test_path(name)
 
 REPO, OUT, MERGE = _p("repo"), _p("out"), _p("mergearea")
 PROD = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"],
@@ -45,7 +48,7 @@ def _bootstrap_params(stub_url: str | None = None) -> None:
     """runner IS the bootstrap: MAIN test.* -> TEST db ordinary params.
     Same map at init (no stub yet) and per case (stub url substituted)."""
     real = str(db.get_param("track", "gitea_repo", ""))
-    for (mod, name), (src, literal) in db_testparams.OVERRIDES.items():
+    for (mod, name), (src, literal) in testbase.testparams.OVERRIDES.items():
         if (mod, name) == ("llm", "url"):
             if stub_url is None:
                 continue
@@ -56,8 +59,8 @@ def _bootstrap_params(stub_url: str | None = None) -> None:
             raise AssertionError(
                 f"test.track_repo={val!r} must differ from "
                 f"track.gitea_repo={real!r}")
-        db.test_set_param(mod, name, val)
-    db.test_sync_tracker_enabled()
+        testbase.test_set_param(mod, name, val)
+    testbase.test_sync_tracker_enabled()
 
 def _git(cwd: Path, *args: str) -> str:
     r = subprocess.run(["git", *args], check=False, cwd=cwd,
@@ -76,7 +79,7 @@ def _fingerprint() -> str:
 
 
 def _copy_project(src: Path, dst: Path) -> None:
-    fixtures = db.test_fixture_files()
+    fixtures = testbase.test_fixture_files()
     stray = [n for n in fixtures if (src / n).exists()]
     if stray:
         raise AssertionError(
@@ -107,7 +110,7 @@ def _install_projects() -> list[str]:
     if not names:
         raise AssertionError(f"init: no projects in {src}")
     REPO.mkdir(parents=True)
-    fixtures = db.test_fixture_files()
+    fixtures = testbase.test_fixture_files()
     for n in names:
         _copy_project(src / n, REPO / n)
         for f in fixtures:
@@ -134,7 +137,7 @@ def _git_baseline(names: list[str]) -> None:
 
 
 def _seed_sandbox_db() -> None:
-    db.ensure_test_db()
+    testbase.ensure_test_db()
     drift = db.schema_drift()
     if drift:
         raise AssertionError("schema drift (check.sql vs MAIN):\n  "
@@ -145,7 +148,7 @@ def _seed_sandbox_db() -> None:
 def _baseline_files() -> list[str]:
     """Prove the invariant on the real git index, not on the copy plan."""
     tracked = _git(REPO, "ls-files").splitlines()
-    stray = [t for t in tracked if Path(t).name in db.test_fixture_files()]
+    stray = [t for t in tracked if Path(t).name in testbase.test_fixture_files()]
     if stray:
         raise AssertionError(f"init: fixtures committed into sandbox: {stray}")
     return tracked
@@ -176,7 +179,7 @@ def _reset_case(name: str) -> None:
     _git(REPO, "worktree", "prune")
     shutil.rmtree(MERGE, ignore_errors=True)
     shutil.rmtree(OUT / name, ignore_errors=True)
-    db.test_clear_project(name)
+    testbase.test_clear_project(name)
 
 
 def _eval(expr: str, name: str, journal: Path) -> tuple[bool, str]:
@@ -184,7 +187,7 @@ def _eval(expr: str, name: str, journal: Path) -> tuple[bool, str]:
     parts = expr.split()
     if parts[0] == "status":
         c, l = (int(x) for x in parts[1].split("/"))
-        got = db.test_issue_status(name, c, l)
+        got = testbase.test_issue_status(name, c, l)
         return got == parts[3], f"got {got}"
     if parts[0] == "calls":
         entries = ([json.loads(ln) for ln in
@@ -198,10 +201,10 @@ def _eval(expr: str, name: str, journal: Path) -> tuple[bool, str]:
         return len(names) == int(parts[4]), f"got {names}"
     if parts[0] == "remote":
         if parts[1] == "count":
-            n = db.test_remote_count(name)
+            n = testbase.test_remote_count(name)
             return n == int(parts[3]), f"got {n}"
         c, l = (int(x) for x in parts[2].split("/"))
-        got = db.test_remote_status(name, c, l)
+        got = testbase.test_remote_status(name, c, l)
         return got == parts[4], f"got {got}"
     if parts[0] == "master":
         log = _git(REPO, "log", "--format=%B", "master")
@@ -233,7 +236,7 @@ def exec_step(row: dict, reply: dict, name: str, journal: Path,
                                  "KEPT", "SKIP", "retry", "[tracker]")):
                     print(f"[selftest]   {s}")
                     
-    for e in db.test_expectations(row["id"], reply["replyid"]):
+    for e in testbase.test_expectations(row["id"], reply["replyid"]):
         ok, detail = _eval(e["expected_result"], name, journal)
         if not ok:
             raise AssertionError(
@@ -245,7 +248,7 @@ def exec_step(row: dict, reply: dict, name: str, journal: Path,
 
 def _verdict(row: dict, name: str) -> None:
     """Coarse end-of-chain gate; the details live in testexpected."""
-    statuses = db.test_project_statuses(name)
+    statuses = testbase.test_project_statuses(name)
     if row["positive"]:
         assert "merged" in statuses, f"positive case not merged: {statuses}"
     else:
@@ -265,13 +268,13 @@ def run_case(row: dict) -> None:
 
     srv, url = llm_stub.serve(_p("fixtures"), 
                               journal,
-                              {"report": db.test_fixture("report"),
-                               "classifier": db.test_fixture("classifier")},
+                              {"report": testbase.test_fixture("report"),
+                               "classifier": testbase.test_fixture("classifier")},
                                project=name)
     try:
         _bootstrap_params(url)
         env = _child_env()
-        for reply in db.test_replies(row["category"]):
+        for reply in testbase.test_replies(row["category"]):
             exec_step(row, reply, name, journal, env)
         _verdict(row, name)
     finally:
@@ -286,7 +289,7 @@ def run_case(row: dict) -> None:
 
 def _reset_tracker() -> None:
     import tracker_common
-    with db.use_test_db():
+    with testbase.use_test_db(): # not sure
         dest = (f"{db.get_param('track', 'gitea_owner', '')}/"
                 f"{db.get_param('track', 'gitea_repo', '')}")
         if not tracker_common.reset_tracker_repo(dest):
@@ -316,7 +319,7 @@ def main() -> int:
     if not REPO.is_dir() or not TESTDB.is_file():
         print("[selftest] sandbox missing -> init")
         init()
-    cases = db.test_cases()
+    cases = testbase.test_cases()
     if args:
         cases = [c for c in cases if c["name"] in args or str(c["id"]) in args]
     failed = []

@@ -6,7 +6,7 @@ import json
 import sys
 
 import db
-import db_conf
+import db.conf
 import gitutil
 import tracker_common
 from common import OUT_ROOT, ROOT, display_label, rel_display

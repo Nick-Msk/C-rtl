@@ -2045,12 +2045,20 @@ def use_db(path: Path):
         DB_PATH = old
 
 
+def point_at_main() -> Path:
+    """Runner-side: читать MAIN (инфраструктурные test.*/track.*);
+    на TEST переключаемся через testbase.use_test_db()."""
+    global DB_PATH
+    DB_PATH = main_db_path()
+    return DB_PATH
+
+
 def point_at_lock() -> Path:
     """Re-resolve DB_PATH from TESTING/lock. CLI tools call it after
     changing lock files; import does it once."""
     
     global DB_PATH
-    DB_PATH = _test_db_path() if TESTING else _current_project_db()
+    DB_PATH = test_db_path() if TESTING else _current_project_db()
     return DB_PATH
 
 

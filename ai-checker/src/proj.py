@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 import db
-import db_propagation
+import db.propagation
 import gitutil
 from common import brief_list
 from paths import ProjectPaths
