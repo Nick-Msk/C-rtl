@@ -1,15 +1,8 @@
 """Public db layer. `import db` must keep working."""
-from . import conf as db_conf
-from . import propagation as db_propagation
-from . import testparams as db_testparams
-from . import transition_state_machine as db_status
-from . import validate as db_validate
+from . import bootstrap as bootstrap
+from . import conf as conf
+from . import propagation as propagation
+from . import testparams as testparams
+from . import transition_state_machine as transition_state_machine
+from . import validate as validate
 from .base import *
-from .base import (
-    DB_PATH,
-    connect,
-    get_param,
-    load_prompt,
-    set_param,
-)
-

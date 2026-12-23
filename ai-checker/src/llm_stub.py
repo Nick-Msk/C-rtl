@@ -14,9 +14,9 @@ from typing import ClassVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from common import parse_findings  # noqa: E402sx
-from db import base as db  # noqa: E402  param(): llm.*
-from db import testbase  # noqa: E402  test_param(): test.stub_*
+from common import parse_findings
+from db import base as db
+from db import testbase
 
 
 class _Handler(BaseHTTPRequestHandler):

@@ -129,6 +129,10 @@ class DbBase:
 
 _current: DbBase | None = None
 
+@contextmanager
+def connect():
+    with current().getconn() as con:
+        yield con
 
 def set_current(db: DbBase) -> None:
     global _current
@@ -399,40 +403,6 @@ def _rel(path: Path | str) -> str:
         return str(p.resolve().relative_to(OUT_ROOT))
     except ValueError:
         return str(p)
-
-
-_seeded: set[str] = set()      # DB_PATH, для которых сиды применены
-
-
-@contextmanager
-def connect():
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(DB_PATH)
-    con.execute("PRAGMA foreign_keys = ON")
-    con.execute("PRAGMA journal_mode = WAL")
-    con.row_factory = sqlite3.Row
-    try:
-        v = con.execute("PRAGMA user_version").fetchone()[0]
-        if v == 0:
-            con.executescript(_schema_sql())
-            con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        elif v != SCHEMA_VERSION:
-            raise RuntimeError(
-                f"check.db schema v{v}, expected v{SCHEMA_VERSION}; "
-                f"delete {DB_PATH} to recreate (data will be lost)")
-        # Сиды — один раз за процесс. Помечаем ДО вызова, чтобы
-        # вложенные connect() (из get_param в сидах) не рекурсились.
-        key = str(DB_PATH)
-        if key not in _seeded:
-            _seeded.add(key)
-            seeds.run_all(con)
-        yield con
-        con.commit()
-    except Exception:
-        con.rollback()
-        raise
-    finally:
-        con.close()
 
 
 def seed_defaults() -> None:
