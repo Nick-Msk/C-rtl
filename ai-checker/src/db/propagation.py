@@ -16,7 +16,6 @@ from pathlib import Path
 from db.seeds.params import PARAMS
 
 from . import base as db
-from . import conf as db_conf
 
 # Fallback rules, used only while a source db has no data_transfer table.
 # Once every db carries data_transfer, this constant is dead weight.
