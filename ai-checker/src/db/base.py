@@ -50,9 +50,6 @@ from .conf import (
     STATUSES,
     STATUSES_META,
     TABLE_LOCAL_BASE,
-    TEST_EXPECTED,
-    TESTCASES_META,
-    TESTREPLIES_META,
 )
 from .validate import validate_params
 
@@ -1758,21 +1755,7 @@ def mark_remote_reopened(issue_id: int, backend: str) -> None:
         con.execute("UPDATE issue_remote SET closed = 0 "
                     "WHERE issue_id = ? AND backend = ?",
                     (issue_id, backend))
-
-
-# id -> (category, name, descr, positive).
-# structure code-owned (must match tests/projects, tests/fixtures and a
-# reply chain); descr code-owned; assertions live in testexpected (DB-owned).
-def _seed_testcases(con: sqlite3.Connection) -> None:
-    now = _now_iso()
-    for cid, (cat, name, descr, positive) in TESTCASES_META.items():
-        con.execute(
-            "INSERT INTO testcases (id, category, name, descr, positive, dt) "
-            "VALUES (?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(id) DO UPDATE SET "
-            "  category = excluded.category, name = excluded.name, "
-            "  positive = excluded.positive, descr = excluded.descr",
-            (cid, cat, name, descr, positive, now))
+        
 
 def _seed_engines(con) -> None:
     import engines
@@ -1782,35 +1765,6 @@ def _seed_engines(con) -> None:
             "INSERT INTO engines (type, descr, enabled, dt) VALUES (?,?,1,?) "
             "ON CONFLICT(type) DO UPDATE SET descr = excluded.descr",
             (name, meta.get("descr", ""), _now_iso()))
-
-
-# replyid -> (category, seq, target, descr). structure code-owned.
-def _seed_testreplies(con: sqlite3.Connection) -> None:
-    for rid, (cat, seq, target, descr) in TESTREPLIES_META.items():
-        con.execute(
-            "INSERT INTO testreplies (replyid, category, seq, target, descr) "
-            "VALUES (?, ?, ?, ?, ?) "
-            "ON CONFLICT(replyid) DO UPDATE SET "
-            "  category = excluded.category, seq = excluded.seq, "
-            "  target = excluded.target, descr = excluded.descr",
-            (rid, cat, seq, target, descr))
-
-
-def _seed_testexpected(con: sqlite3.Connection) -> None:
-    case_cat = {r["id"]: r["category"] for r in
-                con.execute("SELECT id, category FROM testcases")}
-    reply_cat = {r["replyid"]: r["category"] for r in
-                 con.execute("SELECT replyid, category FROM testreplies")}
-    for cid, rid, seq, expr, descr in TEST_EXPECTED:
-        if case_cat.get(cid) != reply_cat.get(rid):
-            raise ValueError(
-                f"testexpected({cid},{rid},{seq}): reply category "
-                f"{reply_cat.get(rid)!r} != case category {case_cat.get(cid)!r}")
-        con.execute(
-            "INSERT INTO testexpected (id, replyid, seq, expected_result, descr) "
-            "VALUES (?, ?, ?, ?, ?) "
-            "ON CONFLICT(id, replyid, seq) DO UPDATE SET descr = excluded.descr",
-            (cid, rid, seq, expr, descr))
 
 
 def ensure_test_db() -> Path:

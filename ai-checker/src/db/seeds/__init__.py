@@ -19,6 +19,7 @@ from . import (
     prompts,
     statuses,
     strategies,
+    tests,
     trackers,
     transition_status,
 )
@@ -54,6 +55,10 @@ def seed_registry() -> list[Seed]:
         Seed("projmodules_default", projmodules.default_seed, DB),
         Seed("strategy_defaults",   strategies.defaults_seed, DB),
         Seed("engines",             engines.seed,             CODE),
+        # тестовый каталог: cases/replies ДО expected (он читает их из БД)
+        Seed("testcases",           tests.cases_seed,         CODE),
+        Seed("testreplies",         tests.replies_seed,       CODE),
+        Seed("testexpected",        tests.expected_seed,      CODE),
     ]
 
 
