@@ -1,6 +1,7 @@
 """Сид таблицы projfiletypes — справочник типов файлов проекта.
 Данные живут здесь, не в conf. Политика: code (обновляет кодовые колонки)."""
 from __future__ import annotations
+
 import sqlite3
 from datetime import datetime
 

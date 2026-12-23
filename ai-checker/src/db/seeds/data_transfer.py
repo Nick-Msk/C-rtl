@@ -6,6 +6,7 @@
 descr, — DB-owned. Правило изменено в БД — ресид его не трогает.
 Цена: правка описания в коде не долетит до существующих БД."""
 from __future__ import annotations
+
 import sqlite3
 from datetime import datetime
 

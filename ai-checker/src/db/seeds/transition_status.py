@@ -16,17 +16,7 @@ from ..conf import (
     ACT_PROPOSE,
     ACT_REJECT,
     ACT_STALE,
-    STATUS_ADDED,
-    STATUS_ANALYZE,
-    STATUS_FAILED,
-    STATUS_FIXED,
     STATUS_LLM_ERROR,
-    STATUS_MERGED,
-    STATUS_NO_ACTION,
-    STATUS_PROPOSED,
-    STATUS_REJECTED,
-    STATUS_STALE,
-    STATUS_SUPPRESSED,
 )
 
 # (source, actor, target, descr) — descr поясняет суть перехода человеку
