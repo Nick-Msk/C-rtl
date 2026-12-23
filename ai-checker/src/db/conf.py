@@ -79,28 +79,6 @@ DATA_TRANSFER: list[tuple[str, str, str, str, str]] = [
      "per-strategy review policy: kinds, limits, packing", "oneway"),
 ]
 
-# ─── Prompt levels ───────────────────────────────────────────────────
-PROMPT_LEVELS: list[tuple[str, int, str, str]] = [
-    ("ru", 1, "Критично", "critical defects: correctness, security, crashes"),
-    ("ru", 2, "Важно", "important issues: API design, thread-safety, portability"),
-    ("ru", 3, "Мелочи", "minor nits: style, typos, documentation"),
-    ("en", 1, "Critical", "critical defects: correctness, security, crashes"),
-    ("en", 2, "Important", "important issues: API design, thread-safety, portability"),
-    ("en", 3, "Minor", "minor nits: style, typos, documentation"),
-]
-
-# ─── Prompt files ────────────────────────────────────────────────────
-PROMPT_FILES_META: dict[tuple[str, str], tuple[str, str]] = {
-    ("check", "ru")             : ("prompt_check.ru", "ai-check system prompt"),
-    ("check", "en")             : ("prompt_check.en", "ai-check system prompt"),
-    ("check_suppress", "ru")    : ("prompt_check_suppress.ru", "suppression hint template"),
-    ("check_suppress", "en")    : ("prompt_check_suppress.en", "suppression hint template"),
-    ("ast",   "ru")             : ("ast/user.ru",   "ast engine: user-message wrapper"),
-    ("ast",   "en")             : ("ast/user.en",   "ast engine: user-message wrapper"),
-    ("chunk", "ru")             : ("chunk/user.ru", "chunk engine: user-message wrapper"),
-    ("chunk", "en")             : ("chunk/user.en", "chunk engine: user-message wrapper"),
-}
-
 # ─── Project structure ───────────────────────────────────────────────
 FILE_TYPE_MAP: dict[str, str] = {
     ".c": "source", ".cpp": "source", ".cc": "source", ".cxx": "source",

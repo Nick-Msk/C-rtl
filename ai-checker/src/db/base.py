@@ -37,15 +37,11 @@ from .conf import (
     _IDENT_RE,
     _RESOLVED_SQL,
     _TOKENS_AGG,
-    APPMODULES,
     DATA_TRANSFER,
-    DEFAULTS,
     FILE_TYPE_MAP,
     FILE_TYPE_NAMES,
     PROJ_DEF_EXCLUDE,
     PROJ_FILE_TYPES,
-    PROMPT_FILES_META,
-    PROMPT_LEVELS,
     SCHEMA_VERSION,
     STATUS_ADDED,
     STATUS_ANALYZE,
@@ -62,11 +58,6 @@ from .conf import (
     TEST_EXPECTED,
     TESTCASES_META,
     TESTREPLIES_META,
-    TRACKER_LABELS,
-    TRACKER_MAP,
-    TRACKER_MILESTONES,
-    TRACKER_PARAMS,
-    TRACKERS_META,
 )
 from .validate import validate_params
 
@@ -74,6 +65,26 @@ _schema_cache: str | None = None
 
 _TESTING        = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
 AST_SYSTEM_SCOPE = "*" 
+
+def _test_db_path() -> Path:
+    """test.db lives in MAIN params; raw read, connect() not usable yet."""
+    try:
+        con = sqlite3.connect(ProjectPaths.global_runs_path / "check.db")
+        row = con.execute("SELECT value FROM params "
+                          "WHERE module='test' AND name='db'").fetchone()
+        con.close()
+    except sqlite3.Error:
+        row = None
+    raw = (row[0] if row else "") or "runsdata/test_check.db"
+    p = Path(raw)
+    return p if p.is_absolute() else ProjectPaths.global_home_path.parent / p
+
+
+def test_db_path() -> Path:
+    return _test_db_path()
+
+DB_PATH = _test_db_path() if _TESTING else _current_project_db()
+
 
 _schema_cache: str | None = None
 
@@ -161,35 +172,6 @@ def main_db_path() -> Path:
     return ProjectPaths.global_runs_path / "check.db"
 
         
-def _test_db_path() -> Path:
-    """test.db lives in MAIN params; raw read, connect() not usable yet."""
-    try:
-        con = sqlite3.connect(ProjectPaths.global_runs_path / "check.db")
-        row = con.execute("SELECT value FROM params "
-                          "WHERE module='test' AND name='db'").fetchone()
-        con.close()
-    except sqlite3.Error:
-        row = None
-    raw = (row[0] if row else "") or "runsdata/test_check.db"
-    p = Path(raw)
-    return p if p.is_absolute() else ProjectPaths.global_home_path.parent / p
-
-
-def test_db_path() -> Path:
-    return _test_db_path()
-
-DB_PATH = _test_db_path() if _TESTING else _current_project_db()
-
-
-def _seed_prompt_levels(con: sqlite3.Connection) -> None:
-    for lang, level, name, descr in PROMPT_LEVELS:
-        con.execute(
-            "INSERT INTO prompt_levels (lang, level, name, descr) "
-            "VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(lang, level) DO UPDATE SET "
-            "  name = excluded.name, descr = excluded.descr",
-            (lang, level, name, descr))
-
 
 def get_prompt_levels(lang: str) -> list[str]:
     """Section names in placement order (ORDER BY level)."""
@@ -930,24 +912,6 @@ def _seed_statuses(con: sqlite3.Connection) -> None:
                             (text, st))
 
 
-def _param_str(value) -> str:
-    """Canonical storage form: booleans as '1'/'0' (never 'True'/'False'),
-    so value and default_value render identically in ai-config."""
-    if isinstance(value, bool):
-        return "1" if value else "0"
-    return str(value)
-
-
-def _seed_prompt_files(con: sqlite3.Connection) -> None:
-    for (ptype, lang), (filename, descr) in PROMPT_FILES_META.items():
-        con.execute(
-            "INSERT INTO prompt_files (type, lang, filename, descr) "
-            "VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(type, lang) DO UPDATE SET "
-            "  filename = excluded.filename, descr = excluded.descr",
-            (ptype, lang, filename, descr))
-
-
 def prompt_filename(ptype: str, lang: str) -> str:
     with connect() as con:
         row = con.execute(
@@ -1022,8 +986,6 @@ def seed_defaults() -> None:
 def _seed_all(con: sqlite3.Connection) -> None:
     _seed_statuses(con)
     _seed_engines(con)
-    _seed_prompt_levels(con)
-    _seed_prompt_files(con)
     _seed_data_transfer(con)
     _seed_projmodules_default(con)
     _seed_projfiletypes(con)
@@ -1031,8 +993,7 @@ def _seed_all(con: sqlite3.Connection) -> None:
     _seed_strategy_defaults(con)
     _seed_check_categories(con)
     _seed_engine_caches(con)
-    from . import transition_state_machine as db_status
-    db_status.seed(con)
+
 
 def all_statuses() -> list[dict]:
     """Справочник в порядке вставки — для status.py."""
