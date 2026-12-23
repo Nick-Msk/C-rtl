@@ -6,7 +6,7 @@ beyond standard library. db.py imports these and provides the logic.
 # ─── Schema ──────────────────────────────────────────────────────────
 import re
 
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 TABLE_LOCAL_BASE = 1000
 CONFIG_TABLES = ("statuses", "params", "transition_status")
 

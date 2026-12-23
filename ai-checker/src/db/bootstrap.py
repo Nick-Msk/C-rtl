@@ -18,14 +18,10 @@ from .base import DbBase, set_current
 from .validate import validate_params
 
 
-def load_db(target: str) -> DbBase:
-    """Зарядить БД: путь -> схема -> реестр сидов -> валидация -> current.
-
-    target: имя файла ('check', 'check-ngutils', 'test_check',
-    допустимо с '.db') либо явный Path для БД вне runsdata."""
+def load_db(target: str | Path) -> DbBase:
+    """Зарядить БД: путь -> схема -> реестр сидов -> валидация -> current."""
     path = _resolve(target)
     db = DbBase(path, ProjectPaths.global_schema_path.read_text(encoding="utf-8"))
-    db = DbBase(path)
 
     with db.getconn():
         pass                      # схема + seeds.run_all + commit
