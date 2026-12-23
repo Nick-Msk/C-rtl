@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from .. import conf as db_conf
 from ..conf import (
     ACT_CARRY,
     ACT_CLASSIFY,
@@ -16,7 +17,6 @@ from ..conf import (
     ACT_STALE,
     STATUS_LLM_ERROR,
 )
-from . import conf as db_conf
 
 # (source, actor, target, descr) — descr поясняет суть перехода человеку
 TRANSITIONS: list[tuple[str, str, str, str]] = [

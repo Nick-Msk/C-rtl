@@ -43,10 +43,9 @@ from .conf import (
     STATUS_PROPOSED,
     STATUS_STALE,
     STATUS_SUPPRESSED,
-    STATUSES,
-    STATUSES_META,
     TABLE_LOCAL_BASE,
 )
+from .seeds.statuses import STATUSES, STATUSES_META
 from .validate import validate_params
 
 _schema_cache: str | None = None
