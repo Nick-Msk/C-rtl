@@ -41,8 +41,8 @@ def apply_one(src: Path, target: Path) -> bool:
     db.DB_PATH = target
     print(f"\n[apply] === {rel_display(target)} ===", file=sys.stderr)
     try:
-        db_propagation.carry_ddls(src)
-        stats = db_propagation.carry_config_from(src)
+        db.propagation.carry_ddls(src)
+        stats = db.propagation.carry_config_from(src)
         if stats:
             print("[apply] config: " + ", ".join(
                 f"{k}={v}" for k, v in sorted(stats.items())), file=sys.stderr)

@@ -77,8 +77,8 @@ def init(projname: str) -> ProjectPaths:
     else:
         with db.use_db(pp.db_path):
             db.seed_defaults()
-            db_propagation.carry_ddls(tpl)
-            carried = db_propagation.carry_config_from(tpl)
+            db.propagation.carry_ddls(tpl)
+            carried = db.propagation.carry_config_from(tpl)
         print(f"[proj] {projname}: cloned {tpl.name} -> {pp.db_path.name}"
               + (f", carried {carried}" if carried else ""),
               file=sys.stderr)

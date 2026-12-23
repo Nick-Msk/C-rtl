@@ -225,7 +225,7 @@ def _unmerged_rows(module: str | None) -> list[dict]:
     is skipped. Oldest first: merge in commit order."""
 
     rows = [r for r in db.list_issues(module=module,
-                                      status=db_conf.STATUS_FIXED,
+                                      status=db.conf.STATUS_FIXED,
                                       latest_only=False)
             if not (r.get("fix_commit")
                     and gitutil.commit_exists(r["fix_commit"])
@@ -283,7 +283,7 @@ def _unmerged_split(module: str | None) -> tuple[list[dict], list[dict]]:
     'recorded' path owns them.
     """
 
-    rows = db.list_issues(module=module, status=db_conf.STATUS_FIXED,
+    rows = db.list_issues(module=module, status=db.conf.STATUS_FIXED,
                           latest_only=False)
     names = [r["fix_branch"] for r in rows if r.get("fix_branch")]
     alive = gitutil.branches_exist(names) if names else set()
