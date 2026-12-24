@@ -34,6 +34,7 @@ from .conf import (
     _IDENT_RE,
     _RESOLVED_SQL,
     _TOKENS_AGG,
+    ACT_CARRY,
     SCHEMA_VERSION,
     STATUS_ADDED,
     STATUS_ANALYZE,
@@ -1260,7 +1261,7 @@ def carry_decisions(module: str,
 
         # from . import status as db_status
         if not db_status.can_transition_con(
-                con, STATUS_ADDED, db_status.ACT_CARRY, STATUS_SUPPRESSED):
+                con, STATUS_ADDED, ACT_CARRY, STATUS_SUPPRESSED):
             return [] 
         
         fresh = con.execute(
