@@ -15,6 +15,8 @@ from pathlib import Path
 
 import db
 from common import ROOT
+from db.bootstrap import load_db
+from paths import ProjectPaths
 
 _CC_BASE = re.compile(r"(?:^|/)[\w.+-]*(?:gcc|g\+\+|clang\+\+|clang|cc|c\+\+)$")
 _TWO = {"-isystem", "-iquote", "-idirafter", "-include"}
@@ -262,6 +264,21 @@ def show_params(projname: str, module: str) -> None:
         print(f"{projname}.{module}.{k} = {v}")
 
 
+def _run(args) -> int:
+    # БД процесса: текущий проект, без него — шаблон
+    pp = ProjectPaths.current_or_none()
+    load_db(pp.db_path if pp else ProjectPaths.global_initdb_path)
+    
+    pn = args.projname or db.projpath_name_for(ROOT)
+    if args.cmd == "show":
+        show_params(pn, args.module)
+        return 0
+    if not args.cmd.strip():
+        sys.exit("ERROR: --cmd is required for init "
+                    "(e.g. AST_CMD=\"make lib-checker\")")
+    init_module(pn, args.module, args.cmd)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["init", "show"])
@@ -270,16 +287,8 @@ def main() -> int:
     ap.add_argument("--projname", default="")
     ap.add_argument("--module", default=".",
                     help="module name (default: '.')")
-    a = ap.parse_args()
-    pn = a.projname or db.projpath_name_for(ROOT)
-    if a.cmd == "show":
-        show_params(pn, a.module)
-        return 0
-    if not a.cmd.strip():
-        sys.exit("ERROR: --cmd is required for init "
-                 "(e.g. AST_CMD=\"make lib-checker\")")
-    init_module(pn, a.module, a.cmd)
-    return 0
+    
+    return _run(ap.parse_args())
 
 
 if __name__ == "__main__":
