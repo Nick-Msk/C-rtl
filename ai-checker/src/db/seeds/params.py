@@ -110,10 +110,6 @@ def seed(con: sqlite3.Connection) -> None:
         con.execute(
             "UPDATE params SET default_value=?, descr=?, is_del=0 "
             "WHERE module=? AND name=?", (sv, descr, mod, name))
-        if cur["value"] != sv:
-            print(f"[ai-checker] seed: params {mod}.{name} value "
-                  f"{cur['value']!r} differs from default {sv!r} — kept",
-                  file=sys.stderr)
 
     # отсутствующие в PARAMS — мягкое удаление
     for (mod, name) in have:
@@ -121,4 +117,21 @@ def seed(con: sqlite3.Connection) -> None:
                     (mod, name))
         print(f"[ai-checker] seed: params {mod}.{name} no longer in "
               f"PARAMS — marked is_del=1 (value kept)", file=sys.stderr)
-        
+
+
+def report_drift(con: sqlite3.Connection) -> None:
+    """Печатает различия между value и default_value + мягко удалённые.
+    Вызывается из proj.py при refresh/attach/use/recreatedb/init."""
+    for r in con.execute(
+        "SELECT module, name, value, default_value, is_del FROM params "
+        "ORDER BY module, name"):
+        if r["is_del"]:
+            if (r["module"], r["name"]) not in PARAMS:
+                print(f"[ai-checker] seed: params {r['module']}.{r['name']} "
+                      f"no longer in PARAMS — marked is_del=1 (value kept)",
+                      file=sys.stderr)
+        elif r["value"] != r["default_value"]:
+            print(f"[ai-checker] seed: params {r['module']}.{r['name']} "
+                  f"value {r['value']!r} differs from default "
+                  f"{r['default_value']!r} — kept", file=sys.stderr)
+            

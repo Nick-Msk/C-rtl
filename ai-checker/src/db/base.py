@@ -2062,8 +2062,16 @@ def latest_run_info(module: str) -> tuple[int | None, str | None]:
             return None, None
         return row["run_id"], row["ts"]
 
+
 def projfiles_purge_deleted() -> int:
     """Физически удалить строки с del=1. Возвращает число удалённых."""
     with connect() as con:
         cur = con.execute("DELETE FROM projfiles WHERE del = 1")
         return cur.rowcount
+
+
+def report_params_drift() -> None:
+    """Публичная обёртка для proj.py."""
+    from .seeds.params import report_drift
+    with connect() as con:
+        report_drift(con)

@@ -62,6 +62,8 @@ def _ensure_template() -> Path:
     if tpl.is_file():
         return tpl
     load_db(tpl)    # схема + реестр + валидация
+    db.report_params_drift() 
+
     print(f"[proj] template created: {tpl.name}", file=sys.stderr)
     return tpl
 
@@ -162,6 +164,7 @@ def refresh(*, force: bool = False) -> None:
     current, поэтому refresh намеренно без параметра."""
     pp = ProjectPaths.current()
     load_db(pp.db_path)
+    db.report_params_drift() 
     
     scanned = scan_modules(pp.repo_path)
     real = {n: p for n, p in scanned.items()
@@ -293,6 +296,7 @@ def recreatedb(config_file: str = "") -> None:
     load_db(tpl)
     print(f"[proj] template rebuilt: {tpl.name} "
           f"(schema v{db.SCHEMA_VERSION})", file=sys.stderr)
+    
     if config_file:
         p = Path(config_file).resolve()
         if not p.is_file():
