@@ -13,7 +13,7 @@ from __future__ import annotations
 import sqlite3
 import sys
 
-from common import _now
+from common import _canon, _now
 
 # ─── Params ────────────────────────────────────────────────────────
 PARAMS: dict[tuple[str, str], int | float | bool | str] = {
@@ -89,12 +89,6 @@ PARAMS: dict[tuple[str, str], int | float | bool | str] = {
     ("doxy", "timeout")             : 120,
     ("doxy", "lang")                : "en",
 }
-
-
-def _canon(value) -> str:
-    if isinstance(value, bool):
-        return "1" if value else "0"
-    return str(value)
 
 def seed(con: sqlite3.Connection) -> None:
     now = _now()

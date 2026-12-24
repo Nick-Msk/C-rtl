@@ -682,3 +682,9 @@ def display_label(module: str) -> str:
 
 def _now() -> str:
     return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _canon(value) -> str:
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    return str(value)
