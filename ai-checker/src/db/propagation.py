@@ -3,7 +3,7 @@ Two halves:
   carry_ddl_*        schema: tables/columns/indexes (+ CHECK audit)
   carry_config_from  data: params + data_transfer-driven tables
 Loud by contract: every action is printed, nothing happens silently.
-Layering: this module USES db (db.connect / db.DB_PATH); db never
+Layering: this module USES db (db.connect / db.current().path); db never
 imports this module, so there is no import cycle.
 """
 from __future__ import annotations
@@ -426,7 +426,7 @@ def carry_ddls(src: Path) -> dict:
     """One-way DDL sync of CURRENT db from src. Loud: every action prints.
     Order matters: tables -> columns -> indexes -> checks. DDL removal is
     intentionally NOT performed (deferred); extras are reported & kept."""
-    if not src.is_file() or src.resolve() == db.current().resolve():
+    if not src.is_file() or src.resolve() == db.current().path.resolve():
         return {}
     allow_drop = str(db.get_param("check", "ddl_allow_drop", True)
                      ).strip().lower() not in ("0", "false", "no", "off")
@@ -512,7 +512,7 @@ def carry_config_from(src: Path) -> dict[str, int]:
     src are deleted. Every change is printed. All writes run in the
     caller's single transaction. Missing src/table = skip."""
 
-    if not src.is_file() or src.resolve() == db.DB_PATH.resolve():
+    if not src.is_file() or src.resolve() == db.current().path.resolve():
         return {}
     out: dict[str, int] = {}
     s = sqlite3.connect(f"file:{src}?mode=ro", uri=True)

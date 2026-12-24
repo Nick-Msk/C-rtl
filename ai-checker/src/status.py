@@ -397,7 +397,7 @@ def main() -> int:
     if args.statuses:
         return cmd_statuses(args.json)
     if not db.has_any_report():
-        rel = rel_display(db.DB_PATH)
+        rel = rel_display(db.current().path)
         print(f"No data in {rel}.", file=sys.stderr)
         print("Run 'make ai-check' (or 'make ai-check-<module>') first.",
               file=sys.stderr)

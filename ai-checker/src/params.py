@@ -29,7 +29,7 @@ def render_config_sql(snap: dict) -> str:
     now = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
     out = [
         "-- ai-checker configuration dump.",
-        f"-- saved {now}   schema v{db.SCHEMA_VERSION}   from {db.DB_PATH}",
+        f"-- saved {now}   schema v{db.SCHEMA_VERSION}   from {db.current().path}",
         "--",
         "-- RESTORED : params.value, statuses.terminal/resolved,",
         "--            transition_status.allowed",
