@@ -9,7 +9,8 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
+
+from common import _now
 
 # (name, isfile, descr): isfile=0 — компонент каталога, 1 — имя файла
 PROJ_DEF_EXCLUDE: list[tuple[str, int, str]] = [
@@ -36,11 +37,6 @@ PROJ_DEF_EXCLUDE: list[tuple[str, int, str]] = [
     ("LICENSE",         1, "legal"),
     (".gitignore",      1, "git config"),
 ]
-
-
-def _now() -> str:
-    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-
 
 def seed(con: sqlite3.Connection) -> None:
     now = _now()

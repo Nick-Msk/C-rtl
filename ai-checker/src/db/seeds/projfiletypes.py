@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
+
+from common import _now
 
 # ─── Данные (перенесено из conf) ─────────────────────────────────
 # расширение -> тип
@@ -25,11 +26,6 @@ PROJ_FILE_TYPES: dict[str, str] = {
     "include": "Header files (declarations, macros, inline)",
     "make": "Makefiles and make fragments (build description)",
 }
-
-
-def _now() -> str:
-    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-
 
 def seed(con: sqlite3.Connection) -> None:
     """projfiletypes. Ключ (type). descr и extension — code-owned

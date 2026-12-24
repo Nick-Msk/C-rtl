@@ -12,7 +12,8 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
+
+from common import _now
 
 # ─── Данные (перенесено из conf) ─────────────────────────────────
 # id -> (category, name, descr, positive)
@@ -57,11 +58,6 @@ TEST_EXPECTED: list[tuple[int, int, int, str, str]] = [
     (2, 6, 4, "remote status 1/2 = open",    "needs-review keeps ticket open"),
     (2, 6, 5, "calls classify = 2",          "one stub call per finding"),
 ]
-
-
-def _now() -> str:
-    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-
 
 def cases_seed(con: sqlite3.Connection) -> None:
     """testcases. Структура code-owned: категория/имя/positive/descr

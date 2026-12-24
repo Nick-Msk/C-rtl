@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -678,3 +679,6 @@ def display_label(module: str) -> str:
     pp = ProjectPaths.current_or_none()
     name = pp.name if pp else "sandbox"
     return name if module == MODULE_ROOT else f"{name}:{module}"
+
+def _now() -> str:
+    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
+
+from common import _now
 
 # (name, enginetype, lang, enabled, descr)
 # enginetype ОБЯЗАН совпадать с engines.type = имя модуля движка
@@ -37,11 +38,6 @@ CACHES: list[tuple[str, str, str, str]] = [
     ("chunk", "en", "_types.h",      "type definitions and constructor macros"),
     ("chunk", "en", "_machine.json", "tool-generated state machine cache"),
 ]
-
-
-def _now() -> str:
-    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-
 
 def seed(con: sqlite3.Connection) -> None:
     """check_categories. INSERT OR IGNORE: enabled — выбор проекта."""
