@@ -512,6 +512,12 @@ def _run_checks(args, model: str, runid: int) -> tuple[int, dict]:
 
 def _run(args) -> int:
     args.exclude_dir = list(set(args.exclude_dir))
+
+    # БД процесса: текущий проект; без него — главная. Достаточно для
+    # --models и прочих инфраструктурных запросов, не требует прикрепления.
+    pp = ProjectPaths.current_or_none()
+    load_db(pp.db_path if pp else ProjectPaths.global_initdb_path)
+
     args.base_url = llm.resolve_url(args.base_url)
 
     if args.models:                       # БД и лок не нужны
@@ -525,9 +531,6 @@ def _run(args) -> int:
     except llm.LLMError as e:
         sys.exit(f"ERROR: {e}")
     print(f"[ai-checker] endpoint={args.base_url} model={model}", file=sys.stderr)
-
-    # БД текущего проекта — до любого db-вызова
-    load_db(ProjectPaths.current().db_path)
 
     lock_fd = acquire_lock()
     try:
