@@ -43,7 +43,7 @@ ai-global-recreatedb: ## rebuild template check.db from check.sql (+ CONFIG=)
 ai-global-use:  ## switch current attachment (PROJNAME=; verifies DB↔repo, FORCE=1 overrides)
 	@$(AI_RUN) src/proj.py use "$(PROJNAME)" $(if $(call ai-true,$(FORCE)),--force,)
 ai-global-detach:     ## drop attachment (PROJNAME=, empty = current); DB kept
-	@$(AI_RUN) src/proj.py detach $(PROJNAME)"
+	@$(AI_RUN) src/proj.py detach "$(PROJNAME)"
 ai-global-apply:      ## carry template into project DBs (PROJECT=, empty=all)
 	@$(AI_RUN) src/projapply.py $(if $(PROJECT),--project $(PROJECT),)
 
