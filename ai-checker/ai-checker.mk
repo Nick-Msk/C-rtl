@@ -120,5 +120,4 @@ _ai_targets:
 	 
 _ai_knobs:
 	@grep -hE '^[A-Z][A-Z0-9_]*[[:space:]]*\?=' $(MAKEFILE_LIST) \
-
 	  | sed 's/[[:space:]]*\?=.*//' | sort -u | awk '{print $$1 "="}'
