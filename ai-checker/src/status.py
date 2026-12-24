@@ -10,6 +10,8 @@ import db.conf
 import gitutil
 import tracker_common
 from common import OUT_ROOT, ROOT, display_label, rel_display
+from db.bootstrap import load_db
+from paths import ProjectPaths
 from report import fmt_dur, issue_display_key
 
 
@@ -365,6 +367,35 @@ def cmd_tokens(module: str | None, as_json: bool) -> int:
     return 0
 
 
+def _run(args) -> int:
+    # БД процесса: текущий проект, без него — шаблон.
+    # Статус-доска может вызываться и без прикреплённого проекта.
+    pp = ProjectPaths.current_or_none()
+    load_db(pp.db_path if pp else ProjectPaths.global_initdb_path)
+
+    if args.statuses:
+        return cmd_statuses(args.json)
+    if not db.has_any_report():
+        rel = rel_display(db.current().path)
+        print(f"No data in {rel}.", file=sys.stderr)
+        print("Run 'make ai-check' (or 'make ai-check-<module>') first.",
+              file=sys.stderr)
+        return 1
+
+    if args.runs:
+        return cmd_runs(args.limit, args.json)
+    if args.stats:
+        return cmd_stats(args.module, args.json)
+    if args.unmerged:
+        return cmd_unmerged(args.module, args.json)
+    if args.list or args.module or args.status or args.key:
+        return cmd_list(args.module, args.status, args.json,
+                        args.key, args.all_runs, args.only)
+    if args.tokens:
+        return cmd_tokens(args.module, args.json)
+    return cmd_summary(args.json)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--module")
@@ -391,31 +422,7 @@ def main() -> int:
     ap.add_argument("--stats", action="store_true",
                     help="per-baseline volume/token stats, newest first "
                          "(stats.count baselines)")
-
-    args = ap.parse_args()
-
-    if args.statuses:
-        return cmd_statuses(args.json)
-    if not db.has_any_report():
-        rel = rel_display(db.current().path)
-        print(f"No data in {rel}.", file=sys.stderr)
-        print("Run 'make ai-check' (or 'make ai-check-<module>') first.",
-              file=sys.stderr)
-        return 1
-
-    if args.runs:
-        return cmd_runs(args.limit, args.json)
-    if args.stats:
-        return cmd_stats(args.module, args.json)
-    if args.unmerged:
-        return cmd_unmerged(args.module, args.json)
-    if args.list or args.module or args.status or args.key:
-        return cmd_list(args.module, args.status, args.json,
-                        args.key, args.all_runs, args.only)
-    if args.tokens:
-        return cmd_tokens(args.module, args.json)
-    return cmd_summary(args.json)
-
+    return _run(ap.parse_args())
 if __name__ == "__main__":
     raise SystemExit(main())
 
