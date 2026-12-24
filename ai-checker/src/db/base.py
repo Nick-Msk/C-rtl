@@ -26,7 +26,7 @@ from db.seeds.check_categories import projcategories_con
 from db.seeds.projmodules import insert_module
 from paths import MODULE_ROOT, ProjectPaths
 
-from . import transition_state_machine as db_status
+from . import transition_state_machine
 
 # Import all configuration data from db_conf
 from .conf import (
@@ -35,6 +35,8 @@ from .conf import (
     _RESOLVED_SQL,
     _TOKENS_AGG,
     ACT_CARRY,
+    ACT_MERGE,
+    ACT_STALE,
     SCHEMA_VERSION,
     STATUS_ADDED,
     STATUS_ANALYZE,
@@ -572,7 +574,6 @@ def close_period(runid: int) -> tuple[int, list[str]]:
                     branches.append(r["fix_branch"])
 
             # Mark stale, clear fix_* refs
-            # from . import status as db_status
             cur = con.execute(
                 f"UPDATE issue SET status = ?, "
                 f"  fix_branch = NULL, fix_commit = NULL, "
@@ -581,7 +582,7 @@ def close_period(runid: int) -> tuple[int, list[str]]:
                 f"  AND status IN (SELECT status FROM transition_status "
                 f"                 WHERE actor = ? AND new_status = ? "
                 f"                   AND allowed = 'y')",
-                (STATUS_STALE, now, *older, db_status.ACT_STALE, STATUS_STALE))
+                (STATUS_STALE, now, *older, ACT_STALE, STATUS_STALE))
             total += cur.rowcount
 
     return total, branches
@@ -923,8 +924,7 @@ def unmerged_rows(project: str | None = None) -> list[dict]:
 def mark_merged(issue_id: int, merge_commit: str) -> bool:
     """fixed -> merged. Guarded by status so re-runs are idempotent."""
 
-    # from . import status as db_status
-    if not db_status.can_transition(STATUS_FIXED, db_status.ACT_MERGE,
+    if not  transition_state_machine.can_transition(STATUS_FIXED, ACT_MERGE,
                                     STATUS_MERGED):
         print("  warn: merge transition disabled in transition_status",
               file=sys.stderr)
@@ -1259,8 +1259,7 @@ def carry_decisions(module: str,
             return []
         rid, runid = r["id"], r["run_id"]
 
-        # from . import status as db_status
-        if not db_status.can_transition_con(
+        if not  transition_state_machine.can_transition_con(
                 con, STATUS_ADDED, ACT_CARRY, STATUS_SUPPRESSED):
             return [] 
         
@@ -1373,7 +1372,6 @@ def config_snapshot() -> dict[str, list[dict]]:
     """DB-owned configuration for ai-config-save. descr/default_value
     come along for readability only — restore never applies them."""
 
-    # from . import status as db_status
     with connect() as con:
         statuses = [dict(r) for r in con.execute(
             "SELECT name, descr, terminal, resolved "
@@ -1382,7 +1380,7 @@ def config_snapshot() -> dict[str, list[dict]]:
             "SELECT module, name, value, default_value, dt "
             "FROM params ORDER BY module, name")]
     return {"statuses": statuses, "params": params,
-            "transition_status": db_status.all_transitions()}
+            "transition_status":  transition_state_machine.all_transitions()}
 
 
 def restore_config_sql(text: str) -> None:
