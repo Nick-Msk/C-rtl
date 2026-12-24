@@ -1,7 +1,7 @@
 # mk/proj.mk — инвентарь и модули ТЕКУЩЕГО проекта (src/proj.py).
 # Реестр прикреплений и шаблон — не здесь: они ai-global-* в корне.
 ai-proj-refresh:   ## re-scan project paths -> projfiles
-	@$(AI_RUN) src/proj.py refresh
+	@$(AI_RUN) src/proj.py refresh $(if $(call ai-true,$(FORCE)),--force,)
 
 ai-proj-list:      ## current project + per-type file counts
 	@$(AI_RUN) src/proj.py list
