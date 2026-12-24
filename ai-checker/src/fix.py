@@ -50,6 +50,7 @@ from common import (
     wc_files,
 )
 from db import transition_state_machine as db_status
+from db.bootstrap import load_db
 from gitutil import (
     blob_text,
     commit_patch,
@@ -1299,7 +1300,6 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
 def _build_ctx(_label: str, args, model: str, state: dict) -> dict:
     """Per-module accumulator + params from DB."""
 
-    db.seed_defaults()
     max_source = db.get_param("fix", "max_source_chars", MAX_SOURCE_CHARS)
     max_diff = db.get_param("fix", "max_diff_lines", MAX_DIFF_LINES)
     fix_temp = db.get_param("fix", "temperature", 0.0)
@@ -1627,6 +1627,35 @@ def _notify_tracker_proposal(report_path, finding, full_key,
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: tracker comment failed: {exc}", file=sys.stderr)
 
+
+def _run(args) -> int:
+    # БД процесса: текущий проект, без него — шаблон.
+    # ПЕРВОЙ строкой: llm.resolve_url уже читает db.param.
+    pp = ProjectPaths.current_or_none()
+    load_db(pp.db_path if pp else ProjectPaths.global_initdb_path)
+
+    if args.limit is None:
+        args.limit = db.get_param("fix", "default_limit", DEFAULT_LIMIT)
+
+    args.base_url = llm.resolve_url(args.base_url)   # без сети
+
+    jobs = _resolve_jobs(args)
+
+    lock_fd = acquire_lock()
+    try:
+        rc, _usage = _run(args, jobs)
+        for proj_name in db.known_projects():
+            try:
+                import tracker_common
+                tracker_common.sync_statuses(proj_name)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[ai-fixer] warn: tracker sync {proj_name}: {exc}",
+                        file=sys.stderr)
+        return rc
+    finally:
+        release_lock(lock_fd)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="Apply local-only fixes from an ai-checker report.")
@@ -1643,12 +1672,9 @@ def main() -> int:
     ap.add_argument("--apply", action="store_true",
                     help="write edits + commit to a fix branch "
                          "(default: dry-run)")
-    
-    db.seed_defaults()
-    default_limit = db.get_param("fix", "default_limit", DEFAULT_LIMIT)
-    ap.add_argument("--limit", type=int, default=default_limit,
-                    help=f"max findings when --only is not set "
-                         f"(default {default_limit}, 0 = unlimited)")
+    ap.add_argument("--limit", type=int, default=None,
+                    help="max findings when --only is not set "
+                         "(default: params fix.default_limit; 0 = unlimited)")
     ap.add_argument("--only", default="",
                     help="FIXLIST: '1/1, 1/3-5, 1/1001-1011, 1/*, *'. "
                          "chunk/local; local>=1000 = Мелочи. default: all")
@@ -1668,24 +1694,8 @@ def main() -> int:
     ap.add_argument("--confirm", action="store_true",
                     help="after printing the FIXLIST selection, pause "
                          "for [Y/n] on a tty before any LLM call")
-    
-    args = ap.parse_args()
-    args.base_url = llm.resolve_url(args.base_url)   # без сети
-    jobs = _resolve_jobs(args)
 
-    lock_fd = acquire_lock()
-    try:
-        rc, _usage = _run(args, jobs)
-        for proj_name in db.known_projects():
-            try:
-                import tracker_common
-                tracker_common.sync_statuses(proj_name)
-            except Exception as exc:  # noqa: BLE001
-                print(f"[ai-fixer] warn: tracker sync {proj_name}: {exc}",
-                      file=sys.stderr)
-        return rc
-    finally:
-        release_lock(lock_fd)
+    return _run(ap.parse_args())
 
 
 if __name__ == "__main__":
