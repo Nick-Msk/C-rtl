@@ -14,8 +14,8 @@ import sys
 from pathlib import Path
 
 import db
-from common import ROOT
 from db.bootstrap import load_db
+from db.seeds.ast_params import AST_DESCR, seed_module_params
 from paths import ProjectPaths
 
 _CC_BASE = re.compile(r"(?:^|/)[\w.+-]*(?:gcc|g\+\+|clang\+\+|clang|cc|c\+\+)$")
@@ -27,54 +27,13 @@ _KEEP = {"-nostdinc", "-nostdinc++", "-undef", "-trigraphs",
 _ENTER_RE = re.compile(r"^make(?:\[\d+\])?: Entering directory [`'](.+)'$")
 _LEAVE_RE = re.compile(r"^make(?:\[\d+\])?: Leaving directory [`'](.+)'$")
 
-# name -> (default, is_parsed, descr)
-# is_parsed=0 — выбор человека/ввод команды: посев только если строки НЕТ.
-# is_parsed=1 — производное build_cmd: посев не трогает вообще, ими рулит парсер.
-PARAMS: dict[str, tuple[str, int, str]] = {
-    "cc":            ("",         1, "compiler binary seen in the build command"),
-    "build_cmd":     ("",         0, "command the flags were captured from"),
-    "dry_build_cmd": ("",         1, "dry-run command actually executed"),
-    "std":           ("",         1, "-std= value (C/C++ standard)"),
-    "include_dirs":  ("",         1, "-I/-isystem dirs, REPO-relative, build order"),
-    "defines":       ("",         1, "-D macros, space-separated"),
-    "extra_flags":   ("",         1, "parse-relevant flags (-include/-nostdinc/…)"),
-    "sources":       ("",         1, "source files this build compiles (-c args), REPO-relative"),
-    "strategy":      ("standard", 0, "declaration-slice strategy (standard)"),
-}
-
-DESCR = {k: v[2] for k, v in PARAMS.items()}   # для store_build_flags
-
-
-def seed_module_params(projname: str, module: str) -> int:
-    """Insert MISSING is_parsed=0 rows from PARAMS. An existing row is the
-    project's own choice and is never touched — including an empty value.
-    is_parsed=1 rows are not seeded at all: they are derived from
-    build_cmd by the parser and refreshed by store_build_flags."""
-    have = db.ast_params(projname, module)      # presence, not truthiness
-    added: list[str] = []
-    for name, (default, parsed, descr) in PARAMS.items():
-        if parsed or name in have:
-            continue
-        db.ast_store_params(projname, module, {name: (default, 0)},
-                            descrs={name: descr})
-        added.append(name)
-    if added:
-        print(f"[ast] {projname}.{module}: seeded {', '.join(added)}",
-              file=sys.stderr)
-    return len(added)
-
-
 def capture_build_flags(cmd: str, cwd: Path) -> dict:
     """Run the user's command in dry-run and read what the compiler was
     actually told. Everything here is DERIVED (is_parsed=1) except
-    build_cmd, which the user typed (is_parsed=0). No invented defaults:
-    extensions come from params check.extensions, std stays empty when
-    the build never passed -std."""
+    build_cmd, which the user typed (is_parsed=0)."""
     argv = shlex.split(cmd)
     dry_argv = list(argv)
     if dry_argv and Path(dry_argv[0]).name.startswith("make"):
-        # -w: печатать Entering/Leaving. -C включает его сам, но рецепт
-        # с `cd dir && make` — нет, а именно он и ломает якорь.
         dry_argv = [dry_argv[0], "-nBw"] + dry_argv[1:]
     dry_cmd = shlex.join(dry_argv)
 
@@ -84,25 +43,19 @@ def capture_build_flags(cmd: str, cwd: Path) -> dict:
     if not exts:
         sys.exit("ERROR: params check.extensions is empty or absent")
 
-    # LC_ALL=C обязателен: маркеры локализованы, на русской локали
-    # парсер молча вернёт неверный якорь — хуже, чем явная ошибка.
     r = subprocess.run(dry_argv, cwd=cwd, capture_output=True,
                        text=True, check=False,
                        env={**os.environ, "LC_ALL": "C"})
 
     cc = std = None
     inc: list[str] = []
-    defn: dict[str, str] = {}      # имя макроса -> ПЕРВОЕ значение
+    defn: dict[str, str] = {}
     extra: list[str] = []
     srcs: list[str] = []
-
     root = cwd.resolve()
-    dirs: list[Path] = [root]        # стек каталогов make; корень — дно
+    dirs: list[Path] = [root]
 
     def rel_to_root(arg: str) -> str:
-        """Аргумент компилятора -> путь от КОРНЯ РЕПО. outside-root
-        остаётся абсолютным: сборка, тянущая ../ neighbour, не должна
-        молча превращаться в несуществующий относительный путь."""
         p = (dirs[-1] / arg).resolve()
         try:
             return str(p.relative_to(root))
@@ -128,7 +81,6 @@ def capture_build_flags(cmd: str, cwd: Path) -> dict:
             continue
         if not toks or not _CC_BASE.search(toks[0]):
             continue
-
         cc = cc or toks[0]
         i = 1
         while i < len(toks):
@@ -150,7 +102,7 @@ def capture_build_flags(cmd: str, cwd: Path) -> dict:
                 if t == "-include":
                     add(extra, t); add(extra, rel_to_root(nxt))
                 else:
-                    add(inc, rel_to_root(nxt))          # -isystem/-iquote/-idirafter
+                    add(inc, rel_to_root(nxt))
                 i += 2; continue
             elif t in _KEEP:
                 add(extra, t)
@@ -159,7 +111,7 @@ def capture_build_flags(cmd: str, cwd: Path) -> dict:
             elif (not t.startswith("-")
                   and Path(t).suffix.lower() in exts
                   and toks[i - 1] != "-o"):
-                add(srcs, rel_to_root(t))               # cc foo.c -o foo (без -c)
+                add(srcs, rel_to_root(t))
             i += 1
 
     if cc is None:
@@ -177,30 +129,26 @@ def capture_build_flags(cmd: str, cwd: Path) -> dict:
         "sources": " ".join(sorted(set(srcs))),
     }
 
+
 def store_build_flags(projname: str, module: str, flags: dict) -> None:
-    """Persist captured build flags via db layer.
-    build_cmd is user-typed (is_parsed=0), everything else is auto-parsed (is_parsed=1)."""
+    """Persist captured build flags via db layer."""
     values = {}
     for name, val in flags.items():
         parsed = 0 if name == "build_cmd" else 1
         values[name] = (val, parsed)
-    db.ast_store_params(projname, module, values, descrs=DESCR)
-    print(f"[ast] {projname}.{module}: cc={flags.get('cc')} "
-          f"std={flags.get('std')} inc={flags.get('include_dirs')!r} "
+    db.ast_store_params(projname, module, values, descrs=AST_DESCR)
+    print(f"[ast] {projname}.{module}: cc={flags.get('cc')}  "
+          f"std={flags.get('std')} inc={flags.get('include_dirs')!r}  "
           f"def={flags.get('defines')!r}", file=sys.stderr)
 
 
 def capture_system_includes(cc: str = "cc") -> list[str]:
-    """System include dirs from `cc -x c -E -v /dev/null`.
-    Parses the '#include <...> search starts here:' block from STDERR.
-    Framework dirs are skipped (they need -iframework, not -isystem)."""
     try:
         r = subprocess.run([cc, "-x", "c", "-E", "-v", "/dev/null"],
                            capture_output=True, text=True, timeout=15,
                            check=False)
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
         return []
-    
     dirs: list[str] = []
     in_block = False
     for line in r.stderr.splitlines():
@@ -219,32 +167,24 @@ def capture_system_includes(cc: str = "cc") -> list[str]:
 
 
 def store_system_includes(projname: str, dirs: list[str]) -> None:
-    """System include dirs are shared across modules -> module='.'.
-    Reuse the compiler binary captured from the build command."""
     if not dirs:
-        print(f"[ast] {projname}: no system include dirs detected "
-              f"(cc -x c -E -v returned nothing)", file=sys.stderr)
+        print(f"[ast] {projname}: no system include dirs detected",
+              file=sys.stderr)
         return
     db.ast_store_params(
         projname, db.AST_SYSTEM_SCOPE,
         {"include_dirs": (" ".join(dirs), 1)},
         descrs={"include_dirs": "system include dirs from cc -x c -E -v"})
-    print(f"[ast] {projname}.'.': sys inc={len(dirs)} dir(s)", file=sys.stderr)
+    print(f"[ast] {projname}.'*': sys inc={len(dirs)} dir(s)", file=sys.stderr)
 
 
-def init_module(projname: str, 
-                module: str, 
-                cmd: str) -> None:
-    """Capture build flags and system includes for a module.
-    Build flags go to the specific module, system includes to module='.'."""
-
-    seed_module_params(projname, module)        # до захвата: стратегия уже на месте
-    flags = capture_build_flags(cmd, ROOT)
-    store_build_flags(projname, module, flags)  # пишет только is_parsed=1 + build_cmd
-
+def init_module(projname: str, module: str, cmd: str, root: Path) -> None:
+    """Capture build flags and system includes for a module."""
+    seed_module_params(projname, module)
+    flags = capture_build_flags(cmd, root)
+    store_build_flags(projname, module, flags)
     srcs = flags.get("sources", "").split()
     hdrs = db.module_files(module, "include")
-
     from common import brief_list
     print(f"[ast] {projname}.{module}: {len(hdrs)} header(s) reviewed "
           f"as module API: {brief_list(hdrs)}", file=sys.stderr)
@@ -252,31 +192,33 @@ def init_module(projname: str,
           f"{brief_list(srcs)}", file=sys.stderr)
     sysdirs = capture_system_includes(flags.get("cc") or "cc")
     if not sysdirs:
-        sys.exit(f"ERROR: cc={flags.get('cc')!r} gave no system include dirs — "
-                 f"AST engine cannot parse without them; "
-                 f"check that the captured compiler is real")
+        sys.exit(f"ERROR: cc={flags.get('cc')!r} gave no system include dirs")
     store_system_includes(projname, sysdirs)
 
 
 def show_params(projname: str, module: str) -> None:
-    """Print all AST params for a module."""
     for k, v in db.ast_module_params(projname, module).items():
         print(f"{projname}.{module}.{k} = {v}")
 
 
 def _run(args) -> int:
-    # БД процесса: текущий проект, без него — шаблон
     pp = ProjectPaths.current_or_none()
     load_db(pp.db_path if pp else ProjectPaths.global_initdb_path)
-    
-    pn = args.projname or db.projpath_name_for(ROOT)
+
+    pn = args.projname or (pp.name if pp else None)
+    if pn is None:
+        sys.exit("ERROR: --projname required when no project attached")
+
+    root = pp.repo_path if pp else Path.cwd()
+
     if args.cmd == "show":
         show_params(pn, args.module)
         return 0
     if not args.cmd.strip():
         sys.exit("ERROR: --cmd is required for init "
-                    "(e.g. AST_CMD=\"make lib-checker\")")
-    init_module(pn, args.module, args.cmd)
+                 "(e.g. AST_CMD=\"make lib-checker\")")
+    init_module(pn, args.module, args.cmd, root)
+    return 0
 
 
 def main() -> int:
@@ -287,9 +229,7 @@ def main() -> int:
     ap.add_argument("--projname", default="")
     ap.add_argument("--module", default=".",
                     help="module name (default: '.')")
-    
     return _run(ap.parse_args())
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
