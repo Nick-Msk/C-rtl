@@ -20,6 +20,7 @@ docs/
 #ai checker
 ai-checker/.venv/
 lock.*
+lock/
 __pycache__
 *check*.db*
 reports/
