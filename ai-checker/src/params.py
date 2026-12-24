@@ -81,7 +81,7 @@ def render_config_sql(snap: dict) -> str:
     return "\n".join(out) + "\n"
 
 def cmd_list(as_json: bool, long: bool) -> int:
-    db.seed_defaults()
+     
     rows = db.all_params()
     if as_json:
         print(json.dumps(rows, indent=2, ensure_ascii=False))
@@ -111,7 +111,7 @@ def cmd_list(as_json: bool, long: bool) -> int:
 
 
 def cmd_modules() -> int:
-    db.seed_defaults()
+     
     rows = db.all_modules()
     for r in rows:
         print(f"{r['name']:<8} {r['descr']}")
@@ -119,7 +119,7 @@ def cmd_modules() -> int:
 
 
 def cmd_set(module: str, name: str, value: str | None) -> int:
-    db.seed_defaults()
+     
     if not db.set_param(module, name, value):
         print(f"ERROR: no param {module}.{name}", file=sys.stderr)
         print("       run 'python params.py --modules' to see "
@@ -172,7 +172,7 @@ def _resolve_file(path: str | None) -> Path:
 
 
 def cmd_save(path: str | None) -> int:
-    db.seed_defaults()
+     
     p = _resolve_file(path)
     snap = db.config_snapshot()
     try:
@@ -217,7 +217,7 @@ def cmd_restore(path: str | None) -> int:
     # AFTER apply, not before: seed_defaults() runs validate_params(),
     # which exits on a critical error — restoring a GOOD config over a
     # currently-bad one must not be blocked by the bad one.
-    db.seed_defaults()
+     
     off = [r for r in db_status.all_transitions() if r["allowed"] != "y"]
     if off:
         print(f"  note: {len(off)} transition(s) DISABLED "
