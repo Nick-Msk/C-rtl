@@ -34,7 +34,6 @@ from common import (
     FIX_DIR,
     MAX_SOURCE_CHARS,
     OUT_ROOT,
-    ROOT,
     SRC_EXTS,
     acquire_lock,
     allowed_top_dirs,
@@ -49,7 +48,7 @@ from common import (
     types_digest_path,
     wc_files,
 )
-from db import transition_state_machine as db_status
+from db import transition_state_machine
 from db.bootstrap import load_db
 from gitutil import (
     blob_text,
@@ -198,6 +197,7 @@ def build_prompt(finding: dict,
                  budget: int = MAX_SOURCE_CHARS) -> str:
     parts = [f"Project: {module.name}",
              "Source files:"]
+    pp = ProjectPaths.current()
 
     types_path = types_digest_path(module.name)
     if types_path.is_file():
@@ -219,7 +219,7 @@ def build_prompt(finding: dict,
             text = f.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue
-        block = f"### {f.relative_to(ROOT)}\n```\n{text}\n```\n"
+        block = f"### {f.relative_to(pp.repo_path)}\n```\n{text}\n```\n"
         if len(block) > budget:
             block = block[:budget] + "\n... (truncated)\n```\n"
         parts.append(block)
@@ -294,6 +294,8 @@ def validate_edits_propose(edits: list[dict], module: Path
     resolve paths and require the file to exist and old/new non-empty —
     the bare minimum for _apply_edit to run. count, old!=new, signature,
     pairing, diff-size, duplicate-file are NOT checked here."""
+
+    pp = ProjectPaths.current()
     if not edits:
         return None, "no edits"
     parsed: list[tuple[Path, dict]] = []
@@ -303,7 +305,7 @@ def validate_edits_propose(edits: list[dict], module: Path
         new = e.get("new_snippet", "")
         if not rel or not old or not new:
             return None, "missing file/old_snippet/new_snippet"
-        p = (ROOT / rel).resolve()
+        p = (pp.repo_path / rel).resolve()
         try:
             p.relative_to(module.resolve())
         except ValueError:
@@ -331,6 +333,7 @@ def validate_edits(edits: list[dict],
     it has validate_edits_propose() with no locality rails.
     """
 
+    pp = ProjectPaths.current()
     if not edits:
         return None, "no edits"
     if len(edits) > 2:
@@ -345,7 +348,7 @@ def validate_edits(edits: list[dict],
             return None, "missing file/old_snippet/new_snippet"
         if is_forbidden(rel):
             return None, f"forbidden path: {rel}"
-        p = (ROOT / rel).resolve()
+        p = (pp.repo_path / rel).resolve()
         try:
             p.relative_to(module.resolve())
         except ValueError:
@@ -400,9 +403,11 @@ def validate_edits(edits: list[dict],
 def make_diff(edits: list[tuple[Path, str, str, int]]) -> str:
     """[(path, old, new, count)]. One diff per entry; 'count' shown
     as a comment after the file header when > 1."""
+
+    pp = ProjectPaths.current();
     parts: list[str] = []
     for path, old, new, count in edits:
-        rel = path.relative_to(ROOT)
+        rel = path.relative_to(pp.repo_path)
         header = f"a/{rel}"
         if count > 1:
             header += f"  (replace all {count} occurrence(s))"
@@ -476,7 +481,7 @@ def _db_set(report_path: Path, finding: dict, status: str, *,
         # state of machine remains the same
         return
 
-    if not db_status.can_transition(cur, actor, status):
+    if not  transition_state_machine.can_transition(cur, actor, status):
         print(f"  warn: illegal transition {cur} -[{actor}]-> {status} "
               f"({db.finding_key_str(finding)}); write skipped",
               file=sys.stderr)
@@ -556,7 +561,7 @@ def _resolve_edits(finding: dict,
             return _validate_cached(pending, finding, full_key,
                                     module, report_path, args, ctx, skipped)
         
-    if db_status.fix_actor(args) == db_status.ACT_COMMIT:
+    if  transition_state_machine.fix_actor(args) ==  transition_state_machine.ACT_COMMIT:
         why = ("proposal bypassed by --refetch/--reprocess" if bypass
                else "no cached proposal")
         print(f"  SKIP: {why} — commit applies proposals, "
@@ -586,12 +591,13 @@ def _resolve_cached_edits(edits: list[dict], module: Path
     resolve paths and check the file exists so _apply_edit can read it.
     """
 
+    pp = ProjectPaths.current()
     parsed: list[tuple[Path, dict]] = []
     for e in edits:
         rel = e.get("file", "")
         if not rel:
             return None, "missing file"
-        p = (ROOT / rel).resolve()
+        p = (pp.repo_path / rel).resolve()
         try:
             p.relative_to(module.resolve())
         except ValueError:
@@ -625,8 +631,10 @@ def _refetch_hint(module: Path, full_key: str) -> str:
 def _chk_baseline_snippet(pending, edits, ctx, module, full_key):
     """old_snippet verbatim at ctx['base_sha']: the commit applies to
     the baseline blob, the working tree is not its input."""
+
+    pp = ProjectPaths.current()
     for e in edits:
-        blob = blob_text(ctx["base_sha"], (ROOT / e["file"]).resolve())
+        blob = blob_text(ctx["base_sha"], (pp.repo_path / e["file"]).resolve())
         if blob is None:
             return (f"cannot read {e['file']} at baseline "
                     f"{ctx['base_sha'][:8]}"), ()
@@ -663,7 +671,9 @@ def _validate_cached(pending,
     """Verify a cached proposal is still applicable; outcome or None.
     Applicability = ordered independent checks (_APPLY_CHECKS under
     --apply, path resolution always); first failure wins via _fail_stale."""
-    actor = db_status.fix_actor(args)
+
+    pp = ProjectPaths.current()
+    actor =  transition_state_machine.fix_actor(args)
     if args.apply:
         for check in _APPLY_CHECKS:
             bad = check(pending, pending["edits"], ctx, module, full_key)
@@ -678,7 +688,7 @@ def _validate_cached(pending,
         return None
     explanation = "; ".join(e.get("explanation", "") for _, e in parsed
                             if e.get("explanation"))
-    rels = [str(p.relative_to(ROOT)) for p, _ in parsed]
+    rels = [str(p.relative_to(pp.repo_path)) for p, _ in parsed]
     commit_subject = pending.get("commit_subject", "")
     commit_msg = build_commit_msg(
         finding, ", ".join(rels), pending["reason"], explanation,
@@ -699,6 +709,7 @@ def _snippet_mismatch_detail(old: str, blob: str) -> str:
     """First divergence between old_snippet and file content:
     line no, column no, expected vs closest actual line, both in
     repr() so tabs/spaces are visible."""
+
     blob_lines = blob.splitlines()
     for i, ln in enumerate(old.splitlines()):
         if ln in blob_lines:
@@ -726,8 +737,11 @@ def _classify_with_llm(finding,
                        ctx, 
                        needs_review, 
                        skipped):
-    actor = (db_status.ACT_PROPOSE if ctx.get("propose")
-             else db_status.ACT_CLASSIFY)
+
+    pp = ProjectPaths.current()
+
+    actor = ( transition_state_machine.ACT_PROPOSE if ctx.get("propose")
+             else  transition_state_machine.ACT_CLASSIFY)
     verdict, err = _ask_classifier(finding, module, files, args, model, ctx)
     if err is not None:
         print(f"  SKIP: {err}")
@@ -807,7 +821,7 @@ def _classify_with_llm(finding,
     explanation = "; ".join(e.get("explanation", "") for _, e in parsed
                             if e.get("explanation"))
     commit_subject = verdict.get("commit_subject", "")
-    rels = [str(p.relative_to(ROOT)) for p, _ in parsed]
+    rels = [str(p.relative_to(pp.repo_path)) for p, _ in parsed]
     commit_msg = build_commit_msg(finding, ", ".join(rels), reason, explanation,
                                    commit_subject=commit_subject,
                                    project_name=module.name)
@@ -874,6 +888,8 @@ def _save_proposal(report_path: Path, finding: dict,
                    commit_msg: str, reason: str,
                    runid: int, fix_runid: int,
                    commit_subject: str = "") -> None:
+
+    pp = ProjectPaths.current()
     proposal_edits = []
     for p, e in parsed:
         try:
@@ -882,7 +898,7 @@ def _save_proposal(report_path: Path, finding: dict,
         except OSError:
             sha256 = ""
         proposal_edits.append({
-            "file": str(p.relative_to(ROOT)),
+            "file": str(p.relative_to(pp.repo_path)),
             "old_snippet": e["old_snippet"],
             "new_snippet": e["new_snippet"],
             "explanation": e.get("explanation", ""),
@@ -908,6 +924,7 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
     so cached and LLM outcomes cannot diverge.
     """
 
+    pp = ProjectPaths.current()
     parsed = outcome["edits"]
     reason = outcome["reason"]
     explanation = outcome["explanation"]
@@ -978,7 +995,7 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
         if detail:
             reason += "\n" + detail
         _db_set(report_path, finding, db.conf.STATUS_FAILED,
-                actor=db_status.ACT_COMMIT, reason=reason)
+                actor= transition_state_machine.ACT_COMMIT, reason=reason)
         return
 
     sha = res["sha"]
@@ -998,7 +1015,7 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
         "file": ", ".join(files),
         "summary": finding["text"].splitlines()[0][:70],
         "edits": [{
-            "file": str(p.relative_to(ROOT)),
+            "file": str(p.relative_to(pp.repo_path)),
             "explanation": e.get("explanation", ""),
             "count": int(e.get("count", 1)),
         } for p, e in edits],
@@ -1006,7 +1023,7 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
     _db_set(report_path, 
             finding, 
             db.conf.STATUS_FIXED,
-            actor=db_status.ACT_COMMIT, 
+            actor= transition_state_machine.ACT_COMMIT, 
             reason=reason,
             fix_branch=branch, 
             fix_commit=sha,
@@ -1252,12 +1269,12 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
         print("  no findings to process")
         return []
 
-    actor = db_status.fix_actor(args)
-    eligible = db_status.eligible_statuses(actor)
+    actor =  transition_state_machine.fix_actor(args)
+    eligible =  transition_state_machine.eligible_statuses(actor)
     if getattr(args, "force_propose", False):   # support --force-propose
         eligible = set(eligible) | {db.STATUS_ANALYZE, db.STATUS_NO_ACTION}
 
-    statuses = db_status.report_statuses(report_path)
+    statuses =  transition_state_machine.report_statuses(report_path)
 
     kept: list[dict] = []
     skipped: list[str] = []
@@ -1519,8 +1536,8 @@ def _print_final_summary(state: dict) -> None:
 def _run_job(args, jobs: list[tuple[str, Path, Path]]) -> tuple[int, dict]:
     state = _prepare_run(args)
     state["model"] = None
-    actor = db_status.fix_actor(args)
-    needs_llm = actor in (db_status.ACT_CLASSIFY, db_status.ACT_PROPOSE)
+    actor =  transition_state_machine.fix_actor(args)
+    needs_llm = actor in ( transition_state_machine.ACT_CLASSIFY,  transition_state_machine.ACT_PROPOSE)
 
     for label, report_path, module in jobs:
         print(f"\n--- {label}: {report_path.relative_to(OUT_ROOT)} ---")
@@ -1541,7 +1558,7 @@ def _run_job(args, jobs: list[tuple[str, Path, Path]]) -> tuple[int, dict]:
 
         runid = db.llmrun_start(
             kind="fix", actor=actor, url=args.base_url,
-            name=label if actor != db_status.ACT_COMMIT
+            name=label if actor !=  transition_state_machine.ACT_COMMIT
             else f"{label} (cached)")
 
         db.llmrun_set_baseline(runid, report_runid or None)

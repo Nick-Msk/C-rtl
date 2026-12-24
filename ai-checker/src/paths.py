@@ -300,3 +300,16 @@ class ProjectPaths:
     def checkout_module_root(self, module: str) -> Path:
         return (self.astcheckout_path if module == MODULE_ROOT
                 else self.astcheckout_path / module)
+
+    @property
+    def machine_info_path(self) -> Path:
+        return self.global_reports_path / "_machine.json"
+
+    def files_engine_path(self, engine: str) -> Path:
+        """Одиночный файл (--file): вне проектной разбивки."""
+        return self.global_reports_path / "_files" / engine
+
+    def module_report_path(self, module: str) -> Path:
+        """Каталог отчётов модуля, без привязки к движку."""
+        return self.report_path / module
+    
