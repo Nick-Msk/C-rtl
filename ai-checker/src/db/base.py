@@ -231,10 +231,10 @@ def status_proposals(status: str, project: str = "", keys: str = "") -> str:
     return (text.replace("<project>", project or "<project>")
                 .replace("<keys>", keys or "<keys>"))
 
-def report_kind(report_path) -> str:
+def report_kind(report_key: str) -> str:
     with connect() as con:
         row = con.execute("SELECT kind FROM report WHERE path = ?",
-                          (report_path,)).fetchone()
+                          (report_key,)).fetchone()
     return (row["kind"] if row else "") or ""
 
 
@@ -250,9 +250,9 @@ def ensure_report(report_path: Path | str,
     key = ProjectPaths.report_key(report_path)
     p = Path(report_path)
 
-    existing = report_id_by_path(key)
+    existing = report_id_by_key(key)
     if existing is not None:
-        runid = report_runid(key)
+        runid = report_runid(report_path)
         _heal_empty_report(existing, runid, p, key)
         return runid
 
@@ -354,7 +354,7 @@ def split_finding_id(fid: str) -> tuple[int, int]:
         return int(a), int(b)
     return 1, TABLE_LOCAL_BASE + int(fid)
 
-def resolved_finding_keys(report_path: str,
+def resolved_finding_keys(report_key: str,
                           reopen: frozenset[str] = frozenset()
                           ) -> set[tuple[int, int]]:
     """Keys of resolved findings. `reopen` excludes specific statuses
@@ -364,18 +364,18 @@ def resolved_finding_keys(report_path: str,
          "WHERE report_id = (SELECT id FROM report WHERE path = ?) "
          f"AND {_RESOLVED_SQL}")
     with connect() as con:
-        rows = con.execute(q, (report_path,)).fetchall()
+        rows = con.execute(q, (report_key,)).fetchall()
     return {(r["chunk_id"], r["local_id"]) for r in rows
             if r["status"] not in reopen}
 
 
-def resolved_finding_ids(report_path: Path | str) -> set[str]:
+def resolved_finding_ids(report_key: str) -> set[str]:
     """Тот же предикат, что и resolved_finding_keys (раньше расходились)."""
     with connect() as con:
         rows = con.execute(
             "SELECT finding_id FROM issue "
             "WHERE report_id = (SELECT id FROM report WHERE path = ?) "
-            f"AND {_RESOLVED_SQL}", (report_path,)).fetchall()
+            f"AND {_RESOLVED_SQL}", (report_key,)).fetchall()
     return {r["finding_id"] for r in rows}
 
 
@@ -397,10 +397,10 @@ def seed_defaults() -> None:
             print(f"[ai-checker] warn: {e}", file=sys.stderr)
             
 
-def report_id_by_path(report_path: Path | str) -> int | None:
+def report_id_by_key(report_key: str) -> int | None:
     with connect() as con:
         row = con.execute(
-            "SELECT id FROM report WHERE path = ?", (report_path,)).fetchone()
+            "SELECT id FROM report WHERE path = ?", (report_key,)).fetchone()
     return row["id"] if row else None
 
 
@@ -711,7 +711,7 @@ def report_runid(report_path: str) -> int | None:
             "SELECT run_id FROM report WHERE path = ?", (report_path,)).fetchone()
     return row["run_id"] if row else None
 
-def load_proposal(report_path: Path | str, finding) -> dict | None:
+def load_proposal(report_key: str, finding) -> dict | None:
     """Load the newest proposal for an issue (max seq)."""
     try:
         _fid, chunk_id, local_id = _key_for(finding)
@@ -727,7 +727,7 @@ def load_proposal(report_path: Path | str, finding) -> dict | None:
             "JOIN report r ON r.id = i.report_id "
             "WHERE r.path = ? AND i.chunk_id = ? AND i.local_id = ? "
             "ORDER BY p.seq DESC LIMIT 1",
-            (report_path, chunk_id, local_id)).fetchone()
+            (report_key, chunk_id, local_id)).fetchone()
     if not row:
         return None
     edits: list[dict]
@@ -1237,7 +1237,8 @@ def standing_decisions(module: str, limit: int = 20) -> list[dict]:
     return out
 
 
-def carry_decisions(module: str, report_path: str) -> list[dict]:
+def carry_decisions(module: str, 
+                    report_key: str) -> list[dict]:
     """Suppress fresh 'added' issues matching a standing decision.
     
     Returns list of suppressed issues with keys:
@@ -1252,7 +1253,7 @@ def carry_decisions(module: str, report_path: str) -> list[dict]:
     
     with connect() as con:
         r = con.execute("SELECT id, run_id FROM report WHERE path = ?",
-                        (report_path,)).fetchone()
+                        (report_key,)).fetchone()
         if not r:
             return []
         rid, runid = r["id"], r["run_id"]
@@ -1493,7 +1494,7 @@ def known_projects() -> list[str]:
             "SELECT DISTINCT module FROM report ORDER BY module")]
 
 
-def issue_id_by_key(report_path, finding) -> int | None:
+def issue_id_by_key(report_key, finding) -> int | None:
     try:
         _fid, chunk, local = _key_for(finding)
     except (ValueError, TypeError):
@@ -1503,7 +1504,7 @@ def issue_id_by_key(report_path, finding) -> int | None:
             "SELECT id FROM issue WHERE report_id = "
             "(SELECT id FROM report WHERE path = ?) "
             "AND chunk_id = ? AND local_id = ?",
-            (report_path, chunk, local)).fetchone()
+            (report_key, chunk, local)).fetchone()
     return r["id"] if r else None
 
 

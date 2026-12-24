@@ -329,7 +329,7 @@ def _ingest_and_write(ctx: dict,
                 f"but body is {len(body_text)} chars; raw saved to {raw_path.name}",
                 file=sys.stderr)
         db.ingest_report(module=ctx["name"], 
-                         report_path=ctx["report"],
+                         report_key=ProjectPaths.report_key(ctx["report"]),
                          model=ctx["model"], 
                          kind=kind,
                          started=ctx["started"], 
@@ -346,7 +346,8 @@ def _ingest_and_write(ctx: dict,
 
     if not args.no_carry:
         try:
-            suppressed = db.carry_decisions(ctx["name"], ctx["report"])
+            suppressed = db.carry_decisions(ctx["name"], 
+                                            ProjectPaths.report_key(ctx["report"]))
             for s in suppressed:
                 print(f"[ai-checker] {s['key']} suppressed "
                       f"(← {s['carried_from']}, score {s['score']:.2f}): "

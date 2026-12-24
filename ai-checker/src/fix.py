@@ -59,6 +59,7 @@ from gitutil import (
     make_verifier,
     remote_web_url,
 )
+from paths import ProjectPaths
 from report import (
     add_chunk_usage,
     format_header_md,
@@ -1190,7 +1191,8 @@ def _matches_fixlist(finding: dict, matcher, runid: int) -> bool:
 def _load_resolved(report_path: Path,
                    reopen: frozenset[str] = frozenset()) -> set[tuple[int, int]]:
     try:
-        return db.resolved_finding_keys(report_path, reopen=reopen)
+        key = ProjectPaths.report_key(report_path)
+        return db.resolved_finding_keys(key, reopen=reopen)
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: db query failed: {exc}", file=sys.stderr)
         return set()
