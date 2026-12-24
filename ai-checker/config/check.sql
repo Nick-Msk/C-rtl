@@ -144,7 +144,7 @@ CREATE INDEX IF NOT EXISTS idx_proposal_fix_run ON proposal_commit(fix_runid);
 CREATE INDEX IF NOT EXISTS idx_proposal_commit ON proposal_commit(runid);
 CREATE INDEX IF NOT EXISTS idx_proposal_commit_dt ON proposal_commit(dt);
 
-CREATE TABLE IF NOT EXISTS modules (
+CREATE TABLE IF NOT EXISTS appmodules (
     name  TEXT PRIMARY KEY,
     descr TEXT NOT NULL
 );
@@ -155,7 +155,7 @@ CREATE TABLE IF NOT EXISTS params (
     value         TEXT NOT NULL,
     default_value TEXT NOT NULL,
     descr         TEXT NOT NULL DEFAULT '',
-    is_del        INTEGER NOT NULL DEFAULT 0 CHECK (is_del in (0, 1))
+    is_del        INTEGER NOT NULL DEFAULT 0 CHECK (is_del in (0, 1)),
     dt            TEXT NOT NULL,
     PRIMARY KEY (module, name)
 );
