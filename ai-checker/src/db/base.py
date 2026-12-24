@@ -65,6 +65,10 @@ class DbBase:
         self._schema_sql = schema_sql 
         self._ready = False       # схема + сиды применены УСПЕШНО
         self._seeding = False     # посев идёт (защита от рекурсии)
+        # производные наборы: время жизни = время жизни ЭТОЙ БД
+        self._exts: dict[tuple[str, ...], frozenset[str]] = {}
+        self._terminal: frozenset[str] | None = None
+        self._resolved: frozenset[str] | None = None
 
     @property
     def schema_sql(self) -> str:
@@ -130,6 +134,46 @@ class DbBase:
         состояние БД, а не метка в коде."""
         seeds.run_all(con)
 
+    def file_exts(self, *types: str, con=None) -> frozenset[str]:
+        """Расширения заданных типов из projfiletypes. Без аргументов — все.
+        con=... — чтение тем же соединением во время посева."""
+        key = tuple(sorted(types))
+        if key not in self._exts:
+            if con is not None:
+                m = file_type_by_ext_con(con)
+            else:
+                with self.getconn() as c:
+                    m = file_type_by_ext_con(c)
+            sel = frozenset(e for e, t in m.items() if not types or t in types)
+            if not sel and self._ready:
+                sys.exit(f"ERROR: projfiletypes даёт пустой набор расширений "
+                         f"для {types or '(all)'} — посев не отработал?")
+            if not self._seeding:       # недосеянное не кэшируем
+                self._exts[key] = sel
+            return sel
+        return self._exts[key]
+
+    def terminal_statuses(self) -> frozenset[str]:
+        if self._terminal is None:
+            self._terminal = self._statuses_flag("terminal")
+        return self._terminal
+
+    def resolved_statuses(self) -> frozenset[str]:
+        if self._resolved is None:
+            self._resolved = self._statuses_flag("resolved")
+        return self._resolved
+
+    def _statuses_flag(self, col: str) -> frozenset[str]:
+        fallback = frozenset(
+            n for n, (_d, t, r) in STATUSES_META.items()
+            if (t if col == "terminal" else r))
+        try:
+            with self.getconn() as con:
+                rows = con.execute(
+                    f"SELECT name FROM statuses WHERE {col} = 1").fetchall()
+            return frozenset(r["name"] for r in rows) or fallback
+        except Exception:  # noqa: BLE001
+            return fallback            # ошибку не кэшируем
 
 _current: DbBase | None = None
 
@@ -1659,8 +1703,36 @@ def _file_type_tokens() -> dict[str, str]:
     return out
 
 
+def file_type_by_ext_con(con) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for r in con.execute("SELECT type, extension FROM projfiletypes"):
+        for tok in (r["extension"] or "").split(","):
+            tok = tok.strip()
+            if tok.startswith("."):
+                out[tok] = r["type"]
+    return out
+
+
 def file_type_by_ext() -> dict[str, str]:
     return {k: v for k, v in _file_type_tokens().items() if k.startswith(".")}
+
+
+_exts_cache: dict[tuple[str, ...], frozenset[str]] = {}
+
+
+def file_exts(*types: str) -> frozenset[str]:
+    """Расширения заданных типов из projfiletypes. Без аргументов — все.
+    Кэш на процесс (как terminal_statuses): вызывается в цикле на каждый
+    кандидат/правку, соединение на каждый — расточительно."""
+    key = tuple(sorted(types))
+    if key not in _exts_cache:
+        m = file_type_by_ext()
+        got = frozenset(e for e, t in m.items() if not types or t in types)
+        if not got:
+            sys.exit(f"ERROR: projfiletypes даёт пустой набор расширений "
+                     f"для {types or '(all)'} — посев не отработал?")
+        _exts_cache[key] = got
+    return _exts_cache[key]
 
 
 def file_type_by_name() -> dict[str, str]:
