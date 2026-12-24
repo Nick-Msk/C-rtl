@@ -30,7 +30,7 @@ def _find_home() -> Path:
 class ProjectPaths:
     name: str
     targetrepo_path: Path | None = None
-    # data_root: пока НЕ вводим — отдельный осознанный шаг
+    data_root: Path | None = None
 
     # ── код инструмента + реестр: фиксировано в home ────────────
     global_home_path:        ClassVar[Path] = _find_home()

@@ -157,12 +157,12 @@ def _make_current(pp: ProjectPaths) -> None:
     pp.current_lockfile_path.write_text(str(pp.repo_path) + "\n")
 
 
-def refresh() -> None:
+def refresh(*, force: bool = False) -> None:
     """Пересканировать ТЕКУЩИЙ проект. db-слой везде опирается на
     current, поэтому refresh намеренно без параметра."""
-
     pp = ProjectPaths.current()
     load_db(pp.db_path)
+    
     scanned = scan_modules(pp.repo_path)
     real = {n: p for n, p in scanned.items()
             if n != MODULE_ROOT}
@@ -178,6 +178,13 @@ def refresh() -> None:
     db.set_project_paths([str(pp.repo_path)], pp.name)
     db.projmodules_sync(scanned, pp.name)
     c = db.projfiles_sync(scan_project(pp.repo_path))
+
+    if force:
+            purged = db.projfiles_purge_deleted()
+            if purged:
+                print(f"[proj] {pp.name}: purged {purged} del=1 file(s) from DB",
+                      file=sys.stderr)
+
     print(f"[proj] {pp.name}: +{c['added']} added, {c['restored']} restored, "
           f"{c['retyped']} retyped, {c['deleted']} deleted", file=sys.stderr)
 
@@ -324,7 +331,7 @@ def _run(args) -> int:
     elif args.cmd == "delete":
         delete(args.name)
     elif args.cmd == "refresh":
-        refresh()
+        refresh(force=args.force)
     elif args.cmd == "list":
         list_all()
     elif args.cmd == "list-modules":
@@ -353,7 +360,9 @@ def main() -> int:
     d = sub.add_parser("delete", help="wipe project dirs (runsdata kept)")
     d.add_argument("name")
 
-    sub.add_parser("refresh", help="re-scan current project")
+    r = sub.add_parser("refresh", help="re-scan current project")
+    r.add_argument("--force", action="store_true",
+               help="purge del=1 files from DB before rescan")
     sub.add_parser("list", help="all attached projects, current marked")
     sub.add_parser("list-modules", help="modules of current project")
 

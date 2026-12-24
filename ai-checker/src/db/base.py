@@ -2061,4 +2061,9 @@ def latest_run_info(module: str) -> tuple[int | None, str | None]:
         if not row:
             return None, None
         return row["run_id"], row["ts"]
-    
+
+def projfiles_purge_deleted() -> int:
+    """Физически удалить строки с del=1. Возвращает число удалённых."""
+    with connect() as con:
+        cur = con.execute("DELETE FROM projfiles WHERE del = 1")
+        return cur.rowcount
