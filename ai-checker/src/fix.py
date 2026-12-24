@@ -1516,7 +1516,7 @@ def _print_final_summary(state: dict) -> None:
         print("\n" + usage_line("ai-fixer", state["all_usage"]))
 
 
-def _run(args, jobs: list[tuple[str, Path, Path]]) -> tuple[int, dict]:
+def _run_job(args, jobs: list[tuple[str, Path, Path]]) -> tuple[int, dict]:
     state = _prepare_run(args)
     state["model"] = None
     actor = db_status.fix_actor(args)
@@ -1643,7 +1643,7 @@ def _run(args) -> int:
 
     lock_fd = acquire_lock()
     try:
-        rc, _usage = _run(args, jobs)
+        rc, _usage = _run_job(args, jobs)
         for proj_name in db.known_projects():
             try:
                 import tracker_common
