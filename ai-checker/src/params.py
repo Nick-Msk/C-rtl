@@ -12,6 +12,8 @@ from pathlib import Path
 import db
 from common import AI_ROOT, rel_display
 from db import transition_state_machine as db_status
+from db.bootstrap import load_db
+from paths import ProjectPaths
 
 DEFAULT_SAVE = AI_ROOT / "config" / "ai-config-save.sql"
 
@@ -262,6 +264,11 @@ def cmd_transitions(args) -> int:
 
 
 def run(args) -> int:
+    # БД процесса: текущий проект, без него — главная (шаблон).
+    # конфиг правится и без прикреплённого проекта.
+    pp = ProjectPaths.current_or_none()
+    load_db(pp.db_path if pp else ProjectPaths.global_initdb_path)
+    
     if args.save is not None:
         return cmd_save(args.save)
     if args.restore is not None:
