@@ -42,11 +42,10 @@ def load_current_project() -> DbBase:
     про lock не знает и знать не должно."""
     return load_db(ProjectPaths.current().db_path)
 
-
-def _resolve(target: str | Path) -> Path:
+def _resolve(target):
     if isinstance(target, Path):
         return target
     name = target.removesuffix(".db")
     if not name:
         sys.exit("ERROR: load_db() got an empty db name")
-    return ProjectPaths.db_path_by_name(name)
+    return ProjectPaths(name="").db_path_by_name(name)

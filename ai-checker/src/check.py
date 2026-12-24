@@ -27,6 +27,7 @@ from common import (
     rotate_reports,
     wc_files,
 )
+from db.bootstrap import load_db
 from paths import MODULE_ROOT, ProjectPaths
 from report import (
     add_chunk_usage,
@@ -509,6 +510,53 @@ def _run_checks(args, model: str, runid: int) -> tuple[int, dict]:
     return 0, state
 
 
+def _run(args) -> int:
+    args.exclude_dir = list(set(args.exclude_dir))
+    args.base_url = llm.resolve_url(args.base_url)
+
+    if args.models:                       # БД и лок не нужны
+        for m in llm.check_health(args.base_url):
+            print(m)
+        return 0
+
+    llm.check_health(args.base_url)
+    try:
+        model = llm.resolve_model(args.base_url, args.model)
+    except llm.LLMError as e:
+        sys.exit(f"ERROR: {e}")
+    print(f"[ai-checker] endpoint={args.base_url} model={model}", file=sys.stderr)
+
+    # БД текущего проекта — до любого db-вызова
+    load_db(ProjectPaths.current().db_path)
+
+    lock_fd = acquire_lock()
+    try:
+        runid = db.llmrun_start(kind="check", url=args.base_url, name=model)
+        print(f"[ai-checker] runid={runid}", file=sys.stderr)
+        try:
+            rc, state = _run_checks(args, model, runid)
+        except BaseException:
+            db.llmrun_finish(runid, status="failed")
+            raise
+        usage = state["all_usage"]
+        db.llmrun_finish(runid, status="ok",
+                            in_tokens=usage["prompt_tokens"],
+                            out_tokens=usage["completion_tokens"],
+                            requests=usage["requests"])
+        
+        closed = _cleanup_old_branches(runid) if rc == 0 else []
+        for ln in tracker_summary(closed):
+            print(ln, file=sys.stderr)
+        for ln in tracker_summary(state["push_events"]):
+            print(ln, file=sys.stderr)
+        for ln in state["summaries"]:
+            print(ln, file=sys.stderr)
+        print(usage_line("ai-checker", usage), file=sys.stderr)
+        return rc
+    finally:
+        release_lock(lock_fd)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     g = ap.add_mutually_exclusive_group()
@@ -537,57 +585,9 @@ def main() -> int:
     ap.add_argument("--engine", default="",
                     help="review engine: chunk (default) | ast | ...; "
                          "see make ai-check-engines")
+
+    return _run(ap.parse_args())
     
-    args = ap.parse_args()
-
-    args.exclude_dir = list(set(args.exclude_dir))  # dedup
-
-    args.base_url = llm.resolve_url(args.base_url)
-
-    if args.models:
-        models = llm.check_health(args.base_url)
-        for m in models:
-            print(m)
-        return 0
-
-    llm.check_health(args.base_url)  # exits on error
-    try:
-        model = llm.resolve_model(args.base_url, args.model)
-    except llm.LLMError as e:
-        sys.exit(f"ERROR: {e}")
-    print(f"[ai-checker] endpoint={args.base_url} model={model}",
-          file=sys.stderr)
-
-    lock_fd = acquire_lock()
-    try:
-        runid = db.llmrun_start(kind="check", url=args.base_url,
-                                name=model)
-        print(f"[ai-checker] runid={runid}", file=sys.stderr)
-
-        try:
-            rc, state = _run_checks(args, model, runid)
-        except BaseException:
-            db.llmrun_finish(runid, status="failed")
-            raise
-
-        usage = state["all_usage"]
-        db.llmrun_finish(runid, status="ok",
-                         in_tokens=usage["prompt_tokens"],
-                         out_tokens=usage["completion_tokens"],
-                         requests=usage["requests"])
-        
-        closed = _cleanup_old_branches(runid) if rc == 0 else []
-        for ln in tracker_summary(closed):
-            print(ln, file=sys.stderr)
-        for ln in tracker_summary(state["push_events"]):
-            print(ln, file=sys.stderr)
-        for ln in state["summaries"]:
-            print(ln, file=sys.stderr)
-        print(usage_line("ai-checker", usage), file=sys.stderr)
-        return rc
-    finally:
-        release_lock(lock_fd)
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

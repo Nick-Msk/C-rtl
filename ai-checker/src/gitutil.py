@@ -20,8 +20,6 @@ import db
 from common import ROOT, rel_display
 from paths import MODULE_ROOT, ProjectPaths
 
-MERGE_AREA = ProjectPaths.global_mergearea_path
-
 FIX_LOG_SUBDIR = Path("logs") / "result"
 
 

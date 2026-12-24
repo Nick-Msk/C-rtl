@@ -28,37 +28,51 @@ def _find_home() -> Path:
 
 @dataclass(frozen=True)
 class ProjectPaths:
-    name: str                  # 'ngutils' — имя репозитория
-    targetrepo_path: Path | None = None     # 1. код на ФС, может лежать вне home
-    global_db_prefix: ClassVar[str] = "check-"
+    name: str
+    targetrepo_path: Path | None = None
+    # data_root: пока НЕ вводим — отдельный осознанный шаг
 
-    # ── global: инфраструктура инструмента ──────────────────────
-    global_home_path:           ClassVar[Path] = _find_home()
-    global_runs_path:           ClassVar[Path] = global_home_path / "runsdata"
-    global_reports_path:        ClassVar[Path] = global_home_path / "reports"
-    global_mergearea_path:      ClassVar[Path] = global_home_path / "mergearea"
-    global_astcheckout_path:    ClassVar[Path] = global_mergearea_path / "ast-checkout"
-    global_migration_path:      ClassVar[Path] = global_home_path / "migration"
-    global_prompt_path:         ClassVar[Path] = global_home_path / "prompts"
-    global_test_path:           ClassVar[Path] = global_home_path / "tests"
-    global_initdb_path:         ClassVar[Path] = global_runs_path / "check.db"
-    global_db_backup_path:      ClassVar[Path] = global_runs_path / "check_db_bkps"
-    global_lock_prefix:         ClassVar[str] = "lock."
+    # ── код инструмента + реестр: фиксировано в home ────────────
+    global_home_path:        ClassVar[Path] = _find_home()
+    global_runs_path:        ClassVar[Path] = global_home_path / "runsdata"
+    global_initdb_path:      ClassVar[Path] = global_runs_path / "check.db"
+    global_db_backup_path:   ClassVar[Path] = global_runs_path / "check_db_bkps"
+    global_lock_dir:         ClassVar[Path] = global_home_path / "lock"
+    global_lock_path:        ClassVar[Path] = global_lock_dir / "ai-checker.lock"
+    global_reports_path:     ClassVar[Path] = global_home_path / "reports"
+    global_mergearea_path:   ClassVar[Path] = global_home_path / "mergearea"
+    global_astcheckout_path: ClassVar[Path] = global_mergearea_path / "ast-checkout"
+    global_prompt_path:      ClassVar[Path] = global_home_path / "prompts"
+    global_config_path:      ClassVar[Path] = global_home_path / "config"
+    global_schema_path:      ClassVar[Path] = global_config_path / "check.sql"
+    global_migration_path:   ClassVar[Path] = global_home_path / "migration"
+    global_test_path:        ClassVar[Path] = global_home_path / "tests"
+    global_db_prefix:        ClassVar[str] = "check-"
+    global_lock_prefix:      ClassVar[str] = "lock."
     global_lock_current_prefix: ClassVar[str] = "lock.current."
-    global_config_path:         ClassVar[Path] = global_home_path / "config"
-    global_schema_path:         ClassVar[Path] = global_config_path / "check.sql"
 
     # 0. lock
     @property
     def lockfile_path(self) -> Path:
-        return self.global_runs_path / f"{self.global_lock_prefix}{self.name}"
+        return self.global_lock_dir / f"{self.global_lock_prefix}{self.name}"
 
     @property
     def current_lockfile_path(self) -> Path:
-        return (self.global_runs_path
+        return (self.global_lock_dir
                 / f"{self.global_lock_current_prefix}{self.name}")
 
-    global_lock_path: ClassVar[Path] = global_runs_path / "ai-checker.lock" # type: ignore
+    # ── данные исполнения: из data_root ────────────────────────────
+    @property
+    def _workspace(self) -> Path:
+        return self.data_root if self.data_root is not None else self.global_home_path
+
+    @property
+    def global_mergearea_path(self) -> Path:
+        return self._workspace / "mergearea"
+
+    @property
+    def _data(self) -> Path:
+        return self.data_root if self.data_root is not None else self.tool_root
     
     @property
     def repo_path(self) -> Path:
@@ -67,14 +81,6 @@ class ProjectPaths:
             sys.exit(f"ERROR: project {self.name!r} has no target repo; "
                         f"run ai-global-attach PROJPATH=<dir> PROJNAME={self.name}")
         return self.targetrepo_path
-    
-    def module_root(self, module: str) -> Path:
-        r = self.repo_path
-        return r if module == self.MODULE_ROOT else r / module
-
-    def module_root_rel(self, relpath: str) -> Path:
-        r = self.repo_path
-        return r if relpath == self.MODULE_ROOT else r / relpath
 
     # 2. рабочая область результата
     @property
@@ -133,10 +139,11 @@ class ProjectPaths:
 
     @classmethod
     def backup_path_for(cls, db_path: Path) -> Path:
-        """Каталог бэкапов по ФАЙЛУ БД, не по current-lock: carry_ddls
-        вызывается под use_db() для любой цели, а шаблон бэкапится
-        до появления текущего проекта."""
         return cls.global_db_backup_path / (cls.name_from_db(db_path) or "template")
+
+    @classmethod
+    def db_path_by_name(cls, dbname: str) -> Path:
+        return cls.global_runs_path / f"{dbname}.db"
 
     # отчёт: имя детерминировано, путь выводим без БД
     def report_file(self, module: str, engine: str, runid: int,
@@ -156,7 +163,7 @@ class ProjectPaths:
     def mkdirs(self) -> None:
         for d in (self.report_path, self.backup_path,
                   self.migration_backup_path, self.mergearea_path,
-                  self.global_astcheckout_path):
+                  self.global_astcheckout_path, self.global_lock_dir):
             d.mkdir(parents=True, exist_ok=True)
 
     # ── отладка: полная карта путей ─────────────────────────────
@@ -225,7 +232,7 @@ class ProjectPaths:
     @classmethod
     def all(cls) -> list[ProjectPaths]:
         seen: dict[str, ProjectPaths] = {}
-        for lf in sorted(cls.global_runs_path.glob(f"{cls.global_lock_prefix}*")):
+        for lf in sorted(cls.global_lock_dir.glob(f"{cls.global_lock_prefix}*")):
             if lf.is_file():
                 pp = cls.from_lock(lf)
                 seen.setdefault(pp.name, pp)
@@ -248,11 +255,6 @@ class ProjectPaths:
                 return pp
         sys.exit(f"ERROR: project {name!r} not attached; "
                  f"make ai-global-attach PROJPATH=<dir> PROJNAME={name}")
-
-
-    def checkout_module_root(self, module: str) -> Path:
-        return (self.astcheckout_path if module == self.MODULE_ROOT
-                else self.astcheckout_path / module)
 
     def baseline_container(self, module: str, runid: int | str) -> Path:
         return self.mergearea_path / f"{module}-{runid}"
@@ -277,22 +279,24 @@ class ProjectPaths:
                      + ", ".join(p.name for p in cur))
         return cur[0] if cur else None
 
-    @classmethod
-    def db_path_by_name(cls, dbname: str) -> Path:
-        """'check' | 'check-ngutils' | 'test_check' -> runsdata/<dbname>.db.
-        Префикс НЕ добавляется: имя БД полное, его знает вызывающий."""
-        return cls.global_runs_path / f"{dbname}.db"
-
     # paths.py
     @classmethod
     def report_key(cls, path: Path | str) -> str:
-        """Ключ report.path. Якорь ФИКСИРОВАННЫЙ (global_reports_path),
-        не env-зависимый OUT_ROOT: смена AI_CHECKER_OUT не должна менять
-        ключи уже записанных отчётов. Вне корня — громко."""
-
         p = Path(path).resolve()
         try:
             return str(p.relative_to(cls.global_reports_path))
         except ValueError:
             raise ValueError(f"report outside reports root: {p} "
                             f"(root={cls.global_reports_path})")
+
+    def module_root(self, module: str) -> Path:
+        r = self.repo_path
+        return r if module == MODULE_ROOT else r / module
+
+    def module_root_rel(self, relpath: str) -> Path:
+        r = self.repo_path
+        return r if relpath == MODULE_ROOT else r / relpath
+
+    def checkout_module_root(self, module: str) -> Path:
+        return (self.astcheckout_path if module == MODULE_ROOT
+                else self.astcheckout_path / module)

@@ -19,7 +19,7 @@ RUNS_ROOT = ProjectPaths.global_runs_path
 OUT_ROOT  = ProjectPaths.global_reports_path
 LOCK_PATH = ProjectPaths.global_lock_path
 
-_TESTING = os.environ.get("TESTING", "").strip().lower() in ("1","true","yes","on")
+_TESTING = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
 if _TESTING:
     _r = os.environ.get("AI_CHECKER_ROOT", "").strip()
     if not _r:
@@ -28,14 +28,17 @@ if _TESTING:
     OUT_ROOT = Path(os.environ.get("AI_CHECKER_OUT") or ROOT / "reports")
 else:
     _pp = ProjectPaths.current_or_none()
-    ROOT = _pp.targetrepo_path if _pp else Path.cwd()
-    OUT_ROOT = ProjectPaths.global_reports_path
+    ROOT = (_pp.targetrepo_path if (_pp and _pp.targetrepo_path) else Path.cwd())
+    OUT_ROOT = (_pp.global_reports_path if _pp
+                else ProjectPaths.global_home_path / "reports")
+LOCK_PATH = ProjectPaths.global_lock_path      # реестр, ClassVar — ок
 
-LOCK_PATH = ProjectPaths.global_lock_path
 FIX_DIR = OUT_ROOT / "fixes"
 
+LOCK_DIR = ProjectPaths.global_lock_dir
+
 def attachments() -> list[Path]:
-    return sorted(p for p in RUNS_ROOT.glob(
+    return sorted(p for p in LOCK_DIR.glob(
         f"{ProjectPaths.global_lock_prefix}*") if p.is_file())
 
 def lock_project(p: Path) -> str:
