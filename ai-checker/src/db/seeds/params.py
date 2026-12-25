@@ -36,6 +36,7 @@ PARAMS: dict[tuple[str, str], int | float | bool | str] = {
     ("fix", "verify_on_merge")      : False,
     ("fix", "verify_on_commit")     : True,
     ("fix", "keep_failed_worktree") : "1",
+    ("fix", "engine")               : "chunk",  # "движок fix-прогона (chunk|ast_libclang)"),
     ("llm", "url")                  : "http://127.0.0.1:1234",
     ("llm", "model_name")           : "",
     ("llm", "api-key")              : "test1",

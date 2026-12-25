@@ -41,7 +41,6 @@ from common import (
     gather_context_files,
     gather_files,
     iter_findings,
-    parse_excluded_tag,
     rel_display,
     release_lock,
     rotate_reports,
@@ -431,11 +430,12 @@ def make_diff(edits: list[tuple[Path, str, str, int]]) -> str:
 def _ensure_baseline(report_path: Path, module: Path) -> None:
     """Materialize the check report into the DB before any status read."""
 
-    excl = parse_excluded_tag(report_path.stem)
-    kind = "file" if report_path.parent.name == "_files" else "full"
+    pp = ProjectPaths.current()
+    kind = "file" if report_path.is_relative_to(pp.files_root) else "full"
     try:
-        db.ensure_report(report_path, module=module.name, kind=kind,
-                     excluded_dirs=",".join(excl))
+        db.ensure_report(report_path, 
+                         module=module.name, 
+                         kind=kind)
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: cannot adopt report into db: {exc}", file=sys.stderr)
 
@@ -452,8 +452,8 @@ def _module_of_report(rp: Path, fallback: str) -> str:
 def _resolve_jobs(args) -> list[tuple[str, Path, str]]:
     """(label, report_path, module) — module это ИМЯ из projmodules.
     Всё в рамках ТЕКУЩЕГО прикрепления."""
-    pp = ProjectPaths.current()
 
+    pp = ProjectPaths.current()
     if args.report:
         rp = Path(args.report)
         if not rp.is_absolute():
@@ -496,13 +496,18 @@ def _db_set_if_not_fixed(report_path: Path, finding: dict, status: str, *,
     _db_set(report_path, finding, status, actor=actor, **kw)
 
 
-def _db_set(report_path: Path, finding: dict, status: str, *,
-            actor: str, **kw) -> None:
+def _db_set(report_path: Path, 
+            finding: dict, 
+            status: str, 
+            *,
+            actor: str, 
+            **kw) -> None:
     """Пишет статус ТОЛЬКО если (cur -[actor]-> status) легален по
     transition_status. нелегальный переход — warning, без записи."""
 
+    key = ProjectPaths.report_key(report_path)
     try:
-        cur = db.get_status(report_path, finding) or db.conf.STATUS_ADDED
+        cur = db.get_status(key, finding) or db.conf.STATUS_ADDED
     except Exception:  # noqa: BLE001
         cur = db.conf.STATUS_ADDED
 
@@ -516,7 +521,10 @@ def _db_set(report_path: Path, finding: dict, status: str, *,
               file=sys.stderr)
         return
     try:
-        ok = db.update_issue_status(report_path, finding, status, **kw)
+        ok = db.update_issue_status(key, 
+                                    finding, 
+                                    status, 
+                                    **kw)
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: db update failed: {exc}", file=sys.stderr)
         return
@@ -525,18 +533,19 @@ def _db_set(report_path: Path, finding: dict, status: str, *,
               f"({db.finding_key_str(finding)} in {report_path.name}); "
               f"report not ingested?", file=sys.stderr)
 
-    props = db.status_proposals(
-                status, module=report_path.parent.name,
-                keys=db.finding_key_str(finding))
     reason_txt = kw.get("reason", "")
     try:
         import tracker_common
-        iid = db.issue_id_by_key(report_path, finding)
+        iid = db.issue_id_by_key(key, finding)
         if iid is not None:
             if status in (db.conf.STATUS_REJECTED, db.conf.STATUS_NO_ACTION):
                 tracker_common.close_decision_ticket(
                     iid, status, reason_txt, comment=kw.get("comment", ""))
             elif status in (db.conf.STATUS_FAILED, db.conf.STATUS_ANALYZE):
+                proj = (db.report_base(key) or {}).get("module") or ""
+                props = db.status_proposals(status, 
+                                            project=proj, 
+                                            keys=db.finding_key_str(finding))
                 tracker_common.comment_status(iid, status,
                     f"{reason_txt}\n\nNext: {props}" if props else reason_txt)
     except Exception as exc:  # noqa: BLE001
@@ -545,8 +554,10 @@ def _db_set(report_path: Path, finding: dict, status: str, *,
 def _clear_proposal(report_path: Path, finding: dict) -> None:
     """Best-effort proposal cleanup. Currently unused in _handle_finding
     (proposals are kept as history); reserved for admin tools."""
+
+    key = ProjectPaths.report_key(report_path)
     try:
-        db.clear_proposal(report_path, finding)
+        db.clear_proposal(key, finding)
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: proposal clear failed: {exc}", file=sys.stderr)
 
@@ -637,8 +648,10 @@ def _resolve_cached_edits(edits: list[dict], module: Path
     return parsed, None
 
 def _load_pending(report_path: Path, finding: dict) -> dict | None:
+
+    key = ProjectPaths.report_key(report_path)
     try:
-        return db.load_proposal(report_path, finding)
+        return db.load_proposal(key, finding)
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: proposal load failed: {exc}", file=sys.stderr)
         return None
@@ -854,10 +867,19 @@ def _classify_with_llm(finding,
     commit_msg = build_commit_msg(finding, ", ".join(rels), reason, explanation,
                                    commit_subject=commit_subject,
                                    project_name=module.name)
-    _save_proposal(report_path, finding, parsed, commit_msg, reason,
-                   runid=ctx["check_runid"], fix_runid=ctx["fix_runid"],
+    _save_proposal(report_path, 
+                   finding, 
+                   parsed, 
+                   commit_msg, 
+                   reason,
+                   runid=ctx["check_runid"], 
+                   fix_runid=ctx["fix_runid"],
                    commit_subject=commit_subject)
-    _db_set(report_path, finding, db.conf.STATUS_PROPOSED, actor=actor, reason=reason)
+    _db_set(report_path, 
+            finding, 
+            db.conf.STATUS_PROPOSED, 
+            actor=actor, 
+            reason=reason)
     return {"edits": parsed, "reason": reason, "explanation": explanation,
             "commit_msg": commit_msg, "commit_subject": commit_subject,
             "source": "llm", "dt": None}
@@ -943,10 +965,14 @@ def _save_proposal(report_path: Path, finding: dict,
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: proposal save failed: {exc}", file=sys.stderr)
 
-def _apply_or_report(outcome: dict, finding: dict, full_key: str,
-                     module: Path, report_path: Path,
+def _apply_or_report(outcome: dict, 
+                     finding: dict, 
+                     full_key: str,
+                     module: Path, 
+                     report_path: Path,
                      args, ctx: dict,
-                     applied: list[dict], skipped: list[str]) -> None:
+                     applied: list[dict], 
+                     skipped: list[str]) -> None:
     """Show diff; in --apply mode: confirm, commit, record status.
 
     This is the ONLY place where dry-run/commit/reject logic lives,
@@ -954,6 +980,8 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
     """
 
     pp = ProjectPaths.current()
+    key = ProjectPaths.report_key(report_path)
+    
     parsed = outcome["edits"]
     reason = outcome["reason"]
     explanation = outcome["explanation"]
@@ -975,7 +1003,7 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
             print(f"  [dry-run] cached proposal from {outcome['dt']}")
         else:
             print("  [dry-run] not applied (saved as proposal)")
-        _notify_tracker_proposal(report_path, finding, full_key,
+        _notify_tracker_proposal(key, finding, full_key,
                                  explanation, diff)
         ctx["ready"] += 1
         ctx["proposed"].append(full_key)
@@ -985,7 +1013,7 @@ def _apply_or_report(outcome: dict, finding: dict, full_key: str,
     # Best-effort: if db query fails or no link exists, ticket_id stays None.
     ticket_id = None
     try:
-        iid = db.issue_id_by_key(report_path, finding)
+        iid = db.issue_id_by_key(key, finding)
         if iid is not None:
             link = db.remote_link(iid)
             if link and not link["dry"] and link["remote_id"]:
@@ -1107,6 +1135,7 @@ def _handle_finding(idx: int, total: int, finding: dict,
     
 
 def _write_fix_report(label: str, 
+                      module: str,
                       source_report: Path, 
                       started: datetime,
                       duration: float, 
@@ -1116,8 +1145,9 @@ def _write_fix_report(label: str,
                       needs_review: list[dict], 
                       sysinfo: dict) -> Path:
     """Отчёт fix-прогона: reports/<attach>/fix/. Раскладку даёт paths."""
-    
-    out_dir = ProjectPaths.current().fix_path
+
+    pp = ProjectPaths.current()
+    out_dir = pp.fix_path(module, ctx["engine"]);
     out_dir.mkdir(parents=True, exist_ok=True)
     ts = started.strftime("%Y-%m-%d_%H-%M-%S")
     suffix = "_commit" if args.apply else ""
@@ -1138,6 +1168,7 @@ def _write_fix_report(label: str,
     body: list[str] = [
         f"**Source report:** `{rel_display(source_report)}`\n",
         f"**Mode:** {mode}\n",
+        f"**Engines:** check={ctx['check_engine']} fix={ctx['engine']}",
         f"**FIXLIST:** `{args.only or '*'}`\n\n",
         "## Summary\n\n",
         f"- applied: {len(applied)}\n",
@@ -1198,16 +1229,19 @@ def _write_fix_report(label: str,
               f"-> {rel_display(out_dir)}/hist/", file=sys.stderr)
     return out_path
 
-def _prepare_run(_args) -> dict:
-    """One-time setup: base branch, machine snapshot, accumulator state."""
+def _prepare_run() -> dict:
+    """One-time setup: machine snapshot + accumulator state.
+    Каталоги fix создаются по месту: модуль/движок здесь ещё неизвестны."""
+    
+    pp = ProjectPaths.current()
     base_branch = base_sha = None
 
-    FIX_DIR.mkdir(parents=True, exist_ok=True)
     ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
 
     sysinfo = system_info()
     try:
-        (OUT_ROOT / "_machine.json").write_text(
+        pp.machine_info_path.parent.mkdir(parents=True, exist_ok=True)
+        pp.machine_info_path.write_text(
             json.dumps(sysinfo, indent=2, ensure_ascii=False),
             encoding="utf-8")
     except OSError as exc:
@@ -1247,8 +1281,10 @@ def _load_resolved(report_path: Path,
     
 
 def _load_proposed(report_path: Path) -> set[tuple[int, int]]:
+
+    key = ProjectPaths.report_key(report_path)    
     try:
-        return db.proposed_finding_keys(report_path)
+        return db.proposed_finding_keys(key)
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: db query failed: {exc}", file=sys.stderr)
         return set()
@@ -1274,11 +1310,12 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
     """FIXLIST (key filter) + --limit + eligibility из transition_status.
     Знание о статусах здесь больше не живёт."""
 
+    key = ProjectPaths.report_key(report_path)
     findings = iter_findings(report_path, 0)
     
     only = db.fixlist_matcher(args.only, module=args.module or None)
     if only is not None:
-        rid = db.report_runid(report_path) or 0
+        rid = db.report_runid(key) or 0
         selected = [f for f in findings if _matches_fixlist(f, only, rid)]
         if not selected:
             print(f"  warn: FIXLIST matched nothing: {args.only!r}",
@@ -1304,12 +1341,12 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
     if getattr(args, "force_propose", False):   # support --force-propose
         eligible = set(eligible) | {db.STATUS_ANALYZE, db.STATUS_NO_ACTION}
 
-    statuses =  transition_state_machine.report_statuses(report_path)
+    statuses =  transition_state_machine.report_statuses(key)
 
     kept: list[dict] = []
     skipped: list[str] = []
     skipped_keys: dict[str, list[str]] = {}
-    rid = db.report_runid(report_path) or 0
+    rid = db.report_runid(key) or 0
     for f in findings:
         k = _issue_key_or_none(f)
         st = statuses.get(k, db.conf.STATUS_ADDED) if k else db.conf.STATUS_ADDED
@@ -1326,7 +1363,9 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
               file=sys.stderr)
         proj = args.module or report_path.parent.name
         for st in sorted(skipped_keys):
-            text = db.status_proposals(st, module=proj,
+            proj = args.module or (db.report_base(key) or {}).get("module") or ""
+            text = db.status_proposals(st, 
+                                       project=proj,
                                        keys=",".join(skipped_keys[st]))
             if text:
                 print(f"    {st}: {text}", file=sys.stderr)
@@ -1344,7 +1383,8 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
     return kept
 
 
-def _build_ctx(_label: str, args, model: str, state: dict) -> dict:
+def _build_ctx(args, model: 
+               str, state: dict) -> dict:
     """Per-module accumulator + params from DB."""
 
     max_source = db.get_param("fix", "max_source_chars", MAX_SOURCE_CHARS)
@@ -1354,6 +1394,7 @@ def _build_ctx(_label: str, args, model: str, state: dict) -> dict:
         "fix", "verify_targets",
         "test-{module},analyze-{module}").split(",") if t.strip()]
     verify_on_commit = db.get_param("fix", "verify_on_commit", True)
+    engine = db.get_param("fix", "engine", "chunk")
 
     return {
         "run_id": state["fix_runid"],
@@ -1373,11 +1414,12 @@ def _build_ctx(_label: str, args, model: str, state: dict) -> dict:
         "proposed": [],
         "verify_targets": verify_targets,
         "verify_on_commit": verify_on_commit,
+        "engine": engine,
     }
 
 def _process_project(label: str, 
                      report_path: Path, 
-                     module: Path,
+                     module: str,
                      findings: list[dict], 
                      args, model: str,
                      ctx: dict, 
@@ -1400,12 +1442,7 @@ def _process_project(label: str,
               file=sys.stderr)
         report_runid = 0
     ctx["check_runid"] = report_runid or 0
-
-    ctx["exclude_dirs"] = db.report_excluded(report_path)
-    if ctx["exclude_dirs"]:
-        print(f"  context: report excludes "
-              f"{', '.join(ctx['exclude_dirs'])} → whole-module "
-              f"fallback skips them", file=sys.stderr)
+    ctx["check_engine"] = db.project_engine(module)
 
     info = db.report_base(report_path) or {}
     refresh = bool(getattr(args, "refetch", False)
@@ -1443,9 +1480,18 @@ def _process_project(label: str,
 
     merge_usage(state["all_usage"], ctx["usage"])
 
-    report_out = _write_fix_report(label, report_path, started, dt,
-                                    ctx, args, applied, skipped,
-                                    needs_review, state["sysinfo"])
+    report_out = _write_fix_report(label, 
+                                   module,
+                                   report_path, 
+                                   started, 
+                                   dt,
+                                   ctx, 
+                                   args, 
+                                   applied, 
+                                   skipped,
+                                   needs_review, 
+                                   state["sysinfo"])
+    
     _print_project_summary(label, ctx, applied, skipped, needs_review,
                            dt, report_out)
 
@@ -1454,8 +1500,14 @@ def _process_project(label: str,
 
     if applied:
         _print_applied_branches(applied, ctx["base_branch"], ctx["run_id"])
-        log_path = _write_json_log(label, state["ts"], ctx, dt,
-                                   applied, skipped, needs_review)
+        log_path = _write_json_log(label, 
+                                   module,
+                                   state["ts"], 
+                                   ctx, 
+                                   dt,
+                                   applied, 
+                                   skipped, 
+                                   needs_review)
         print(f"[ai-fixer] json log:    {rel_display(log_path)}")
         state["created_all"].append((label, ctx["run_id"], applied))
 
@@ -1564,7 +1616,8 @@ def _print_final_summary(state: dict) -> None:
 
 
 def _run_job(args, jobs: list[tuple[str, Path, Path]]) -> tuple[int, dict]:
-    state = _prepare_run(args)
+
+    state = _prepare_run()
     state["model"] = None
     actor =  transition_state_machine.fix_actor(args)
     needs_llm = actor in ( transition_state_machine.ACT_CLASSIFY,  transition_state_machine.ACT_PROPOSE)
@@ -1579,8 +1632,10 @@ def _run_job(args, jobs: list[tuple[str, Path, Path]]) -> tuple[int, dict]:
         if not _confirm_selection(findings, args):
             raise SystemExit(130)         # как ctrl-c: до llmrun_start
 
+        key = ProjectPaths.report_key(report_path)
+
         try:
-            report_runid = db.report_runid(report_path) or 0
+            report_runid = db.report_runid(key) or 0
         except Exception as exc:  # noqa: BLE001
             print(f"  warn: cannot resolve report.run_id: {exc}",
                   file=sys.stderr)
@@ -1604,11 +1659,17 @@ def _run_job(args, jobs: list[tuple[str, Path, Path]]) -> tuple[int, dict]:
         db.llmrun_set_model(runid, state["model"] or "(cached)")
 
         model = state["model"] or "(cached)"
-        ctx = _build_ctx(label, args, model, state)
+        ctx = _build_ctx(args, model, state)
         status = "ok"
         try:
-            _process_project(label, report_path, module, findings,
-                             args, model, ctx, state)
+            _process_project(label, 
+                             report_path, 
+                             module, 
+                             findings,
+                             args, 
+                             model, 
+                             ctx, 
+                             state)
         except BaseException:
             status = "failed"
             raise
@@ -1635,11 +1696,20 @@ def classify_system(ctx: dict) -> str:
             .replace("@LOCAL_RULES@", _LOCAL_RULES_STRICT)
             .replace("@MAX_DIFF@", str(ctx["max_diff_lines"]) ) )
 
-def _notify_tracker_commit(report_path, finding, full_key, sha, branch,
-                           files, reason, explanation, diff) -> None:
+def _notify_tracker_commit(report_path, 
+                           finding, 
+                           full_key, 
+                           sha, 
+                           branch,
+                           files, 
+                           reason, 
+                           explanation, 
+                           diff) -> None:
     try:
+        key = ProjectPaths.report_key(report_path)
+
         import tracker_common
-        iid = db.issue_id_by_key(report_path, finding)
+        iid = db.issue_id_by_key(key, finding)
         if iid is None:
             return
         web = remote_web_url()
@@ -1660,8 +1730,10 @@ def _notify_tracker_commit(report_path, finding, full_key, sha, branch,
 def _notify_tracker_proposal(report_path, finding, full_key,
                              explanation, diff) -> None:
     try:
+        key = ProjectPaths.report_key(report_path)
+
         import tracker_common
-        iid = db.issue_id_by_key(report_path, finding)
+        iid = db.issue_id_by_key(key, finding)
         if iid is None:
             return
         body = (f"**ai-checker: fix proposed automatically**  "

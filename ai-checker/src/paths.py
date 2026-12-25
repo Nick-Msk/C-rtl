@@ -110,6 +110,10 @@ class ProjectPaths:
     def migration_backup_path(self) -> Path:
         return self.global_migration_path / "backups" / self.name
 
+    @property
+    def machine_info_path(self) -> Path:
+        return self.global_reports_path / "_machine.json"
+
     # 9. движок
     def engine_path(self, module: str, engine: str) -> Path:
         return self.report_path / module / engine
@@ -125,13 +129,35 @@ class ProjectPaths:
     def engine_hist_path(self, module: str, engine: str) -> Path:
         return self.engine_path(module, engine) / "hist"
 
-    # 10. fix — reports/<project>/fix/<module>/, симметрично engine_path
-    def fix_path(self, module: str) -> Path:
-        return self.report_path / "fix" / module
+        # 10. fix — reports/<project>/fix/<module>/<engine>, симметрично engine_path
+    def fix_path(self, module: str, engine: str) -> Path:
+        return self.report_path / "fix" / module / engine
 
-    @property
-    def fix_logs_path(self) -> Path:
-        return self.fix_path / "logs"
+    def fix_hist_path(self, module: str, engine: str) -> Path:
+        return self.fix_path(module, engine) / "hist"
+
+    def fix_logs_path(self, module: str, engine: str) -> Path:
+        return self.fix_path(module, engine) / "logs"
+
+    def fix_report_file(self, module: str, engine: str, fix_runid: int,
+                        started: datetime, *, apply: bool = False) -> Path:
+        ts = started.strftime("%Y-%m-%d_%H-%M-%S")
+        suffix = "_commit" if apply else ""
+        return self.fix_path(module, engine) / f"{fix_runid}_{ts}{suffix}.md"
+
+    def fix_log_file(self, module: str, engine: str, fix_runid: int,
+                     ts: str, label: str) -> Path:
+        return self.fix_logs_path(module, engine) / f"{fix_runid}_{ts}_{label}.json"
+
+    def find_fix_report(self, module: str, engine: str,
+                        fix_runid: int) -> Path | None:
+        pat = f"{fix_runid}_*.md"
+        for d in (self.fix_path(module, engine),
+                  self.fix_hist_path(module, engine)):
+            hit = sorted(d.glob(pat))
+            if hit:
+                return hit[-1]
+        return None
 
     @classmethod
     def name_from_db(cls, db_path: Path) -> str:
@@ -195,7 +221,9 @@ class ProjectPaths:
             ("mergearea_path",             self.mergearea_path),
             ("astcheckout_path",           self.astcheckout_path),
             ("migration_backup_path",      self.migration_backup_path),
-            ("fix_path",                   self.fix_path),
+            ("fix_path",                   self.fix_path(module, engine)),
+            ("fix_hist_path",              self.fix_hist_path(module, engine)),
+            ("fix_logs_path",              self.fix_logs_path(module, engine)),
             ("engine_path",                self.engine_path(module, engine)),
             ("engine_graph_path",
              self.engine_graph_path(module, engine, runid)),
@@ -300,10 +328,6 @@ class ProjectPaths:
     def checkout_module_root(self, module: str) -> Path:
         return (self.astcheckout_path if module == MODULE_ROOT
                 else self.astcheckout_path / module)
-
-    @property
-    def machine_info_path(self) -> Path:
-        return self.global_reports_path / "_machine.json"
 
     def files_engine_path(self, engine: str) -> Path:
         """Одиночный файл (--file): вне проектной разбивки."""

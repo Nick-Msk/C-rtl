@@ -185,6 +185,23 @@ def _load() -> Config:
     return Config(params=params, trackers=trackers)
 
 
+def _check_engines(con, errors: list[str], critical: list[str]) -> None:
+    known = {r["type"] for r in con.execute("SELECT type FROM engines")}
+    if not known:
+        critical.append("engines: таблица пуста — посев не отработал")
+        return
+    for mod in ("check", "fix"):
+        row = con.execute(
+            "SELECT value FROM params WHERE module = ? AND name = 'engine' "
+            "AND is_del = 0", (mod,)).fetchone()
+        if row is None:
+            critical.append(f"params: {mod}.engine отсутствует")
+        elif row["value"] not in known:
+            critical.append(
+                f"params: {mod}.engine={row['value']!r} нет в engines.type "
+                f"(известны: {', '.join(sorted(known))})")
+
+
 def validate_params() -> tuple[list[str], list[str]]:
     """Run every validator over ONE config snapshot.
     Returns (all_messages, critical_messages)."""

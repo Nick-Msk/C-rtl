@@ -295,7 +295,9 @@ def report_excluded(report_key: str) -> list[str]:
         return row["excluded_dirs"].split(",")
     return parse_excluded_tag(Path(report_key).stem)   # not ingested yet
 
-def status_proposals(status: str, project: str = "", keys: str = "") -> str:
+def status_proposals(status: str, 
+                     project: str = "", 
+                     keys: str = "") -> str:
     """English next-step guidance for a status, with <project>/<keys>
     substituted. Empty for terminal/no-guidance statuses."""
 
