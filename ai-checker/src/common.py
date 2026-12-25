@@ -56,6 +56,7 @@ def current_lock() -> Path | None:
 # ── Finding parsing ──────────────────────────────────────────────────
 PART_HDR_RE = re.compile(r"Part[ \t]+(\d+)/\d+")
 TABLE_LOCAL_BASE = 1000
+MAX_DIFF_LINES = 20
 
 # ── Extensions ───────────────────────────────────────────────────────
 SRC_EXTS = {".h", ".hpp", ".c", ".cc", ".cpp", ".cxx"}

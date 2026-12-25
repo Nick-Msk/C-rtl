@@ -31,7 +31,7 @@ import db.conf
 import llm
 from common import (
     DEFAULT_LIMIT,
-    FIX_DIR,
+    MAX_DIFF_LINES,
     MAX_SOURCE_CHARS,
     OUT_ROOT,
     SRC_EXTS,
@@ -70,8 +70,6 @@ from report import (
 )
 from sysinfo import system_info
 from testbuild import build_commit_msg, commit_with_retries
-
-MAX_DIFF_LINES = 20
 
 _LOCAL_RULES_STRICT = """
  At most 2 files. Two only if they are a paired source/header in the same
@@ -1027,19 +1025,27 @@ def _apply_or_report(outcome: dict,
     except (ValueError, TypeError):
         chunk_id, local_id = 0, 0
     branch = make_fix_branch_name(
-                        module.name, ctx["fix_runid"], ctx["seq"],
+                        module, ctx["fix_runid"], ctx["seq"],
                         chunk_id, local_id,
                         check_runid=ctx.get("check_runid", 0),
                         ticket_id=ticket_id)
-    
-    verify = (make_verifier(module.name, ctx["verify_targets"],
-                            log_dir=FIX_DIR / "logs")
+
+    verify = None
+    if ctx.get("verify_on_commit") and ctx.get("verify_targets"):
+        ctx["log_dir"].mkdir(parents=True, exist_ok=True)
+        verify = (make_verifier(module.name, ctx["verify_targets"],
+                            log_dir=ctx["log_dir"])
               if ctx.get("verify_on_commit") and ctx.get("verify_targets")
               else None)
     try:
         res = commit_with_retries(
-            module=module, finding=finding, args=args, ctx=ctx,
-            chunk_id=chunk_id, local_id=local_id, branch=branch,
+            module=module, 
+            finding=finding, 
+            args=args, 
+            ctx=ctx,
+            chunk_id=chunk_id, 
+            local_id=local_id, 
+            branch=branch,
             edits=outcome["edits"],
             subject=outcome.get("commit_subject", ""),
             reason=reason, explanation=explanation, verify=verify)
@@ -1392,7 +1398,8 @@ def _build_ctx(args, model:
     fix_temp = db.get_param("fix", "temperature", 0.0)
     verify_targets = [t.strip() for t in db.get_param(
         "fix", "verify_targets",
-        "test-{module},analyze-{module}").split(",") if t.strip()]
+        "test-{project},analyze-{project}").split(",") if t.strip()]
+    
     verify_on_commit = db.get_param("fix", "verify_on_commit", True)
     engine = db.get_param("fix", "engine", "chunk")
 
@@ -1441,8 +1448,12 @@ def _process_project(label: str,
         print(f"  warn: cannot resolve report.run_id: {exc}",
               file=sys.stderr)
         report_runid = 0
+
+    pp = ProjectPaths.current()
     ctx["check_runid"] = report_runid or 0
     ctx["check_engine"] = db.project_engine(module)
+    ctx["repo_root"] = pp.repo_path
+    ctx["log_dir"] = pp.fix_logs_path(module, ctx["engine"])
 
     info = db.report_base(report_path) or {}
     refresh = bool(getattr(args, "refetch", False)
@@ -1471,8 +1482,15 @@ def _process_project(label: str,
         t_finding = time.perf_counter()
         files = gather_context_files(finding, module)
 
-        _handle_finding(idx, len(findings), finding, module,
-                        report_path, files, args, model, ctx,
+        _handle_finding(idx, 
+                        len(findings), 
+                        finding, 
+                        module,
+                        report_path, 
+                        files, 
+                        args, 
+                        model, 
+                        ctx,
                         applied, skipped, needs_review)
         ctx["finding_durs"].append(time.perf_counter() - t_finding)
         
@@ -1576,10 +1594,18 @@ def _print_needs_review(needs_review: list[dict]) -> None:
             print(f"    direction: {v['direction']}")
 
 
-def _write_json_log(label: str, ts: str, ctx: dict, dt: float,
-                    applied: list[dict], skipped: list[str],
+def _write_json_log(label: str, 
+                    module: str,
+                    ts: str, 
+                    ctx: dict, 
+                    dt: float,
+                    applied: list[dict], 
+                    skipped: list[str],
                     needs_review: list[dict]) -> Path:
-    log_path = FIX_DIR / f"{ctx['fix_runid']}_{ts}_{label}.json"
+    
+    log_path = ProjectPaths.current().fix_log_file(
+        module, ctx["engine"], ctx["fix_runid"], ts, label)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
     log_path.write_text(json.dumps({
         "module": label,
         "base_branch": ctx["base_branch"],
