@@ -23,7 +23,7 @@ def _find_home() -> Path:
     for p in Path(__file__).resolve().parents:
         if all((p / m).exists() for m in markers):
             return p
-    sys.exit(f"ERROR: ai-checker home not found above {__file__}; "
+    raise RuntimeError(f"ERROR: ai-checker home not found above {__file__}; "
              f"need an ancestor with {' + '.join(markers)}")
 
 @dataclass(frozen=True)
@@ -78,7 +78,7 @@ class ProjectPaths:
     def repo_path(self) -> Path:
         """Корень целевого репозитория; громкий отказ для init-only."""
         if self.targetrepo_path is None:
-            sys.exit(f"ERROR: project {self.name!r} has no target repo; "
+            raise RuntimeError(f"ERROR: project {self.name!r} has no target repo; "
                         f"run ai-global-attach PROJPATH=<dir> PROJNAME={self.name}")
         return self.targetrepo_path
 
@@ -125,10 +125,13 @@ class ProjectPaths:
     def engine_hist_path(self, module: str, engine: str) -> Path:
         return self.engine_path(module, engine) / "hist"
 
-    # 10. fix — пока проектный, разбивка по движкам позже
+    # 10. fix — reports/<project>/fix/<module>/, симметрично engine_path
+    def fix_path(self, module: str) -> Path:
+        return self.report_path / "fix" / module
+
     @property
-    def fix_path(self) -> Path:
-        return self.report_path / "fix"
+    def fix_logs_path(self) -> Path:
+        return self.fix_path / "logs"
 
     @classmethod
     def name_from_db(cls, db_path: Path) -> str:
@@ -218,7 +221,7 @@ class ProjectPaths:
             return cls(name=name, targetrepo_path=None)   # init-only lock
         p = Path(raw)
         if not p.is_absolute() or not p.is_dir():
-            sys.exit(f"ERROR: {lock.name} points to a bad path: {raw!r}")
+            raise RuntimeError(f"ERROR: {lock.name} points to a bad path: {raw!r}")
         return cls(name=name, targetrepo_path=p.resolve())
 
     @property
@@ -242,26 +245,23 @@ class ProjectPaths:
     def current(cls) -> ProjectPaths:
         cur = [p for p in cls.all() if p.current_lockfile_path.exists()]
         if len(cur) != 1:
-            sys.exit(f"ERROR: expected exactly one current project, found "
+            raise RuntimeError(f"ERROR: expected exactly one current project, found "
                      f"{len(cur)}; make ai-proj-use PROJNAME=<proj>")
         return cur[0]
 
     @classmethod
     def by_name(cls, name: str) -> ProjectPaths:
         if not name.strip():
-            sys.exit("ERROR: empty project name; attached: make ai-global-list")
+            raise RuntimeError("ERROR: empty project name; attached: make ai-global-list")
         for pp in cls.all():
             if pp.name == name:
                 return pp
-        sys.exit(f"ERROR: project {name!r} not attached; "
+        raise RuntimeError(f"ERROR: project {name!r} not attached; "
                  f"make ai-global-attach PROJPATH=<dir> PROJNAME={name}")
 
     def baseline_container(self, module: str, runid: int | str) -> Path:
         return self.mergearea_path / f"{module}-{runid}"
 
-    @property
-    def fix_logs_path(self) -> Path:
-        return self.fix_path / "logs"
 
     @classmethod
     def name_from_lock(cls, lock: Path) -> str:
@@ -275,7 +275,7 @@ class ProjectPaths:
     def current_or_none(cls) -> ProjectPaths | None:
         cur = [p for p in cls.all() if p.current_lockfile_path.exists()]
         if len(cur) > 1:
-            sys.exit("ERROR: several current locks: "
+            raise RuntimeError("ERROR: several current locks: "
                      + ", ".join(p.name for p in cur))
         return cur[0] if cur else None
 

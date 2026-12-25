@@ -37,7 +37,7 @@ from common import (
     SRC_EXTS,
     acquire_lock,
     allowed_top_dirs,
-    discover_projects,
+    discover_modules,
     gather_context_files,
     gather_files,
     iter_findings,
@@ -59,7 +59,7 @@ from gitutil import (
     make_verifier,
     remote_web_url,
 )
-from paths import ProjectPaths
+from paths import MODULE_ROOT, ProjectPaths
 from report import (
     add_chunk_usage,
     format_header_md,
@@ -178,11 +178,16 @@ def latest_report_for_module(module: str) -> Path | None:
     """Новейший отчёт модуля. Раскладку даёт paths (reports/<attach>/
     <module>/<engine>/, включая hist/), выбор newest — политика fix."""
 
-    d = ProjectPaths.current().module_report_path(module)
-    if not d.is_dir():
+    pp = ProjectPaths.current()
+    engine = db.project_engine(module)
+    if not engine:
         return None
-    reports = sorted(d.rglob("*.md"), key=lambda p: p.stat().st_mtime)
-    return reports[-1] if reports else None
+    for d in (pp.engine_path(module, engine),
+              pp.engine_hist_path(module, engine)):
+        hits = sorted(d.glob("*.md"), key=lambda p: p.stat().st_mtime)
+        if hits:
+            return hits[-1]
+    return None
 
 
 def module_report_path(self, module: str) -> Path:
@@ -191,11 +196,12 @@ def module_report_path(self, module: str) -> Path:
 
 
 def latest_report_for_file(stem: str) -> Path | None:
-    d = OUT_ROOT / "_files"
+    d = ProjectPaths.current().files_root
     if not d.is_dir():
         return None
-    reports = sorted(d.glob(f"*_{stem}*.md"))
+    reports = sorted(d.rglob(f"*_{stem}*.md"), key=lambda p: p.stat().st_mtime)
     return reports[-1] if reports else None
+
 
 def build_prompt(finding: dict, 
                  module: Path, 
@@ -432,46 +438,63 @@ def _ensure_baseline(report_path: Path, module: Path) -> None:
                      excluded_dirs=",".join(excl))
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: cannot adopt report into db: {exc}", file=sys.stderr)
-    
-# ── Main ─────────────────────────────────────────────────────────────
-def _resolve_jobs(args) -> list[tuple[str, Path, Path]]:
+
+
+def _module_of_report(rp: Path, fallback: str) -> str:
+    """Модуль отчёта — из БД, не из геометрии каталогов."""
+    try:
+        info = db.report_base(ProjectPaths.report_key(rp))
+    except Exception:  # noqa: BLE001
+        info = None
+    return (info or {}).get("module") or fallback
+
+
+def _resolve_jobs(args) -> list[tuple[str, Path, str]]:
+    """(label, report_path, module) — module это ИМЯ из projmodules.
+    Всё в рамках ТЕКУЩЕГО прикрепления."""
+    pp = ProjectPaths.current()
+
     if args.report:
         rp = Path(args.report)
         if not rp.is_absolute():
             rp = (Path.cwd() / rp).resolve()
         if not rp.is_file():
-            sys.exit(f"ERROR: report not found: {rp}")
-        proj = rp.parent.parent if rp.parent.name == "_files" else rp.parent
-        return [(rp.stem, rp, proj)]
+            raise RuntimeError(f"report not found: {rp}")
+        return [(rp.stem, rp, _module_of_report(rp, args.module or MODULE_ROOT))]
+
     if args.file:
         f = Path(args.file)
         if not f.is_absolute():
             f = (Path.cwd() / f).resolve()
         if not f.is_file():
-            sys.exit(f"ERROR: file not found: {f}")
+            raise RuntimeError(f"file not found: {f}")
         rp = latest_report_for_file(f.stem)
         if not rp:
-            raise RuntimeError(f"ERROR: no report in {ProjectPaths.current().files_root / '_files'} "
-                     f"for '{f.stem}'. Run 'make ai-check-file' first.")
-        return [(f"files-{f.stem}", rp, f.parent.parent)]
-    projects = discover_projects()
+            raise RuntimeError(f"no report in {pp.files_root} for "
+                               f"'{f.stem}'; run 'make ai-check-file' first")
+        return [(f"files-{f.stem}", rp, MODULE_ROOT)]
+
+    modules = discover_modules()
     if args.module:
-        projects = [p for p in projects if p.name == args.module]
-        if not projects:
-            sys.exit(f"ERROR: unknown module '{args.module}'")
-    out: list[tuple[str, Path, Path]] = []
-    for p in projects:
-        rp = latest_report_for_module(p.name)
+        if args.module not in modules:
+            raise RuntimeError(f"unknown module '{args.module}'")
+        modules = [args.module]
+
+    out: list[tuple[str, Path, str]] = []
+    for m in modules:
+        rp = latest_report_for_module(m)
         if rp:
-            out.append((p.name, rp, p))
+            out.append((m, rp, m))
     if not out:
-        raise RuntimeError(f"ERROR: no reports in {ProjectPaths.current().report_path}. Run 'make ai-check' first.")
+        raise RuntimeError(f"no reports under {pp.report_path}; "
+                           f"run 'make ai-check' first")
     return out
 
 
 def _db_set_if_not_fixed(report_path: Path, finding: dict, status: str, *,
                          actor: str, **kw) -> None:
     _db_set(report_path, finding, status, actor=actor, **kw)
+
 
 def _db_set(report_path: Path, finding: dict, status: str, *,
             actor: str, **kw) -> None:
@@ -1092,8 +1115,9 @@ def _write_fix_report(label: str,
                       skipped: list[str],
                       needs_review: list[dict], 
                       sysinfo: dict) -> Path:
-    """Write a fix-run report under build/ai-checker/<label>/fix/."""
-    out_dir = OUT_ROOT / label / "fix"
+    """Отчёт fix-прогона: reports/<attach>/fix/. Раскладку даёт paths."""
+    
+    out_dir = ProjectPaths.current().fix_path
     out_dir.mkdir(parents=True, exist_ok=True)
     ts = started.strftime("%Y-%m-%d_%H-%M-%S")
     suffix = "_commit" if args.apply else ""

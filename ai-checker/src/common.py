@@ -190,16 +190,43 @@ def allowed_top_dirs() -> frozenset[str]:
     return frozenset(p.name for p in discover_projects())
 
 
-def discover_projects() -> list[Path]:
-    if _TESTING:
-        return sorted(p for p in ROOT.iterdir()
-                      if p.is_dir() and (p / "src").is_dir())
+def _context() -> ProjectPaths:
+    """pp ЭТОГО процесса. Нет лока -> песочница: объект из транспорта.
+    Единственное место, где про это знают."""
+    pp = ProjectPaths.current_or_none()
+    if pp is not None:
+        return pp
+    r = os.environ.get("AI_CHECKER_ROOT", "").strip()
+    if not r:
+        raise RuntimeError("no current project; "
+                           "make ai-global-attach PROJPATH=<dir> PROJNAME=<name>")
+    return ProjectPaths(name="sandbox", targetrepo_path=Path(r).resolve())
+
+# TODO: remove that to bootstrap, coomon must NOT know
+def _alive_modules(pp: ProjectPaths) -> list[dict]:
+    """Живые модули: один запрос, один отказ. Песочница — из каталогов."""
+    if ProjectPaths.current_or_none() is None:
+        root = pp.repo_path
+        return [{"name": p.name, "relativepath": p.name}
+                for p in sorted(root.iterdir())
+                if p.is_dir() and (p / "src").is_dir()]
     import db
-    pp = ProjectPaths.current()          # был db.get_project_paths()[0]
     mods = [m for m in db.proj_modules() if not m["excl"]]
     if not mods:
-        sys.exit(f"ERROR: {pp.name} has no modules; make ai-proj-refresh")
-    return [pp.module_root_rel(m["relativepath"]) for m in mods]
+        raise RuntimeError(f"{pp.name} has no modules; make ai-proj-refresh")
+    return mods
+
+
+def discover_projects() -> list[Path]:
+    """Геометрия: корни модулей на диске."""
+    pp = _context()
+    return [pp.module_root_rel(m["relativepath"]) for m in _alive_modules(pp)]
+
+
+def discover_modules() -> list[str]:
+    """Имена: ключи в projmodules ('.', 'log')."""
+    return [m["name"] for m in _alive_modules(_context())]
+
 
 def rel_display(p: Path) -> str:
     """Human-readable path relative to the workspace (AI_ROOT.parent),
@@ -487,21 +514,6 @@ def resolve_path(token: str, project: Path) -> Path | None:
         except (ValueError, OSError):
             continue
     return None
-
-
-def discover_modules() -> list[str]:
-    """ИМЕНА модулей текущего прикрепления. Путь — производное от
-    relativepath, а не источник имени: каталог может называться как
-    угодно (proj1), модуль — '.' или 'log'."""
-    if _TESTING:
-        return sorted(p.name for p in ROOT.iterdir()
-                      if p.is_dir() and (p / "src").is_dir())
-    import db
-    pp = ProjectPaths.current()
-    mods = [m["name"] for m in db.proj_modules() if not m["excl"]]
-    if not mods:
-        sys.exit(f"ERROR: {pp.name} has no modules; make ai-proj-refresh")
-    return mods
 
 
 def module_relpaths() -> dict[str, str]:

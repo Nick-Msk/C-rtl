@@ -228,7 +228,8 @@ def _build_ctx(name: str, args, model:
     engine = state["engine"]
     tag = excluded_tag(sorted(set(args.exclude_dir))) if not args.file else ""
     if args.file:
-        sub = OUT_ROOT / "_files" / engine
+        sub = (ProjectPaths.current().files_root / engine if args.file
+                else pp.engine_path(name, engine))
         stem = f"{state['ts']}_{name}{tag}"
     else:
         sub = pp.engine_path(name, engine)      # владелец путей — paths
