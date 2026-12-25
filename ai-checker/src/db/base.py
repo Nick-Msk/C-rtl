@@ -69,6 +69,53 @@ class DbBase:
         self._exts: dict[tuple[str, ...], frozenset[str]] = {}
         self._terminal: frozenset[str] | None = None
         self._resolved: frozenset[str] | None = None
+        self._ftypes: dict[str, str] | None = None          # token -> type
+        self._exts: dict[tuple[str, ...], frozenset[str]] = {}
+
+    # единственный запрос к таблице — ВСЕГДА на переданном con
+    @staticmethod
+    def _file_types_con(con) -> list[dict]:
+        return [dict(r) for r in con.execute(
+            "SELECT type, extension, descr FROM projfiletypes ORDER BY type")]
+
+    def file_types(self, con=None) -> list[dict]:
+        if con is not None:
+            return self._file_types_con(con)
+        with self.getconn() as c:
+            return self._file_types_con(c)
+
+    def _tokens(self, con=None) -> dict[str, str]:
+        if self._ftypes is not None:
+            return self._ftypes
+        m: dict[str, str] = {}
+        for r in self.file_types(con):
+            for tok in (r["extension"] or "").split(","):
+                tok = tok.strip()
+                if tok:
+                    m[tok] = r["type"]
+        if not self._seeding:            # недосеянное не кэшируем
+            self._ftypes = m
+        return m
+
+    def file_type_by_ext(self, con=None) -> dict[str, str]:
+        return {k: v for k, v in self._tokens(con).items() if k.startswith(".")}
+
+    def file_type_by_name(self, con=None) -> dict[str, str]:
+        return {k: v for k, v in self._tokens(con).items()
+                if not k.startswith(".")}
+
+    def file_exts(self, *types: str, con=None) -> frozenset[str]:
+        key = tuple(sorted(types))
+        if key in self._exts:
+            return self._exts[key]
+        m = self.file_type_by_ext(con)
+        sel = frozenset(e for e, t in m.items() if not types or t in types)
+        if not sel and self._ready:      # во время посева пусто — нормально
+            sys.exit(f"ERROR: projfiletypes даёт пустой набор расширений "
+                     f"для {types or '(all)'} — посев не отработал?")
+        if not self._seeding:
+            self._exts[key] = sel
+        return sel
 
     @property
     def schema_sql(self) -> str:
@@ -133,25 +180,6 @@ class DbBase:
         Никаких dt/logstat: необходимость работы сида определяет
         состояние БД, а не метка в коде."""
         seeds.run_all(con)
-
-    def file_exts(self, *types: str, con=None) -> frozenset[str]:
-        """Расширения заданных типов из projfiletypes. Без аргументов — все.
-        con=... — чтение тем же соединением во время посева."""
-        key = tuple(sorted(types))
-        if key not in self._exts:
-            if con is not None:
-                m = file_type_by_ext_con(con)
-            else:
-                with self.getconn() as c:
-                    m = file_type_by_ext_con(c)
-            sel = frozenset(e for e, t in m.items() if not types or t in types)
-            if not sel and self._ready:
-                sys.exit(f"ERROR: projfiletypes даёт пустой набор расширений "
-                         f"для {types or '(all)'} — посев не отработал?")
-            if not self._seeding:       # недосеянное не кэшируем
-                self._exts[key] = sel
-            return sel
-        return self._exts[key]
 
     def terminal_statuses(self) -> frozenset[str]:
         if self._terminal is None:
@@ -1691,53 +1719,6 @@ def schema_drift() -> list[str]:
         return out
     finally:
         fresh.close()
-
-
-def _file_type_tokens() -> dict[str, str]:
-    out: dict[str, str] = {}
-    for r in get_file_types():
-        for tok in (r["extension"] or "").split(","):
-            tok = tok.strip()
-            if tok:
-                out[tok] = r["type"]
-    return out
-
-
-def file_type_by_ext_con(con) -> dict[str, str]:
-    out: dict[str, str] = {}
-    for r in con.execute("SELECT type, extension FROM projfiletypes"):
-        for tok in (r["extension"] or "").split(","):
-            tok = tok.strip()
-            if tok.startswith("."):
-                out[tok] = r["type"]
-    return out
-
-
-def file_type_by_ext() -> dict[str, str]:
-    return {k: v for k, v in _file_type_tokens().items() if k.startswith(".")}
-
-
-_exts_cache: dict[tuple[str, ...], frozenset[str]] = {}
-
-
-def file_exts(*types: str) -> frozenset[str]:
-    """Расширения заданных типов из projfiletypes. Без аргументов — все.
-    Кэш на процесс (как terminal_statuses): вызывается в цикле на каждый
-    кандидат/правку, соединение на каждый — расточительно."""
-    key = tuple(sorted(types))
-    if key not in _exts_cache:
-        m = file_type_by_ext()
-        got = frozenset(e for e, t in m.items() if not types or t in types)
-        if not got:
-            sys.exit(f"ERROR: projfiletypes даёт пустой набор расширений "
-                     f"для {types or '(all)'} — посев не отработал?")
-        _exts_cache[key] = got
-    return _exts_cache[key]
-
-
-def file_type_by_name() -> dict[str, str]:
-    return {k: v for k, v in _file_type_tokens().items()
-            if not k.startswith(".")}
 
 
 def proj_excludes() -> tuple[set[str], set[str]]:
