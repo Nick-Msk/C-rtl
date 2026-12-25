@@ -1040,20 +1040,6 @@ def get_project_files(file_type: str | None = None,
         return [dict(r) for r in con.execute(q + " ORDER BY f.name", params)]
 
 
-def get_project_paths() -> list[str]:
-    """Absolute paths where proj.py scans for files."""
-    with connect() as con:
-        rows = con.execute("SELECT path FROM projpaths ORDER BY path").fetchall()
-    return [r["path"] for r in rows]
-
-
-def get_file_types() -> list[dict]:
-    """All file type definitions."""
-    with connect() as con:
-        return [dict(r) for r in con.execute(
-            "SELECT type, extension, descr FROM projfiletypes ORDER BY type")]
-
-
 def get_param(category: str, name: str, default):
     """Return typed value from params. Falls back to `default`."""
     try:
