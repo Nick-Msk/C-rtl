@@ -17,7 +17,7 @@ endif
 TARGET = pg_printf$(DLSUFFIX)
 
 # Флаги компиляции: -fPIC обязателен для всех объектных файлов расширений
-CFLAGS = -I$(INCLUDEDIR) -fPIC -O2
+CFLAGS += -I$(INCLUDEDIR) -fPIC -O2
 
 all: $(TARGET) pg_printf--1.0.sql
 
