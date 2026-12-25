@@ -17,6 +17,7 @@ build/
 docs/
 *.log.gz
 *.bkp
+*.dylib
 #ai checker
 ai-checker/.venv/
 lock.*
