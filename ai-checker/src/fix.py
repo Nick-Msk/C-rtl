@@ -169,19 +169,25 @@ EDITS - present if and only if class == "local":
 """
 
 
-def latest_report_for_project(proj: str) -> Path | None:
-    d = OUT_ROOT / proj
+def attachments() -> list[Path]:
+    return sorted(p for p in ProjectPaths.global_lock_dir.glob(
+        f"{ProjectPaths.global_lock_prefix}*") if p.is_file())
+
+
+def latest_report_for_module(module: str) -> Path | None:
+    """Новейший отчёт модуля. Раскладку даёт paths (reports/<attach>/
+    <module>/<engine>/, включая hist/), выбор newest — политика fix."""
+
+    d = ProjectPaths.current().module_report_path(module)
     if not d.is_dir():
         return None
-    reports = sorted(d.glob("*.md"), key=lambda p: p.stat().st_mtime)
-    if reports:
-        return reports[-1]
-    hist = d / "hist"
-    if hist.is_dir():
-        old = sorted(hist.glob("*.md"), key=lambda p: p.stat().st_mtime)
-        if old:
-            return old[-1]
-    return None
+    reports = sorted(d.rglob("*.md"), key=lambda p: p.stat().st_mtime)
+    return reports[-1] if reports else None
+
+
+def module_report_path(self, module: str) -> Path:
+    """Каталог отчётов модуля, все движки."""
+    return self.report_path / module
 
 
 def latest_report_for_file(stem: str) -> Path | None:
@@ -445,7 +451,7 @@ def _resolve_jobs(args) -> list[tuple[str, Path, Path]]:
             sys.exit(f"ERROR: file not found: {f}")
         rp = latest_report_for_file(f.stem)
         if not rp:
-            sys.exit(f"ERROR: no report in {OUT_ROOT / '_files'} "
+            raise RuntimeError(f"ERROR: no report in {ProjectPaths.current().files_root / '_files'} "
                      f"for '{f.stem}'. Run 'make ai-check-file' first.")
         return [(f"files-{f.stem}", rp, f.parent.parent)]
     projects = discover_projects()
@@ -455,11 +461,11 @@ def _resolve_jobs(args) -> list[tuple[str, Path, Path]]:
             sys.exit(f"ERROR: unknown module '{args.module}'")
     out: list[tuple[str, Path, Path]] = []
     for p in projects:
-        rp = latest_report_for_project(p.name)
+        rp = latest_report_for_module(p.name)
         if rp:
             out.append((p.name, rp, p))
     if not out:
-        sys.exit(f"ERROR: no reports in {OUT_ROOT}. Run 'make ai-check' first.")
+        raise RuntimeError(f"ERROR: no reports in {ProjectPaths.current().report_path}. Run 'make ai-check' first.")
     return out
 
 
