@@ -33,7 +33,6 @@ from common import (
     DEFAULT_LIMIT,
     MAX_DIFF_LINES,
     MAX_SOURCE_CHARS,
-    OUT_ROOT,
     SRC_EXTS,
     acquire_lock,
     allowed_top_dirs,
@@ -482,7 +481,8 @@ def _resolve_jobs(args) -> list[tuple[str, Path, str]]:
     for m in modules:
         rp = latest_report_for_module(m)
         if rp:
-            out.append((m, rp, m))
+            label = pp.name if m == MODULE_ROOT else m
+            out.append((label, rp, m))
     if not out:
         raise RuntimeError(f"no reports under {pp.report_path}; "
                            f"run 'make ai-check' first")
@@ -1514,7 +1514,7 @@ def _process_project(label: str,
                            dt, report_out)
 
     if not args.apply and ctx.get("proposed"):
-        _print_dry_run_hint(label, ctx)
+        _print_dry_run_hint(label, module, ctx)
 
     if applied:
         _print_applied_branches(applied, ctx["base_branch"], ctx["run_id"])
@@ -1641,15 +1641,19 @@ def _print_final_summary(state: dict) -> None:
         print("\n" + usage_line("ai-fixer", state["all_usage"]))
 
 
-def _run_job(args, jobs: list[tuple[str, Path, Path]]) -> tuple[int, dict]:
+def _run_job(args, jobs: list[tuple[str, Path, str]]) -> tuple[int, dict]:
+    """jobs: (label, report_path, module). label — для печати/llmruns.name,
+    module — ИМЯ из projmodules, ключ во всех db-вызовах и путях."""
 
     state = _prepare_run()
     state["model"] = None
     actor =  transition_state_machine.fix_actor(args)
-    needs_llm = actor in ( transition_state_machine.ACT_CLASSIFY,  transition_state_machine.ACT_PROPOSE)
+    needs_llm = actor in ( transition_state_machine.ACT_CLASSIFY,  
+                          transition_state_machine.ACT_PROPOSE)
 
     for label, report_path, module in jobs:
-        print(f"\n--- {label}: {report_path.relative_to(OUT_ROOT)} ---")
+        key = ProjectPaths.report_key(report_path)
+        print(f"\n--- {label}: {rel_display(report_path)} ---")
         _ensure_baseline(report_path, module)
         findings = _filter_findings(report_path, args)
         if not findings:
@@ -1657,8 +1661,6 @@ def _run_job(args, jobs: list[tuple[str, Path, Path]]) -> tuple[int, dict]:
 
         if not _confirm_selection(findings, args):
             raise SystemExit(130)         # как ctrl-c: до llmrun_start
-
-        key = ProjectPaths.report_key(report_path)
 
         try:
             report_runid = db.report_runid(key) or 0
@@ -1668,7 +1670,9 @@ def _run_job(args, jobs: list[tuple[str, Path, Path]]) -> tuple[int, dict]:
             report_runid = 0
 
         runid = db.llmrun_start(
-            kind="fix", actor=actor, url=args.base_url,
+            kind="fix", 
+            actor=actor, 
+            url=args.base_url,
             name=label if actor !=  transition_state_machine.ACT_COMMIT
             else f"{label} (cached)")
 
