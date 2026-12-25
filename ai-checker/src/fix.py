@@ -33,7 +33,6 @@ from common import (
     DEFAULT_LIMIT,
     MAX_DIFF_LINES,
     MAX_SOURCE_CHARS,
-    SRC_EXTS,
     acquire_lock,
     allowed_top_dirs,
     discover_modules,
@@ -273,7 +272,7 @@ def is_forbidden(rel: str) -> bool:
     _dirs, excl_files = db.proj_excludes()
     if Path(rel).name in excl_files:
         return True
-    return Path(rel).suffix.lower() not in SRC_EXTS
+    return Path(rel).suffix.lower() not in db.file_exts("source", "include")
 
 
 def diff_line_counts(old: str, new: str) -> tuple[int, int]:

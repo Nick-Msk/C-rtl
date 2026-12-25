@@ -2116,3 +2116,7 @@ def report_params_drift() -> None:
     from .seeds.params import report_drift
     with connect() as con:
         report_drift(con)
+
+
+def file_exts(*types: str) -> frozenset[str]:
+    return current().file_exts(*types)
