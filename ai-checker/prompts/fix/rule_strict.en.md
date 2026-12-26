@@ -10,7 +10,7 @@ type change; no public symbol renamed or removed. Updating the matching
  No new #include. Fixing a typo in an existing include is fine.
  Correct without touching any other file, and idempotent.
  Total changed lines (added + removed, summed over all entries and
-multiplied by count) <= @MAX_DIFF@.
+multiplied by count) <= <MAX_DIFF>.
 If the finding names several functions or files, or says "all callers",
 "everywhere", "across the codebase" -> needs_review. Never emit a partial fix.
 
