@@ -71,6 +71,7 @@ class DbBase:
         self._resolved: frozenset[str] | None = None
         self._ftypes: dict[str, str] | None = None          # token -> type
         self._exts: dict[tuple[str, ...], frozenset[str]] = {}
+        self._root_module_label: str | None = None 
 
     # единственный запрос к таблице — ВСЕГДА на переданном con
     @staticmethod
@@ -96,6 +97,18 @@ class DbBase:
         if not self._seeding:            # недосеянное не кэшируем
             self._ftypes = m
         return m
+
+    def root_module_label(self) -> str:
+        """Чем показывать корневой модуль '.'. Кэш на экземпляр."""
+        if self._root_module_label is None:
+            with self.getconn() as con:
+                row = con.execute(
+                    "SELECT value FROM params "
+                    "WHERE module = ? AND name = ? AND is_del = 0",
+                    ("check", "default_module_label")).fetchone()
+            self._root_module_label = (
+                (row["value"] if row else "") or "<not splitted>")
+        return self._root_module_label
 
     def file_type_by_ext(self, con=None) -> dict[str, str]:
         return {k: v for k, v in self._tokens(con).items() if k.startswith(".")}

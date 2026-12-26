@@ -18,6 +18,9 @@ ai-status:  ## per-module status summary from check.db
 ai-status-%:  ## list issues of one module
 	@$(AI_RUN) src/status.py --module $* --list $(AI_STATUS_ARGS)
 
+ai-list-statuses:  ## status dictionary (name, terminal, resolved, descr)
+	@$(AI_RUN) src/status.py --list-statuses	
+
 ai-stat:  ## per-baseline token/volume stats, every module
 	@$(AI_RUN) src/status.py --stats
 
