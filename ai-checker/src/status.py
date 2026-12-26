@@ -9,7 +9,7 @@ import db
 import db.conf
 import gitutil
 import tracker_common
-from common import OUT_ROOT, ROOT, display_label, rel_display
+from common import rel_display
 from db.bootstrap import load_db
 from paths import ProjectPaths
 from report import fmt_dur, issue_display_key
@@ -23,7 +23,8 @@ def _print_engine(module: str) -> None:
         return
     line = f"engine: {eng}"
     if eng.startswith("ast"):
-        cmd = db.ast_param(db.projpath_name_for(ROOT), "build_cmd", "",
+        pp = ProjectPaths.current_or_none()
+        cmd = db.ast_param(pp.name, "build_cmd", "",
                            module=module)
         if cmd:
             line += f"   build: {cmd}"
@@ -71,14 +72,12 @@ def cmd_summary(as_json: bool) -> int:
     
     cols = [s["name"] for s in db.all_statuses()]
 
-    
     # Wider first column: 'module(NN)' + aggregate status
     print(f"{'module':<14} {'status':<14}  "
           + "  ".join(f"{c:>14}" for c in cols))
     for proj, counts in by.items():
-        label = display_label(proj)
         agg = db.project_aggregate_status(counts)
-        print(f"{label:<14} {agg:<14}  "
+        print(f"{proj:<14} {agg:<14}  "
               + "  ".join(f"{counts.get(c, 0):>14}" for c in cols))
     return 0
 
@@ -106,7 +105,7 @@ def _print_rows(rows: list[dict]) -> None:
             st = f"{st}({sha})"
         dkey = issue_display_key(r["chunk_id"], r["local_id"],
                                  r.get("graph_name") or "")
-        print(f"{display_label(r['module']):<14} {dkey:<28}  "
+        print(f"{r['module']:<14} {dkey:<28}  "
               f"{r['section']:<10} {st:<22} {r['title'][:60]}")
         
         if r["status"] == db.STATUS_FIXED and r.get("fix_branch"):
@@ -157,12 +156,15 @@ def cmd_list(module: str | None,
                 + (f" for module '{module}'" if module else "")
                 + (f" with status '{status}'" if status else ""),
                 file=sys.stderr)
-            if module and (OUT_ROOT / module).is_dir():
-                print(f"  reports exist on disk: {OUT_ROOT / module}\n"
-                    f"  they are not ingested yet — run "
-                    f"'make ai-fix-{module}' (adopts them, no LLM cost)\n"
-                    f"  or 'make ai-check-{module}' for a fresh review",
-                    file=sys.stderr)
+            if module:
+                pp = ProjectPaths.current_or_none()
+                mpath = pp.module_report_path(module) if pp else None
+                if mpath is not None and mpath.is_dir():
+                    print(f"  reports exist on disk: {rel_display(mpath)}\n"
+                        f"  they are not ingested yet — run "
+                        f"'make ai-fix-{module}' (adopts them, no LLM cost)\n"
+                        f"  or 'make ai-check-{module}' for a fresh review",
+                        file=sys.stderr)
         return 0
     if keys_only:
         for r in rows:
@@ -174,9 +176,12 @@ def cmd_list(module: str | None,
 
     if module:
         _print_engine(module)
+        pp = ProjectPaths.current_or_none()
+        if pp is not None:
+            print(f"project: {pp.name}")
         rid = db.latest_runid_by_project().get(module)
         if rid:
-            print(f"runid = {rid}")
+            print(f"runid: {rid}")
 
     _print_rows(rows)
     if module:
