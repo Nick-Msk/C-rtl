@@ -76,6 +76,9 @@ HEAD_ANY_RE = re.compile(r"^(#{1,6})[ \t]+(.*)$", re.MULTILINE)
 FIND_HEAD_RE = re.compile(r"^#{1,6}[ \t]+\d+(?:[./]\d+)*[.)][ \t]+")
 HEADER_NUM_RE = re.compile(r"^(#{2,6})[ \t]+(\d+)(?:[./]\d+)*[.)][ \t]",
                            re.MULTILINE)
+
+_LOOP_COUNTER_RE = re.compile(r"\(закрытие\s+\d+\)\.?$", re.IGNORECASE)
+
 ITEM_SEP = re.compile(
     r"^(?:#{2,4}[ \t]+)?"
     r"(?:\*\*|__)?"
@@ -113,8 +116,6 @@ def is_no_op(text: str) -> bool:
     defect. Single predicate for the parser and for any cleanup tooling."""
 
     return bool(_NO_OP_RE.search(text))
-
-_LOOP_COUNTER_RE = re.compile(r"\(закрытие\s+\d+\)\.?$", re.IGNORECASE)
 
 
 def collapse_loop_duplicates(findings: list[dict]) -> list[dict]:
@@ -685,13 +686,6 @@ def brief_list(names: list[str], limit: int = 10) -> str:
         return ", ".join(names)
     return ", ".join(names[:limit]) + f", … and {len(names) - limit} more"
 
-
-def display_label(module: str) -> str:
-    """Метка для человека: имя ПРИКРЕПЛЕНИЯ (+ модуль, если не один).
-    Ключ в БД остаётся модулем — это разные вещи."""
-    pp = ProjectPaths.current_or_none()
-    name = pp.name if pp else "sandbox"
-    return name if module == MODULE_ROOT else f"{name}:{module}"
 
 def _now() -> str:
     return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
