@@ -194,17 +194,9 @@ class DbBase:
         состояние БД, а не метка в коде."""
         seeds.run_all(con)
 
-    def terminal_statuses(self) -> frozenset[str]:
-        if self._terminal is None:
-            self._terminal = self._statuses_flag("terminal")
-        return self._terminal
-
-    def resolved_statuses(self) -> frozenset[str]:
-        if self._resolved is None:
-            self._resolved = self._statuses_flag("resolved")
-        return self._resolved
-
     def _statuses_flag(self, col: str) -> frozenset[str]:
+        """terminal или resolved из БД; fallback на STATUSES_META,
+        чтобы битая БД не роняла пайплайн."""
         fallback = frozenset(
             n for n, (_d, t, r) in STATUSES_META.items()
             if (t if col == "terminal" else r))
@@ -214,7 +206,23 @@ class DbBase:
                     f"SELECT name FROM statuses WHERE {col} = 1").fetchall()
             return frozenset(r["name"] for r in rows) or fallback
         except Exception:  # noqa: BLE001
-            return fallback            # ошибку не кэшируем
+            return fallback
+
+    def terminal_statuses(self) -> frozenset[str]:
+        if self._terminal is None:
+            val = self._statuses_flag("terminal")
+            if not self._seeding:
+                self._terminal = val
+            return val
+        return self._terminal
+
+    def resolved_statuses(self) -> frozenset[str]:
+        if self._resolved is None:
+            val = self._statuses_flag("resolved")
+            if not self._seeding:
+                self._resolved = val
+            return val
+        return self._resolved
 
 _current: DbBase | None = None
 
@@ -935,39 +943,13 @@ def all_statuses() -> list[dict]:
             "SELECT name, descr, terminal, resolved, proposals "
             "FROM statuses ORDER BY rowid")]
 
-# TODO: refactor that!
-_terminal_cache: frozenset[str] | None = None
-
 
 def terminal_statuses() -> frozenset[str]:
-    """Конечные статусы из БД. Кэш на процесс; при битой БД — fallback
-    на STATUSES_META (БД не должна ронять пайплайн)."""
-    global _terminal_cache
-    if _terminal_cache is None:
-        fallback = frozenset(n for n, (_, t, _r) in STATUSES_META.items() if t)
-        try:
-            with connect() as con:
-                rows = con.execute(
-                    "SELECT name FROM statuses WHERE terminal = 1").fetchall()
-            _terminal_cache = frozenset(r["name"] for r in rows) or fallback
-        except Exception:  # noqa: BLE001
-            return fallback        # ошибку не кэшируем
-    return _terminal_cache
+    return current().terminal_statuses()
+
 
 def resolved_statuses() -> frozenset[str]:
-    """Конечные статусы из БД. Кэш на процесс; при битой БД — fallback
-    на STATUSES_META (БД не должна ронять пайплайн)."""
-    global _terminal_cache
-    if _terminal_cache is None:
-        fallback = frozenset(n for n, (_, t, r) in STATUSES_META.items() if t)
-        try:
-            with connect() as con:
-                rows = con.execute(
-                    "SELECT name FROM statuses WHERE resolved = 1").fetchall()
-            _terminal_cache = frozenset(r["name"] for r in rows) or fallback
-        except Exception:  # noqa: BLE001
-            return fallback        # ошибку не кэшируем
-    return _terminal_cache
+    return current().resolved_statuses()
 
 
 def is_terminal(status: str | None) -> bool:
