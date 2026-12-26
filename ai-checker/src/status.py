@@ -15,6 +15,49 @@ from paths import ProjectPaths
 from report import fmt_dur, issue_display_key
 
 
+def _select_issues(module, status, all_runs, only) -> list[dict] | None:
+    """None = FIXLIST не совпал ни с чем (предупреждение уже выведено)."""
+    rows = db.list_issues(module=module, status=status,
+                          latest_only=not all_runs)
+    if not only:
+        return rows
+    matcher = db.fixlist_matcher(only, module=module)
+    if matcher is None:
+        sys.exit(f"ERROR: cannot parse FIXLIST {only!r}")
+    rows = [r for r in rows
+            if matcher((r["check_runid"], r["chunk_id"], r["local_id"]))]
+    if not rows:
+        print(f"warn: FIXLIST matched nothing: {only!r}", file=sys.stderr)
+        return None
+    return rows
+
+
+def _print_no_issues(module, status) -> int:
+    projname = db.get_current_project() or "<project>"
+    if module:
+        runid, ts = db.latest_run_info(module)
+        if runid is not None:
+            print(f"No issues found for project {projname} module {module} "
+                  f"on baseline {runid} ({(ts or '').replace('T', ' ')})")
+            return 0
+    msg = "no issues in db"
+    if module:
+        msg += f" for module '{module}'"
+    if status:
+        msg += f" with status '{status}'"
+    print(msg, file=sys.stderr)
+    if module:
+        pp = ProjectPaths.current_or_none()
+        mpath = pp.module_report_path(module) if pp else None
+        if mpath is not None and mpath.is_dir():
+            print(f"  reports exist on disk: {rel_display(mpath)}\n"
+                  f"  they are not ingested yet — run "
+                  f"'make ai-fix-{module}' (adopts them, no LLM cost)\n"
+                  f"  or 'make ai-check-{module}' for a fresh review",
+                  file=sys.stderr)
+    return 0
+
+
 def _print_header(module: str) -> None:
     """Шапка детального вывода: движок, проект, runid — один кусок."""
     pp = ProjectPaths.current_or_none()
@@ -126,66 +169,6 @@ def _print_rows(rows: list[dict]) -> None:
     print("\n^N  pushed to tracker, N = remote issue id    "
           "~  dry-run payload only")
 
-def cmd_list(module: str | None,
-             status: str | None,
-             as_json: bool,
-             keys_only: bool,
-             all_runs: bool,
-             only: str = "") -> int:
-    rows = db.list_issues(module=module, status=status,
-                          latest_only=not all_runs)
-    if only:
-        matcher = db.fixlist_matcher(only, module=module)
-        if matcher is None:
-            sys.exit(f"ERROR: cannot parse FIXLIST {only!r}")
-        rows = [r for r in rows
-                if matcher((r["check_runid"], r["chunk_id"],
-                            r["local_id"]))]
-        if not rows:
-            print(f"warn: FIXLIST matched nothing: {only!r}",
-                  file=sys.stderr)
-            return 0
-    if not rows and not (as_json or keys_only):
-        projname = db.get_current_project() or "<project>"
-        runid = None
-        ts = None
-        if module:
-            runid, ts = db.latest_run_info(module)
-            
-        if runid is not None:
-            ts_fmt = (ts or "").replace("T", " ")
-            print(f"No issues found for project {projname} module {module} "
-                  f"on baseline {runid} ({ts_fmt})")
-        else:
-            print("no issues in db"
-                + (f" for module '{module}'" if module else "")
-                + (f" with status '{status}'" if status else ""),
-                file=sys.stderr)
-            if module:
-                pp = ProjectPaths.current_or_none()
-                mpath = pp.module_report_path(module) if pp else None
-                if mpath is not None and mpath.is_dir():
-                    print(f"  reports exist on disk: {rel_display(mpath)}\n"
-                        f"  they are not ingested yet — run "
-                        f"'make ai-fix-{module}' (adopts them, no LLM cost)\n"
-                        f"  or 'make ai-check-{module}' for a fresh review",
-                        file=sys.stderr)
-        return 0
-    if keys_only:
-        for r in rows:
-            print(r["key"])
-        return 0
-    if as_json:
-        print(json.dumps(rows, indent=2, ensure_ascii=False))
-        return 0
-
-    if module:
-        _print_header(module)
-
-    _print_rows(rows)
-    if module:
-        _print_tokens(module)
-    return 0
 
 def cmd_runs(limit: int, as_json: bool) -> int:
     rows = db.llmruns_list(limit=limit)
@@ -371,6 +354,26 @@ def cmd_tokens(module: str | None, as_json: bool) -> int:
     return 0
 
 
+def cmd_list(module, status, as_json, keys_only, all_runs, only="") -> int:
+    rows = _select_issues(module, status, all_runs, only)
+    if rows is None:
+        return 0                              # предупреждение уже напечатано
+    if not rows:
+        return _print_no_issues(module, status)
+    if keys_only:
+        print("\n".join(r["key"] for r in rows))
+        return 0
+    if as_json:
+        print(json.dumps(rows, indent=2, ensure_ascii=False))
+        return 0
+    if module:
+        _print_header(module)                 # header
+    _print_rows(rows)                          # main
+    if module:
+        _print_tokens(module)                  # footer
+    return 0
+
+
 def _run(args) -> int:
     # БД процесса: текущий проект, без него — шаблон.
     # Статус-доска может вызываться и без прикреплённого проекта.
@@ -427,6 +430,8 @@ def main() -> int:
                     help="per-baseline volume/token stats, newest first "
                          "(stats.count baselines)")
     return _run(ap.parse_args())
+
+
 if __name__ == "__main__":
     raise SystemExit(main())
 
