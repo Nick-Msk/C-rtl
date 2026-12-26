@@ -919,9 +919,10 @@ def all_statuses() -> list[dict]:
     """Справочник в порядке вставки — для status.py."""
     with connect() as con:
         return [dict(r) for r in con.execute(
-            "SELECT name, descr, terminal FROM statuses ORDER BY rowid")]
+            "SELECT name, descr, terminal, resolved, proposals "
+            "FROM statuses ORDER BY rowid")]
 
-
+# TODO: refactor that!
 _terminal_cache: frozenset[str] | None = None
 
 

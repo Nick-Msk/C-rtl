@@ -142,6 +142,26 @@ def _summary_row(proj: str, counts: dict, cols: list[str]) -> None:
           + "  ".join(f"{counts.get(c, 0):>14}" for c in cols))
 
 
+def _statuses_data() -> list[dict]:
+    """gather: справочник статусов."""
+    return db.all_statuses()
+
+
+def _statuses_header() -> None:
+    """printheader."""
+    print(f"{'name':<16} {'terminal':<9} {'resolved':<9} descr")
+
+
+def _statuses_row(r: dict) -> None:
+    """printmain: одна строка справочника."""
+    print(f"{r['name']:<16} "
+          f"{'yes' if r['terminal'] else '-':<9} "
+          f"{'yes' if r.get('resolved') else '-':<9} "
+          f"{r['descr']}")
+    if r.get("proposals"):
+        print(f"{'':16} {'':9} {'':9} -> {r['proposals']}")
+
+
 def cmd_stats(module: str | None, as_json: bool) -> int:
     limit = int(db.get_param("stats", "count", 5))
     projs = [module] if module else sorted(db.known_projects())
@@ -191,15 +211,13 @@ def cmd_summary(as_json: bool) -> int:
 
 
 def cmd_statuses(as_json: bool) -> int:
-    rows = db.all_statuses()
+    rows = _statuses_data()
     if as_json:
         print(json.dumps(rows, indent=2, ensure_ascii=False))
         return 0
-    print(f"{'name':<16} {'terminal':<9} descr")
+    _statuses_header()
     for r in rows:
-        print(f"{r['name']:<16} {'yes' if r['terminal'] else '-':<9} {r['descr']}")
-        if r.get("proposals"):
-            print(f"{'':16} {'':9} -> {r['proposals']}")
+        _statuses_row(r)
     return 0
 
 
