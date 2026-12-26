@@ -14,6 +14,22 @@ from db.bootstrap import load_db
 from paths import MODULE_ROOT, ProjectPaths
 from report import fmt_dur, issue_display_key
 
+def _stats_data(module: str | None) -> dict:
+    """gather: токены по базлайнам для каждого модуля."""
+    limit = int(db.get_param("stats", "count", 5))
+    projs = [module] if module else sorted(db.known_projects())
+    return {p: db.project_tokens_by_baseline(p, limit) for p in projs}
+
+
+def _stats_block(b: dict) -> None:
+    """Один базлайн: заголовок + три строки (check / fix / proposal)."""
+    lines = [_tokens_line("check", b["check"]),
+             _bucket_line("fix", b.get("fix")),
+             _bucket_line("proposal", b.get("proposal"))]
+    print(f"baseline: {b['runid']}".center(max(map(len, lines))))
+    for ln in lines:
+        print(ln)
+    print()
 
 def _display_module(module: str) -> str:
     """Корневой '.' показывается меткой из params, остальное как есть."""
@@ -165,9 +181,7 @@ def _print_proposals(text: str, indent: int = 37) -> None:
 
 
 def cmd_stats(module: str | None, as_json: bool) -> int:
-    limit = int(db.get_param("stats", "count", 5))
-    projs = [module] if module else sorted(db.known_projects())
-    data = {p: db.project_tokens_by_baseline(p, limit) for p in projs}
+    data = _stats_data(module)
     if as_json:
         print(json.dumps(data, indent=2, ensure_ascii=False))
         return 0
@@ -175,20 +189,14 @@ def cmd_stats(module: str | None, as_json: bool) -> int:
         print("no token data yet (llmruns.baseline_runid empty?)",
               file=sys.stderr)
         return 0
-    multi = len(projs) > 1
-    for p in projs:
-        if not data[p]:
+    multi = sum(1 for v in data.values() if v) > 1
+    for p, baselines in data.items():
+        if not baselines:
             continue
         if multi:
             print(f"== {p} ==")
-        for b in data[p]:
-            lines = [_tokens_line("check", b["check"]),
-                     _bucket_line("fix", b.get("fix")),
-                     _bucket_line("proposal", b.get("proposal"))]
-            print(f"baseline: {b['runid']}".center(max(map(len, lines))))
-            for ln in lines:
-                print(ln)
-            print()
+        for b in baselines:
+            _stats_block(b)
     return 0
 
 
