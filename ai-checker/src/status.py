@@ -88,6 +88,26 @@ def _print_header(module: str) -> None:
         print(f"runid: {rid}")
 
 
+def _summary_data() -> tuple[dict, list[str]]:
+    """gather: сводка по модулям + список колонок статусов."""
+    by = db.summary_by_project_status()
+    cols = [s["name"] for s in db.all_statuses()]
+    return by, cols
+
+
+def _summary_header(cols: list[str]) -> None:
+    """printheader: шапка таблицы."""
+    print(f"{'module':<14} {'status':<14}  "
+          + "  ".join(f"{c:>14}" for c in cols))
+
+
+def _summary_row(proj: str, counts: dict, cols: list[str]) -> None:
+    """printmain: одна строка сводки."""
+    agg = db.project_aggregate_status(counts)
+    print(f"{_display_module(proj):<14} {agg:<14}  "
+          + "  ".join(f"{counts.get(c, 0):>14}" for c in cols))
+
+
 def cmd_stats(module: str | None, as_json: bool) -> int:
     limit = int(db.get_param("stats", "count", 5))
     projs = [module] if module else sorted(db.known_projects())
@@ -115,10 +135,11 @@ def cmd_stats(module: str | None, as_json: bool) -> int:
             print()
     return 0
 
+
 def cmd_summary(as_json: bool) -> int:
-    by = db.summary_by_project_status()
-    runids = db.latest_runid_by_project()
+    by, cols = _summary_data()
     if as_json:
+        runids = db.latest_runid_by_project()
         out = {}
         for proj, counts in by.items():
             counts["_runid"] = runids.get(proj)
@@ -126,17 +147,14 @@ def cmd_summary(as_json: bool) -> int:
             out[proj] = counts
         print(json.dumps(out, indent=2, ensure_ascii=False))
         return 0
-    
-    cols = [s["name"] for s in db.all_statuses()]
-
-    # Wider first column: 'module(NN)' + aggregate status
-    print(f"{'module':<14} {'status':<14}  "
-          + "  ".join(f"{c:>14}" for c in cols))
-    for proj, counts in by.items():
-        agg = db.project_aggregate_status(counts)
-        print(f"{proj:<14} {agg:<14}  "
-              + "  ".join(f"{counts.get(c, 0):>14}" for c in cols))
+    if not by:
+        print("no reports in db", file=sys.stderr)
+        return 0
+    _summary_header(cols)                     # header
+    for proj, counts in by.items():           # main
+        _summary_row(proj, counts, cols)
     return 0
+
 
 def cmd_statuses(as_json: bool) -> int:
     rows = db.all_statuses()
