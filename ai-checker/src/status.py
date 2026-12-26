@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import datetime
 
 import db
 import db.conf
@@ -13,6 +14,42 @@ from common import rel_display
 from db.bootstrap import load_db
 from paths import MODULE_ROOT, ProjectPaths
 from report import fmt_dur, issue_display_key
+
+
+def _runs_data(limit: int) -> list[dict]:
+    """gather: последние прогоны."""
+    return db.llmruns_list(limit=limit)
+
+
+def _runs_header() -> None:
+    """printheader."""
+    print(f"{'runid':<6} {'kind':<6} {'status':<8}  {'started':<20} "
+          f"{'dur':<8} {'in':>8} {'out':>8} {'req':>4}  "
+          f"{'src_ch':>10} {'sent_ch':>12} {'x':>6}  name")
+
+
+def _runs_dur(r: dict) -> str:
+    """'...' — ещё идёт, '?' — битое время."""
+    if not r["end_time"]:
+        return "..."
+    try:
+        t0 = datetime.strptime(r["start_time"], "%Y-%m-%dT%H:%M:%S")
+        t1 = datetime.strptime(r["end_time"], "%Y-%m-%dT%H:%M:%S")
+        return f"{int((t1 - t0).total_seconds())}s"
+    except (ValueError, TypeError):
+        return "?"
+
+
+def _runs_row(r: dict) -> None:
+    """printmain: одна строка прогона."""
+    started = (r["start_time"] or "")[:19]
+    src = r.get("origin_chars") or 0
+    sent = r.get("processed_chars") or 0
+    factor = f"{sent / src:.1f}x" if src else "-"
+    print(f"{r['runid']:<6} {r['kind']:<6} {r['status']:<8}  "
+          f"{started:<20} {_runs_dur(r):<8} "
+          f"{r['in_tokens']:>8} {r['out_tokens']:>8} {r['requests']:>4}  "
+          f"{src:>10,} {sent:>12,} {factor:>6}  {r['name'] or ''}")
 
 
 def _stats_data(module: str | None) -> dict:
@@ -233,39 +270,14 @@ def cmd_list_statuses(as_json: bool) -> int:
 
 
 def cmd_runs(limit: int, as_json: bool) -> int:
-    rows = db.llmruns_list(limit=limit)
+    rows = _runs_data(limit)
     if as_json:
         print(json.dumps(rows, indent=2, ensure_ascii=False))
         return 0
-    print(f"{'runid':<6} {'kind':<6} {'status':<8}  {'started':<20} "
-          f"{'dur':<8} {'in':>8} {'out':>8} {'req':>4}  "
-          f"{'src_ch':>10} {'sent_ch':>12} {'x':>6}  name")
-    
+    _runs_header()
     for r in rows:
-        started = (r["start_time"] or "")[:19]
-        if r["end_time"]:
-            try:
-                from datetime import datetime
-                t0 = datetime.strptime(r["start_time"], "%Y-%m-%dT%H:%M:%S")
-                t1 = datetime.strptime(r["end_time"], "%Y-%m-%dT%H:%M:%S")
-                dur = f"{int((t1 - t0).total_seconds())}s"
-            except (ValueError, TypeError):
-                dur = "?"
-        else:
-            dur = "..."
-        src = r.get("origin_chars") or 0
-        sent = r.get("processed_chars") or 0
-        factor = f"{sent / src:.1f}x" if src else "-"
-        
-        print(f"{r['runid']:<6} {r['kind']:<6} {r['status']:<8}  "
-              f"{started:<20} {dur:<8} "
-              f"{r['in_tokens']:>8} {r['out_tokens']:>8} {r['requests']:>4}  "
-              f"{src:>10,} {sent:>12,} {factor:>6}  {r['name'] or ''}")
-
+        _runs_row(r)
     return 0
-
-def _key(r: dict) -> str:
-    return f"{r['check_runid']}/{r['chunk_id']}/{r['local_id']}"
 
 
 def _unmerged_rows(module: str | None) -> list[dict]:
