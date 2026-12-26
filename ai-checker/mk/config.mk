@@ -29,7 +29,7 @@ ai-config:  ## list tunable params from check.db
 	@$(AI_RUN) src/params.py $(AI_CONFIG_ARGS)
 
 ai-config-set:  ## set param: MODULE= NAME= VALUE=
-	@$(AI_RUN) src/params.py set $(MODULE) $(NAME) $(VALUE)
+	@$(AI_RUN) src/params.py set $(MODULE) $(NAME) $(if $(VALUE),"$(VALUE)")
 
 ai-config-transitions:  ## show status machine (ACTOR=, STATUS=, ENABLED=1)
 	@$(AI_RUN) src/params.py --transitions $(AI_TRANS_ARGS)
