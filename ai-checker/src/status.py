@@ -15,20 +15,25 @@ from paths import ProjectPaths
 from report import fmt_dur, issue_display_key
 
 
-def _print_engine(module: str) -> None:
-    """Which engine produced the latest report; for AST also the build
-    command its flags came from. chunk has no initiating command."""
+def _print_header(module: str) -> None:
+    """Шапка детального вывода: движок, проект, runid — один кусок."""
+    pp = ProjectPaths.current_or_none()
+
     eng = db.project_engine(module)
-    if not eng:
-        return
-    line = f"engine: {eng}"
-    if eng.startswith("ast"):
-        pp = ProjectPaths.current_or_none()
-        cmd = db.ast_param(pp.name, "build_cmd", "",
-                           module=module)
-        if cmd:
-            line += f"   build: {cmd}"
-    print(line)
+    if eng:
+        line = f"engine: {eng}"
+        if eng.startswith("ast") and pp is not None:
+            cmd = db.ast_param(pp.name, "build_cmd", "", module=module)
+            if cmd:
+                line += f"   build: {cmd}"
+        print(line)
+
+    if pp is not None:
+        print(f"project: {pp.name}")
+
+    rid = db.latest_runid_by_project().get(module)
+    if rid:
+        print(f"runid: {rid}")
 
 
 def cmd_stats(module: str | None, as_json: bool) -> int:
@@ -175,13 +180,7 @@ def cmd_list(module: str | None,
         return 0
 
     if module:
-        _print_engine(module)
-        pp = ProjectPaths.current_or_none()
-        if pp is not None:
-            print(f"project: {pp.name}")
-        rid = db.latest_runid_by_project().get(module)
-        if rid:
-            print(f"runid: {rid}")
+        _print_header(module)
 
     _print_rows(rows)
     if module:
