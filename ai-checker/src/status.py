@@ -14,13 +14,18 @@ from db.bootstrap import load_db
 from paths import MODULE_ROOT, ProjectPaths
 from report import fmt_dur, issue_display_key
 
+_default_module_label: str | None = None
 
 def _display_module(module: str) -> str:
-    """Человекочитаемое имя модуля для вывода.
-    Корневой '.' показывается как <not splitted> — видно, что
-    проект не разбит на модули."""
+    """Человекочитаемое имя модуля. Корневой '.' показывается меткой из
+    params (check.default_module_label) — видно, что проект не разбит
+    на модули."""
+    global _default_module_label
     if module == MODULE_ROOT:
-        return "<not splitted>"
+        if _default_module_label is None:
+            _default_module_label = db.get_param(
+                "check", "default_module_label", "<not splitted>")
+        return _default_module_label
     return module
 
 

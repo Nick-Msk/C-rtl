@@ -17,17 +17,18 @@ from common import _canon, _now
 
 # ─── Params ────────────────────────────────────────────────────────
 PARAMS: dict[tuple[str, str], int | float | bool | str] = {
-    ("check", "max_chars")          : 80_000,
-    ("check", "temperature")        : 0.2,
-    ("check", "tag_context_chars")  : 20_000,
-    ("check", "carry_statuses")     : "rejected,no-action",
-    ("check", "carry_similarity")   : 0.80,
-    ("check", "suppress_hint")      : True,
-    ("check", "extensions")         : ".c,.h",
-    ("check", "prompt_lang")        : "ru",
-    ("check", "engine")             : "chunk",
-    ("check", "rawlog")             : 0,           # 1 = dump raw user prompts to reports/<proj>/rawdata/chunk_N.raw
-    ("check", "ddl_allow_drop")     : 1,
+    ("check", "max_chars")              : 80_000,
+    ("check", "temperature")            : 0.2,
+    ("check", "tag_context_chars")      : 20_000,
+    ("check", "carry_statuses")         : "rejected,no-action",
+    ("check", "carry_similarity")       : 0.80,
+    ("check", "suppress_hint")          : True,
+    ("check", "extensions")             : ".c,.h",
+    ("check", "prompt_lang")            : "ru",
+    ("check", "engine")                 : "chunk",
+    ("check", "rawlog")                 : 0,           # 1 = dump raw user prompts to reports/<proj>/rawdata/chunk_N.raw
+    ("check", "ddl_allow_drop")         : 1,
+    ("check", "default_module_label")   : "<not splitted>", # "как показывать корневой модуль '.' в статусах/сводках"
     ("fix", "max_source_chars")     : 100_000,
     ("fix", "default_limit")        : 50,
     ("fix", "max_diff_lines")       : 20,
