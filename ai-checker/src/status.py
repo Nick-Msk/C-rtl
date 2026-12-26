@@ -16,6 +16,36 @@ from paths import MODULE_ROOT, ProjectPaths
 from report import fmt_dur, issue_display_key
 
 
+def _tokens_data(module: str | None) -> dict:
+    """gather: токены по каждому модулю (пустые отбрасываются)."""
+    projs = [module] if module else db.known_projects()
+    return {p: t for p in projs if (t := db.project_tokens(p))}
+
+
+def _tval(d: dict | None, k: str):
+    """Значение из бакета; 0, если бакета нет."""
+    return d[k] if d else 0
+
+
+def _tokens_header() -> None:
+    """printheader."""
+    print(f"{'module':<10} {'check':>8} {'in':>10} {'out':>9}   "
+          f"{'fix':>6} {'in':>10} {'out':>9}   "
+          f"{'prop':>6} {'in':>10} {'out':>9}")
+
+
+def _tokens_row(p: str, t: dict) -> None:
+    """printmain: одна строка модуля."""
+    c, f, pr = t.get("check"), t.get("fix"), t.get("proposal")
+    print(f"{p:<10} "
+          f"{('#' + str(c['runid'])) if c else '-':>8} "
+          f"{_tval(c, 'in_tokens'):>10,} {_tval(c, 'out_tokens'):>9,}   "
+          f"{_tval(f, 'runs'):>6} {_tval(f, 'in_tokens'):>10,} "
+          f"{_tval(f, 'out_tokens'):>9,}   "
+          f"{_tval(pr, 'runs'):>6} {_tval(pr, 'in_tokens'):>10,} "
+          f"{_tval(pr, 'out_tokens'):>9,}")
+
+
 def _runs_data(limit: int) -> list[dict]:
     """gather: последние прогоны."""
     return db.llmruns_list(limit=limit)
@@ -400,8 +430,7 @@ def cmd_unmerged(module: str | None, as_json: bool) -> int:
 
 
 def cmd_tokens(module: str | None, as_json: bool) -> int:
-    projs = [module] if module else db.known_projects()
-    data = {p: t for p in projs if (t := db.project_tokens(p))}
+    data = _tokens_data(module)
     if as_json:
         print(json.dumps(data, indent=2, ensure_ascii=False))
         return 0
@@ -409,22 +438,9 @@ def cmd_tokens(module: str | None, as_json: bool) -> int:
         print("no token data (llmruns.baseline_runid missing or empty)",
               file=sys.stderr)
         return 0
-
-    def g(d, k):
-        return d[k] if d else 0
-
-    print(f"{'module':<10} {'check':>8} {'in':>10} {'out':>9}   "
-          f"{'fix':>6} {'in':>10} {'out':>9}   "
-          f"{'prop':>6} {'in':>10} {'out':>9}")
+    _tokens_header()
     for p, t in sorted(data.items()):
-        c, f, pr = t.get("check"), t.get("fix"), t.get("proposal")
-        print(f"{p:<10} "
-              f"{('#' + str(c['runid'])) if c else '-':>8} "
-              f"{g(c, 'in_tokens'):>10,} {g(c, 'out_tokens'):>9,}   "
-              f"{g(f, 'runs'):>6} {g(f, 'in_tokens'):>10,} "
-              f"{g(f, 'out_tokens'):>9,}   "
-              f"{g(pr, 'runs'):>6} {g(pr, 'in_tokens'):>10,} "
-              f"{g(pr, 'out_tokens'):>9,}")
+        _tokens_row(p, t)
     return 0
 
 
