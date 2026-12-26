@@ -12,7 +12,7 @@ from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
-from paths import MODULE_ROOT, ProjectPaths
+from paths import ProjectPaths
 
 # ── Paths ────────────────────────────────────────────────────────────
 AI_ROOT   = ProjectPaths.global_home_path      # алиас, не второй владелец
