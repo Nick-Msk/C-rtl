@@ -153,13 +153,22 @@ def _statuses_header() -> None:
 
 
 def _statuses_row(r: dict) -> None:
-    """printmain: одна строка справочника."""
     print(f"{r['name']:<16} "
           f"{'yes' if r['terminal'] else '-':<9} "
           f"{'yes' if r.get('resolved') else '-':<9} "
           f"{r['descr']}")
     if r.get("proposals"):
-        print(f"{'':16} {'':9} {'':9} -> {r['proposals']}")
+        _print_proposals(r["proposals"])
+
+
+def _print_proposals(text: str, indent: int = 37) -> None:
+    """Подсказки 'что дальше', по одной на строку; ';' разделяет
+    альтернативы."""
+    pad = " " * indent
+    parts = [p.strip() for p in text.split(";") if p.strip()]
+    for i, part in enumerate(parts):
+        prefix = "-> " if i == 0 else "   "
+        print(f"{pad}{prefix}{part}")
 
 
 def cmd_stats(module: str | None, as_json: bool) -> int:
@@ -210,7 +219,7 @@ def cmd_summary(as_json: bool) -> int:
     return 0
 
 
-def cmd_statuses(as_json: bool) -> int:
+def cmd_list_statuses(as_json: bool) -> int:
     rows = _statuses_data()
     if as_json:
         print(json.dumps(rows, indent=2, ensure_ascii=False))
@@ -431,8 +440,8 @@ def _run(args) -> int:
     pp = ProjectPaths.current_or_none()
     load_db(pp.db_path if pp else ProjectPaths.global_initdb_path)
 
-    if args.statuses:
-        return cmd_statuses(args.json)
+    if args.list_statuses:
+        return cmd_list_statuses(args.json)
     if not db.has_any_report():
         rel = rel_display(db.current().path)
         print(f"No data in {rel}.", file=sys.stderr)
@@ -458,8 +467,9 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--module")
     ap.add_argument("--status", choices=sorted(db.STATUSES))
-    ap.add_argument("--statuses", action="store_true",
-                    help="show status dictionary (name, descr, terminal)")
+    ap.add_argument("--list-statuses", action="store_true",
+                    help="show status dictionary (name, terminal, "
+                         "resolved, descr, proposals)")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--list", action="store_true",
                     help="list individual issues (default: summary)")
