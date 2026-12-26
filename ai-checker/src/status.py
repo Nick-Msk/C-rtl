@@ -16,6 +16,35 @@ from paths import MODULE_ROOT, ProjectPaths
 from report import fmt_dur, issue_display_key
 
 
+def _print_lost(lost: list[dict]) -> None:
+    """printmain (секция): потерянные фиксы с подсказками."""
+    if not lost:
+        return
+    print("lost fixes (branch deleted, commit not in HEAD):")
+    byp: dict[str, list[str]] = {}
+    for r in lost:
+        byp.setdefault(r["module"], []).append(r["key"])
+    for proj, ks in sorted(byp.items()):
+        print(f"  {proj}: {', '.join(ks)}")
+        print(f"    decide: make ai-reopen-{proj} FIXLIST=\"{','.join(ks)}\" "
+              f"(re-fix)  or  make ai-reject-{proj} FIXLIST=\"{','.join(ks)}\"")
+
+
+def _print_merge_hints(queue: list[dict]) -> None:
+    """printfooter: подсказки для слияния + конфликтные ключи."""
+    by_proj: dict[str, list[str]] = {}
+    for r in queue:
+        by_proj.setdefault(r["module"], []).append(r["key"])
+    print()
+    for proj, ks in sorted(by_proj.items()):
+        print(f"merge:   make ai-merge-{proj}  FIXLIST=\"{','.join(ks)}\"")
+    latest = db.latest_runid_by_project()
+    stale = [r["key"] for r in queue
+             if latest.get(r["module"]) != r["check_runid"]]
+    if stale:
+        print(f"stale (conflict likely): {', '.join(stale)}")
+
+
 def _tokens_data(module: str | None) -> dict:
     """gather: токены по каждому модулю (пустые отбрасываются)."""
     projs = [module] if module else db.known_projects()
@@ -311,24 +340,6 @@ def cmd_runs(limit: int, as_json: bool) -> int:
     return 0
 
 
-def _unmerged_rows(module: str | None) -> list[dict]:
-    """The merge queue, exactly as --unmerged promises: status='fixed'
-    and the fix commit not in HEAD yet. added/failed/proposed-to-fix
-    are 'not committed yet', not 'unmerged' — the regular status view
-    owns them. A fixed row whose commit already landed (hand merge)
-    is skipped. Oldest first: merge in commit order."""
-
-    rows = [r for r in db.list_issues(module=module,
-                                      status=db.conf.STATUS_FIXED,
-                                      latest_only=False)
-            if not (r.get("fix_commit")
-                    and gitutil.commit_exists(r["fix_commit"])
-                    and gitutil.is_ancestor(r["fix_commit"]))]
-    rows.sort(key=lambda r: (r["module"], r["check_runid"],
-                             r["chunk_id"], r["local_id"]))
-    return rows
-
-
 def _tokens_line(tag: str, d: dict | None) -> str:
     label = f"{tag}:"
     if not d or not d.get("runs"):
@@ -403,30 +414,12 @@ def cmd_unmerged(module: str | None, as_json: bool) -> int:
         print(json.dumps({"queue": queue, "lost": lost},
                          indent=2, ensure_ascii=False))
         return 0
-    if lost:
-        print("lost fixes (branch deleted, commit not in HEAD):")
-        byp: dict[str, list[str]] = {}
-        for r in lost:
-            byp.setdefault(r["module"], []).append(r["key"])
-        for proj, ks in sorted(byp.items()):
-            print(f"  {proj}: {', '.join(ks)}")
-            print(f"    decide: make ai-reopen-{proj} FIXLIST=\"{','.join(ks)}\" "
-                  f"(re-fix)  or  make ai-reject-{proj} FIXLIST=\"{','.join(ks)}\"")
+    _print_lost(lost)
     if not queue:
         print("nothing unmerged")
         return 0
     _print_rows(queue)
-    by_proj: dict[str, list[str]] = {}
-    for r in queue:
-        by_proj.setdefault(r["module"], []).append(r["key"])
-    print()
-    for proj, ks in sorted(by_proj.items()):
-        print(f"merge:   make ai-merge-{proj}  FIXLIST=\"{','.join(ks)}\"")
-    latest = db.latest_runid_by_project()
-    stale = [r["key"] for r in queue
-             if latest.get(r["module"]) != r["check_runid"]]
-    if stale:
-        print(f"stale (conflict likely): {', '.join(stale)}")
+    _print_merge_hints(queue)
     return 0
 
 
