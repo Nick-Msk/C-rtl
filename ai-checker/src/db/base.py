@@ -1237,10 +1237,11 @@ def llmruns_list(limit: int = 20) -> list[dict]:
     with connect() as con:
         rows = con.execute(
             "SELECT runid, kind, url, name, start_time, end_time, "
-            "       status, in_tokens, out_tokens, requests "
+            "       status, in_tokens, out_tokens, requests, "
+            "       origin_chars, processed_chars "
             "FROM llmruns ORDER BY runid DESC LIMIT ?",
             (limit,)).fetchall()
-    return [dict(r) for r in rows]
+        return [dict(r) for r in rows]
 
 
 def _carry_set() -> set[str]:
