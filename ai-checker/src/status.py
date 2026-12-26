@@ -37,8 +37,9 @@ def _tokens_header() -> None:
 def _tokens_row(p: str, t: dict) -> None:
     """printmain: одна строка модуля."""
     c, f, pr = t.get("check"), t.get("fix"), t.get("proposal")
+    runid = f"#{c['runid']}" if c and c.get("runid") else "-"
     print(f"{p:<10} "
-          f"{('#' + str(c['runid'])) if c else '-':>8} "
+          f"{runid:>8} "
           f"{_tval(c, 'in_tokens'):>10,} {_tval(c, 'out_tokens'):>9,}   "
           f"{_tval(f, 'runs'):>6} {_tval(f, 'in_tokens'):>10,} "
           f"{_tval(f, 'out_tokens'):>9,}   "
