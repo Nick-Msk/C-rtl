@@ -11,8 +11,17 @@ import gitutil
 import tracker_common
 from common import rel_display
 from db.bootstrap import load_db
-from paths import ProjectPaths
+from paths import MODULE_ROOT, ProjectPaths
 from report import fmt_dur, issue_display_key
+
+
+def _display_module(module: str) -> str:
+    """Человекочитаемое имя модуля для вывода.
+    Корневой '.' показывается как <not splitted> — видно, что
+    проект не разбит на модули."""
+    if module == MODULE_ROOT:
+        return "<not splitted>"
+    return module
 
 
 def _select_issues(module, status, all_runs, only) -> list[dict] | None:
@@ -153,7 +162,7 @@ def _print_rows(rows: list[dict]) -> None:
             st = f"{st}({sha})"
         dkey = issue_display_key(r["chunk_id"], r["local_id"],
                                  r.get("graph_name") or "")
-        print(f"{r['module']:<14} {dkey:<28}  "
+        print(f"{_display_module(r['module']):<14} {dkey:<28}  "
               f"{r['section']:<10} {st:<22} {r['title'][:60]}")
         
         if r["status"] == db.STATUS_FIXED and r.get("fix_branch"):
