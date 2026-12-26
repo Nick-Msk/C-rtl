@@ -14,6 +14,7 @@ from db.bootstrap import load_db
 from paths import MODULE_ROOT, ProjectPaths
 from report import fmt_dur, issue_display_key
 
+
 def _stats_data(module: str | None) -> dict:
     """gather: токены по базлайнам для каждого модуля."""
     limit = int(db.get_param("stats", "count", 5))
