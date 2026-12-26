@@ -24,6 +24,35 @@ def _display_module(module: str) -> str:
     return module
 
 
+def _print_rows(rows: list[dict]) -> None:
+    """Shared renderer for cmd_list and cmd_unmerged."""
+    names = [r["fix_branch"] for r in rows
+             if r.get("fix_branch") and r["status"] == db.STATUS_FIXED]
+    alive = gitutil.branches_exist(names) if names else set()
+    for r in rows:
+        st = f"{r['status']}{tracker_common.marker(r)}"
+        sha = r.get("fix_commit")
+        if st in ("fixed", "merged") and sha:
+            st = f"{st}({sha})"
+        dkey = issue_display_key(r["chunk_id"], r["local_id"],
+                                 r.get("graph_name") or "")
+        print(f"{_display_module(r['module']):<14} {dkey:<28}  "
+              f"{r['section']:<10} {st:<22} {r['title'][:60]}")
+        
+        if r["status"] == db.STATUS_FIXED and r.get("fix_branch"):
+            if r["fix_branch"] in alive:
+                print(f"      {r['fix_branch']}  {r['fix_commit']}")
+            else:
+                print(f"      {r['fix_commit']}  (branch deleted)")
+            if r.get("fix_subject"):
+                print(f"      {r['fix_subject']}")
+        if r.get("carried_key"):
+            print(f"      ← carried from {r['carried_key']} "
+                  f"(score {r['carry_score']:.2f})")
+    print("\n^N  pushed to tracker, N = remote issue id    "
+          "~  dry-run payload only")
+
+
 def _select_issues(module, status, all_runs, only) -> list[dict] | None:
     """None = FIXLIST не совпал ни с чем (предупреждение уже выведено)."""
     rows = db.list_issues(module=module, status=status,
@@ -167,34 +196,6 @@ def cmd_statuses(as_json: bool) -> int:
         if r.get("proposals"):
             print(f"{'':16} {'':9} -> {r['proposals']}")
     return 0
-
-def _print_rows(rows: list[dict]) -> None:
-    """Shared renderer for cmd_list and cmd_unmerged."""
-    names = [r["fix_branch"] for r in rows
-             if r.get("fix_branch") and r["status"] == db.STATUS_FIXED]
-    alive = gitutil.branches_exist(names) if names else set()
-    for r in rows:
-        st = f"{r['status']}{tracker_common.marker(r)}"
-        sha = r.get("fix_commit")
-        if st in ("fixed", "merged") and sha:
-            st = f"{st}({sha})"
-        dkey = issue_display_key(r["chunk_id"], r["local_id"],
-                                 r.get("graph_name") or "")
-        print(f"{_display_module(r['module']):<14} {dkey:<28}  "
-              f"{r['section']:<10} {st:<22} {r['title'][:60]}")
-        
-        if r["status"] == db.STATUS_FIXED and r.get("fix_branch"):
-            if r["fix_branch"] in alive:
-                print(f"      {r['fix_branch']}  {r['fix_commit']}")
-            else:
-                print(f"      {r['fix_commit']}  (branch deleted)")
-            if r.get("fix_subject"):
-                print(f"      {r['fix_subject']}")
-        if r.get("carried_key"):
-            print(f"      ← carried from {r['carried_key']} "
-                  f"(score {r['carry_score']:.2f})")
-    print("\n^N  pushed to tracker, N = remote issue id    "
-          "~  dry-run payload only")
 
 
 def cmd_runs(limit: int, as_json: bool) -> int:
