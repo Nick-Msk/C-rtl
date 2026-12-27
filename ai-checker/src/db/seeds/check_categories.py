@@ -6,56 +6,60 @@ import sqlite3
 
 from common import _now
 
-# (name, enginetype, lang, enabled, descr)
-# enginetype ОБЯЗАН совпадать с engines.type = имя модуля движка
-# (engines.available() -> 'chunk', 'ast_libclang'), иначе FK и
-# get_check_categories(engine=ctx.engine) не найдут ничего.
-CATEGORIES: list[tuple[str, str, str, int, str]] = [
-    ("logic-bugs",     "chunk", "ru", 1, "Ошибки логики и потенциальные баги"),
-    ("ub-memory",      "chunk", "ru", 1, "UB, утечки памяти, double-free, неинициализированные данные"),
-    ("error-handling", "chunk", "ru", 1, "Обработка ошибок и граничные случаи"),
-    ("thread-safety",  "chunk", "ru", 1, "Нарушения thread-safety, если применимо"),
-    ("api-design",     "chunk", "ru", 1, "Недоработки API, неудобные интерфейсы"),
-    ("portability",    "chunk", "ru", 1, "Переносимость (Linux/macOS x86/macOS Arm)"),
-    ("style",          "chunk", "ru", 1, "Несоответствия стилю (если видно)"),
-    ("docs-tests",     "chunk", "ru", 1, "Пробелы в тестах/документации"),
+"""Сиды категорий анализа: check_categories, check_engine_caches,
+и слепок в check_projcategories. Данные живут здесь, не в conf.
 
-    ("logic-bugs",     "ast_libclang", "ru", 1, "Ошибки логики и потенциальные баги"),
-    ("ub-memory",      "ast_libclang", "ru", 1, "UB, утечки памяти, double-free"),
-    ("error-handling", "ast_libclang", "ru", 1, "Обработка ошибок и граничные случаи"),
-    ("thread-safety",  "ast_libclang", "ru", 1, "Нарушения thread-safety, если применимо"),
-    ("api-design",     "ast_libclang", "ru", 1, "Недоработки API, неудобные интерфейсы"),
-    ("portability",    "ast_libclang", "ru", 1, "Переносимость (Linux/macOS x86/macOS Arm)"),
-    ("style",          "ast_libclang", "ru", 1, "Несоответствия стилю (если видно)"),
-    ("docs-tests",     "ast_libclang", "ru", 1, "Пробелы в тестах/документации"),
+descr — канонический текст на EN. Переводы живут в i18n
+(tablename='check_categories', colname='descr'); отсутствие строки
+i18n означает fallback на этот descr.
+
+(name, enginetype, enabled, descr)
+enginetype ОБЯЗАН совпадать с engines.type, иначе FK и
+get_check_categories(engine=...) не найдут ничего.
+"""
+CATEGORIES: list[tuple[str, str, int, str]] = [
+    ("logic-bugs",     "chunk", 1, "Logic errors and potential bugs"),
+    ("ub-memory",      "chunk", 1, "UB, memory leaks, double-free, uninitialized data"),
+    ("error-handling", "chunk", 1, "Error handling and boundary cases"),
+    ("thread-safety",  "chunk", 1, "Thread-safety violations, where applicable"),
+    ("api-design",     "chunk", 1, "API rough edges, awkward interfaces"),
+    ("portability",    "chunk", 1, "Portability (Linux/macOS x86/macOS Arm)"),
+    ("style",          "chunk", 1, "Style inconsistencies, where visible"),
+    ("docs-tests",     "chunk", 1, "Gaps in tests and documentation"),
+    ("logic-bugs",     "ast_libclang", 1, "Logic errors and potential bugs"),
+    ("ub-memory",      "ast_libclang", 1, "UB, memory leaks, double-free"),
+    ("error-handling", "ast_libclang", 1, "Error handling and boundary cases"),
+    ("thread-safety",  "ast_libclang", 1, "Thread-safety violations, where applicable"),
+    ("api-design",     "ast_libclang", 1, "API rough edges, awkward interfaces"),
+    ("portability",    "ast_libclang", 1, "Portability (Linux/macOS x86/macOS Arm)"),
+    ("style",          "ast_libclang", 1, "Style inconsistencies, where visible"),
+    ("docs-tests",     "ast_libclang", 1, "Gaps in tests and documentation"),
 ]
 
-# Кэш-файлы есть ТОЛЬКО у chunk: _types.h/_machine.json генерит он.
-# У ast строк нет -> {engine-cache} схлопнется в пустую строку.
-CACHES: list[tuple[str, str, str, str]] = [
-    ("chunk", "ru", "_types.h",      "type definitions and constructor macros"),
-    ("chunk", "ru", "_machine.json", "tool-generated state machine cache"),
-    ("chunk", "en", "_types.h",      "type definitions and constructor macros"),
-    ("chunk", "en", "_machine.json", "tool-generated state machine cache"),
+# Кэш-файлы есть ТОЛЬКО у chunk. У ast строк нет -> {engine-cache}
+# схлопнется в пустую строку. (enginetype, pattern, descr)
+CACHES: list[tuple[str, str, str]] = [
+    ("chunk", "_types.h",      "type definitions and constructor macros"),
+    ("chunk", "_machine.json", "tool-generated state machine cache"),
 ]
+
 
 def seed(con: sqlite3.Connection) -> None:
-    """check_categories. INSERT OR IGNORE: enabled — выбор проекта."""
+    """INSERT OR IGNORE: enabled — выбор проекта, не сбрасываем."""
     now = _now()
-    for name, eng, lang, en, descr in CATEGORIES:
+    for name, eng, en, descr in CATEGORIES:
         con.execute(
             "INSERT OR IGNORE INTO check_categories "
-            "(name, enginetype, lang, enabled, descr, dt) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (name, eng, lang, en, descr, now))
+            "(name, enginetype, enabled, descr, dt) VALUES (?, ?, ?, ?, ?)",
+            (name, eng, en, descr, now))
 
 
 def caches_seed(con: sqlite3.Connection) -> None:
-    for eng, lang, pattern, descr in CACHES:
+    for eng, pattern, descr in CACHES:
         con.execute(
             "INSERT OR IGNORE INTO check_engine_caches "
-            "(enginetype, lang, pattern, descr) VALUES (?, ?, ?, ?)",
-            (eng, lang, pattern, descr))
+            "(enginetype, pattern, descr) VALUES (?, ?, ?)",
+            (eng, pattern, descr))
 
 
 def projcategories_con(con: sqlite3.Connection,
