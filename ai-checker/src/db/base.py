@@ -51,30 +51,41 @@ from .conf import (
 from .seeds.statuses import STATUSES, STATUSES_META
 from .validate import validate_params
 
-_schema_cache: str | None = None
-
 AST_SYSTEM_SCOPE = "*" 
 
 class DbBase:
     """Владелец одной БД: расположение, схема, посев.
-    Наружу — только getconn(). Путь инкапсулирован: соединение
+    Наружу — только current().tx(). Путь инкапсулирован: соединение
     открывает класс, снаружи его не считать и не подменять."""
 
     def __init__(self, db_path: Path, schema_sql: str):
-        self._path = Path(db_path)
-        self._schema_sql = schema_sql 
-        self._ready = False       # схема + сиды применены УСПЕШНО
-        self._seeding = False     # посев идёт (защита от рекурсии)
+        self._path          = Path(db_path)
+        self._schema_sql    = schema_sql 
+        self._ready         = False       # схема + сиды применены УСПЕШНО
+        self._seeding       = False     # посев идёт (защита от рекурсии)
         # производные наборы: время жизни = время жизни ЭТОЙ БД
-        self._terminal: frozenset[str] | None = None
-        self._resolved: frozenset[str] | None = None
-        self._ftypes: dict[str, str] | None = None          # token -> type
-        self._exts: dict[tuple[str, ...], frozenset[str]] = {}
-        self._root_module_label: str | None = None 
-        self._fix_patterns: dict[tuple[str, str], list[dict]] = {}
-        self._con: sqlite3.Connection | None = None
-        self._depth = 0
+        self._terminal          : frozenset[str] | None = None
+        self._resolved          : frozenset[str] | None = None
+        self._ftypes            : dict[str, str] | None = None          # token -> type
+        self._exts              : dict[tuple[str, ...], frozenset[str]] = {}
+        self._root_module_label : str | None = None 
+        self._fix_patterns      : dict[tuple[str, str], list[dict]] = {}
+        self._con               : sqlite3.Connection | None = None
+        self._depth         = 0
 
+
+    def _open(self) -> sqlite3.Connection:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(self._path)
+        con.execute("PRAGMA foreign_keys = ON")
+        con.execute("PRAGMA journal_mode = WAL")
+        con.row_factory = sqlite3.Row
+        return con
+
+    @contextmanager
+    def getconn(self):
+        return self.tx()          # алиас на переходный период
+    
     @property
     def con(self) -> sqlite3.Connection:
         if self._con is None:
@@ -132,10 +143,10 @@ class DbBase:
     def file_types(self, con=None) -> list[dict]:
         if con is not None:
             return self._file_types_con(con)
-        with self.getconn() as c:
+        with self.tx()as c:
             return self._file_types_con(c)
 
-    def _tokens(self, con=None) -> dict[str, str]:
+    def _ext_type_map(self, con=None) -> dict[str, str]:
         if self._ftypes is not None:
             return self._ftypes
         m: dict[str, str] = {}
@@ -151,7 +162,7 @@ class DbBase:
     def root_module_label(self) -> str:
         """Чем показывать корневой модуль '.'. Кэш на экземпляр."""
         if self._root_module_label is None:
-            with self.getconn() as con:
+            with self.tx()as con:
                 row = con.execute(
                     "SELECT value FROM params "
                     "WHERE module = ? AND name = ? AND is_del = 0",
@@ -161,20 +172,21 @@ class DbBase:
         return self._root_module_label
 
     def file_type_by_ext(self, con=None) -> dict[str, str]:
-        return {k: v for k, v in self._tokens(con).items() if k.startswith(".")}
+        return {k: v for k, v in self._ext_type_map(con).items() if k.startswith(".")}
 
     def file_type_by_name(self, con=None) -> dict[str, str]:
-        return {k: v for k, v in self._tokens(con).items()
+        return {k: v for k, v in self._ext_type_map(con).items()
                 if not k.startswith(".")}
 
-    def file_exts(self, *types: str, con=None) -> frozenset[str]:
+    def file_exts(self, *types: 
+                  str, con=None) -> frozenset[str]:
         key = tuple(sorted(types))
         if key in self._exts:
             return self._exts[key]
         m = self.file_type_by_ext(con)
         sel = frozenset(e for e, t in m.items() if not types or t in types)
         if not sel and self._ready:      # во время посева пусто — нормально
-            sys.exit(f"ERROR: projfiletypes даёт пустой набор расширений "
+            raise RuntimeError(f"ERROR: projfiletypes даёт пустой набор расширений "
                      f"для {types or '(all)'} — посев не отработал?")
         if not self._seeding:
             self._exts[key] = sel
@@ -188,7 +200,7 @@ class DbBase:
     @property
     def path(self) -> Path:
         """ТОЛЬКО для диагностики (rel_display, текст ошибки).
-        Открывать через него соединение нельзя — для этого getconn()."""
+        Открывать через него соединение нельзя — для этого current().tx()."""
         return self._path
 
     @property
@@ -251,7 +263,7 @@ class DbBase:
             n for n, (_d, t, r) in STATUSES_META.items()
             if (t if col == "terminal" else r))
         try:
-            with self.getconn() as con:
+            with self.tx()as con:
                 rows = con.execute(
                     f"SELECT name FROM statuses WHERE {col} = 1").fetchall()
             return frozenset(r["name"] for r in rows) or fallback
@@ -281,7 +293,7 @@ class DbBase:
         if con is not None:
             rows = self._fix_patterns_con(con, engine, lang)
         else:
-            with self.getconn() as c:
+            with self.tx()as c:
                 rows = self._fix_patterns_con(c, engine, lang)
         if not self._seeding:
             self._fix_patterns[key] = rows
@@ -302,13 +314,6 @@ def current() -> DbBase:
         raise RuntimeError(
             "no db loaded: call db.bootstrap.load_db(...) first")
     return _current
-
-
-@contextmanager
-def getconn():
-    with current().getconn() as con:
-        yield con
-
 
 @contextmanager
 def use_db(path: Path):
@@ -461,9 +466,7 @@ def has_any_report() -> bool:
     Does not create the DB if it is missing; does not raise on a
     half-built or corrupt file — callers get False and decide.
     """
-
-    with connect() as con:
-        return con.execute("SELECT 1 FROM report limit 1").fetchone()[0]
+    return con.execute("SELECT 1 FROM report LIMIT 1").fetchone() is not None
 
     
 
@@ -2182,10 +2185,13 @@ def file_exts(*types: str) -> frozenset[str]:
 
 def projcategories_sync() -> int:
     """Слепок категорий для всех живых модулей ТЕКУЩЕГО проекта."""
-    d = current()
-    with d.getconn() as con:
+
+    projname = get_current_project()
+    if not projname:
+        return 0
+    with connect() as con:
         rows = con.execute(
             "SELECT name FROM projmodules WHERE projname = ? AND del = 0",
-            (d.name,)).fetchall()
-        return sum(projcategories_con(con, d.name, r["name"]) for r in rows)
+            (projname,)).fetchall()
+        return sum(projcategories_con(con, projname, r["name"]) for r in rows)
     
