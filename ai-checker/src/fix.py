@@ -42,11 +42,10 @@ from common import (
     rel_display,
     release_lock,
     rotate_reports,
-    types_digest_path,
     wc_files,
 )
 from db import transition_state_machine
-from db.bootstrap import load_db
+from db.bootstrap import load_db, prompts
 from gitutil import (
     blob_text,
     commit_patch,
@@ -68,100 +67,6 @@ from report import (
 )
 from sysinfo import system_info
 from testbuild import build_commit_msg, commit_with_retries
-
-_LOCAL_RULES_STRICT = """
- At most 2 files. Two only if they are a paired source/header in the same
-directory with the same stem: X.c + X.h, X.cpp/.cc/.cxx + X.hpp.
-Never 3 files, never two unrelated files, never the same file twice.
- Within each file the edit stays inside ONE function body, or one #include
-line, or one macro definition, or one comment attached to a declaration.
- No signature change (parameters, return type, qualifiers); no function,
-struct, union, enum or global added or removed; no struct layout or field
-type change; no public symbol renamed or removed. Updating the matching
-.h does NOT make a signature change local - callers still break.
- No new #include. Fixing a typo in an existing include is fine.
- Correct without touching any other file, and idempotent.
- Total changed lines (added + removed, summed over all entries and
-multiplied by count) <= @MAX_DIFF@.
-If the finding names several functions or files, or says "all callers",
-"everywhere", "across the codebase" -> needs_review. Never emit a partial fix.
-"""
-
-_LOCAL_RULES_FREE = """
- PROPOSE mode: locality and size restrictions are LIFTED. There is NO
-line-count limit and NO file-count limit here. You may propose edits
-spanning several files, touching signatures, adding helpers, or adding
-#include lines — whatever a correct fix requires. Do not shrink a fix
-to fit a diff budget; do not refuse because a change is large or
-non-local. The patch is a proposal for a human to review before merging,
-never an automatic merge. Aim for correctness, not brevity.
-"""
-
-_CLASS_MODE_STRICT = """Pick exactly one class and answer with JSON only.
-
-CLASSES
-local        - a real defect, fixable by a self-contained edit (rules below).
-needs_review - a real defect, but the fix ripples: a human must design it.
-no_action    - NOT a defect: the premise is factually wrong, the concern is
-already handled in the code or docs, or the finding itself
-says the code is fine. Verify against the sources first and
-name what you checked in "reason". Never use needs_review
-for these.
-"""
-
-_CLASS_MODE_PROPOSE = """You are in PROPOSE mode. Answer with class "local" and provide "edits"
-for EVERY finding. Never answer needs_review or no_action in this mode.
-If you believe the code is already correct, still propose the single most
-defensible micro-improvement (a defensive check, a safer comparison, a
-clarifying guard). The result is a proposal for a human, not a verdict.
-"""
-
-CLASSIFY_SYSTEM = """
-You are a strict C/C++ fix validator for a small systems library.
-You receive ONE code-review finding and the source files it refers to.
-@CLASS_MODE@
-LOCAL - all rules must hold, otherwise needs_review:
-@LOCAL_RULES@
-Typical local fixes: missing NULL check, missing free/fclose on an error path,
-off-by-one, uninitialised variable, wrong constant or format specifier, typo.
-A one-line change to a provably broken format string in a macro or literal IS
-local: there is no working behaviour to stay compatible with, so do not reject
-it as a "format change".
-When in doubt -> needs_review. A wrongly applied fix is worse than a deferred
-one.
-Use "no_action" when the finding is NOT a defect: the premise is
-factually wrong, the concern is already addressed in the code or
-docs, or the finding itself says the code is fine. Do NOT use
-needs_review for these — needs_review means a real defect whose
-fix is non-local. "reason" must state what you verified.
-
-OUTPUT - one JSON object, no prose, no markdown fences:
-{
-  "class": "local" | "needs_review" | "no_action",
-  "reason": "what you verified, <= 200 chars",
-  "commit_subject": "local only: English imperative, <= 60 chars, no 'fix:' prefix, no trailing period",
-  "direction": "needs_review only: what a human should do",
-  "edits": [
-    {
-      "file": "path relative to repo root, one of the sources provided",
-      "old_snippet": "EXACT verbatim copy from the file, 1-3 lines, including ALL whitespace",
-      "new_snippet": "replacement, same indentation",
-      "explanation": "one line",
-      "count": 1
-    }
-  ]
-}
-
-EDITS - present if and only if class == "local":
-  - "count" is how many times old_snippet occurs in that file and must match
-    exactly (default 1). Use count > 1 only for identical copy-pasted text
-    taking the identical replacement. Different replacements needed in the
-    same file -> needs_review, not several entries.
-  - new_snippet must differ from old_snippet. Change only what the finding
-    requires: no reformatting, no new comments, no extra blank lines.
-  - Editable: <module>/src/, <module>/include/, <module>/test/ only.
-    _types.h, _machine.json and anything under build/ are context, never edit.
-"""
 
 
 def attachments() -> list[Path]:
@@ -197,48 +102,6 @@ def latest_report_for_file(stem: str) -> Path | None:
     reports = sorted(d.rglob(f"*_{stem}*.md"), key=lambda p: p.stat().st_mtime)
     return reports[-1] if reports else None
 
-
-def build_prompt(finding: dict, 
-                 module: Path, 
-                 files: list[Path],
-                 budget: int = MAX_SOURCE_CHARS) -> str:
-    parts = [f"Project: {module.name}",
-             "Source files:"]
-    pp = ProjectPaths.current()
-
-    types_path = types_digest_path(module.name)
-    if types_path.is_file():
-        try:
-            types_text = types_path.read_text(encoding="utf-8")
-            block = ("### GENERATED CACHE: _types.h — NOT a module file\n"
-                     "(declarations extracted from include/*.h for type "
-                     "resolution only; never report or edit it)\n"
-                     f"```c\n{types_text}\n```\n")
-            parts.append(block)
-            budget -= len(block)
-        except OSError:
-            pass
-
-    for f in files:
-        if budget <= 0:
-            break
-        try:
-            text = f.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            continue
-        block = f"### {f.relative_to(pp.repo_path)}\n```\n{text}\n```\n"
-        if len(block) > budget:
-            block = block[:budget] + "\n... (truncated)\n```\n"
-        parts.append(block)
-        budget -= len(block)
-
-    parts.extend([
-        "",
-        f"Section: {finding['section']}",
-        "Finding:",
-        finding["text"],
-    ])
-    return "\n".join(parts)
 
 # ── Edit validation ─────────────────────────────────────────────────
 FUNC_HEADER_RE = re.compile(
@@ -882,6 +745,38 @@ def _classify_with_llm(finding,
             "source": "llm", "dt": None}
 
 
+def _read_context(module: str, files: list[Path]) -> tuple[str | None, list[tuple[str, str]]]:
+    """Прочитать _types.h и исходники. Ничего не рендерит."""
+    pp = ProjectPaths.current()
+    types_text = None
+    tp = types_digest_path(module)
+    if tp.is_file():
+        try:
+            types_text = tp.read_text(encoding="utf-8")
+        except OSError:
+            pass
+    out: list[tuple[str, str]] = []
+    for f in files:
+        try:
+            out.append((str(f.relative_to(pp.repo_path)),
+                        f.read_text(encoding="utf-8")))
+        except (UnicodeDecodeError, OSError):
+            continue
+    return types_text, out
+
+
+def _dump_prompt(ctx: dict, finding: dict, system: str, user: str) -> None:
+    d = ProjectPaths.current().fix_prompt_dump_path(ctx["module"], ctx["engine"])
+    key = db.finding_key_str(finding).replace("/", "-")
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        stem = f"{ctx['fix_runid']}_{key}"
+        (d / f"{stem}.system.txt").write_text(system, encoding="utf-8")
+        (d / f"{stem}.user.txt").write_text(user, encoding="utf-8")
+    except OSError as exc:
+        print(f"  warn: prompt dump failed: {exc}", file=sys.stderr)
+
+
 def _ask_classifier(finding: dict, 
                     module: Path, 
                     files: list[Path],
@@ -891,9 +786,14 @@ def _ask_classifier(finding: dict,
 
     chunk_usage: dict = {}
 
-    system = classify_system(ctx)
-    user_content = build_prompt(finding, module, files, budget=ctx["max_source"])
-
+    pb = prompts()
+    system = pb.classify_system(propose=ctx.get("propose", False),
+                                max_diff_lines=ctx["max_diff_lines"],
+                                lang=ctx["lang"])
+    types_text, texts = _read_context(module, files)
+    user_content = pb.fix_user(module=module, finding=finding, files=texts,
+                               types_text=types_text,
+                               budget=ctx["max_source"], lang=ctx["lang"])
     c, l = measure(system, user_content)
     ctx["usage"]["chars"] += c
     ctx["usage"]["lines"] += l
@@ -1421,6 +1321,7 @@ def _build_ctx(args, model:
         "verify_targets": verify_targets,
         "verify_on_commit": verify_on_commit,
         "engine": engine,
+        "lang": db.get_param("fix", "lang", "en"),
     }
 
 def _process_project(label: str, 
@@ -1711,19 +1612,6 @@ def _run_job(args, jobs: list[tuple[str, Path, str]]) -> tuple[int, dict]:
     _print_final_summary(state)
     return 0, state["all_usage"]
 
-
-def classify_system(ctx: dict) -> str:
-    """Render CLASSIFY_SYSTEM (+ propose override) with live max_diff_lines."""
-
-    if ctx.get("propose"):
-        return (CLASSIFY_SYSTEM
-                .replace("@CLASS_MODE@", _CLASS_MODE_PROPOSE)
-                .replace("@LOCAL_RULES@", _LOCAL_RULES_FREE))
-    else:
-        return (CLASSIFY_SYSTEM
-            .replace("@CLASS_MODE@", _CLASS_MODE_STRICT)
-            .replace("@LOCAL_RULES@", _LOCAL_RULES_STRICT)
-            .replace("@MAX_DIFF@", str(ctx["max_diff_lines"]) ) )
 
 def _notify_tracker_commit(report_path, 
                            finding, 

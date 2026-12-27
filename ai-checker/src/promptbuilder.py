@@ -1,0 +1,101 @@
+"""Владелец промптов: файлы, подстановки, композиция.
+Репозитория не знает — тексты приходят прочитанными.
+Все входы явные (lang, subs), поэтому кэш на экземпляре безопасен."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from db.base import prompt_filename
+
+
+class PromptBuilder:
+    # <<module>> — литерал <module>; <name> — переменная; <name?> — необязательная
+    _TOKEN_RE = re.compile(r"<<(.*?)>>|<([A-Za-z_]\w*)(\?)?>", re.DOTALL)
+
+    def __init__(self, root: Path):
+        self._root = Path(root)
+        self._text: dict[tuple[str, str], str] = {}   # (name, lang) -> сырой текст
+
+    def path(self, name: str, lang: str) -> Path:
+        return self._root / prompt_filename(name, lang)
+
+    def text(self, name: str, lang: str) -> str:
+        k = (name, lang)
+        if k not in self._text:
+            p = self.path(name, lang)
+            try:
+                self._text[k] = p.read_text(encoding="utf-8")
+            except FileNotFoundError as exc:
+                raise RuntimeError(f"prompt file not found: {p}") from exc
+        return self._text[k]
+
+    def render(self, name: str, subs: dict, *, lang: str) -> str:
+        missing: list[str] = []
+
+        def repl(m: re.Match) -> str:
+            lit, key, opt = m.group(1), m.group(2), m.group(3)
+            if lit is not None:
+                return f"<{lit}>"
+            if key in subs:
+                return str(subs[key])
+            if opt:
+                return ""
+            missing.append(key)
+            return ""
+
+        out = self._TOKEN_RE.sub(repl, self.text(name, lang))
+        if missing:
+            raise RuntimeError(f"prompt {name}.{lang}: unresolved variables: "
+                               f"{', '.join(sorted(set(missing)))}")
+        return out
+
+    # ── рецепты ────────────────────────────────────────────────────
+    def classify_system(self, *, propose: bool, max_diff_lines: int,
+                        lang: str) -> str:
+        mode = self.render("fix/mode_propose" if propose else "fix/mode_strict",
+                           {}, lang=lang)
+        rules = self.render("fix/rule_free" if propose else "fix/rule_strict",
+                            {"MAX_DIFF": max_diff_lines}, lang=lang)
+        return self.render("fix/classify_system",
+                           {"CLASS_MODE": mode, "LOCAL_RULES": rules}, lang=lang)
+
+    def fix_user(self, *, module: str, finding: dict,
+                 files: list[tuple[str, str]], types_text: str | None,
+                 budget: int, lang: str) -> str:
+        blocks: list[str] = []
+        if types_text is not None:
+            b = self.render("fix/types_block", {"text": types_text},
+                            lang=lang) + "\n"
+            blocks.append(b)
+            budget -= len(b)
+        for rel, text in files:
+            if budget <= 0:
+                break
+            b = self.render("fix/file_block", {"relpath": rel, "text": text},
+                            lang=lang) + "\n"
+            if len(b) > budget:
+                b = (b[:budget] + "\n"
+                     + self.render("fix/truncated", {}, lang=lang)
+                     + "\n```\n")
+            blocks.append(b)
+            budget -= len(b)
+        return self.render("fix/user", {
+            "project": module,
+            "blocks": "".join(x + "\n" for x in blocks),
+            "section": finding["section"],
+            "finding": finding["text"],
+        }, lang=lang)
+
+
+_builder: PromptBuilder | None = None
+
+
+def builder() -> PromptBuilder:
+    global _builder
+    if _builder is None:
+        from paths import ProjectPaths
+        _builder = PromptBuilder(ProjectPaths.global_prompt_path)
+    return _builder
+
+

@@ -15,6 +15,7 @@ from pathlib import Path
 from paths import ProjectPaths
 
 from .base import DbBase, set_current
+from ..promptbuilder import PromptBuilder
 from .validate import validate_params
 
 
@@ -49,3 +50,10 @@ def _resolve(target):
     if not name:
         sys.exit("ERROR: load_db() got an empty db name")
     return ProjectPaths(name="").db_path_by_name(name)
+
+
+def prompts() -> PromptBuilder:
+    global _prompts
+    if _prompts is None:
+        _prompts = PromptBuilder(ProjectPaths.global_prompt_path)
+    return _prompts

@@ -336,4 +336,7 @@ class ProjectPaths:
     def module_report_path(self, module: str) -> Path:
         """Каталог отчётов модуля, без привязки к движку."""
         return self.report_path / module
+
+    def fix_prompt_dump_path(self, module: str, engine: str) -> Path:
+        return self.fix_path(module, engine) / "prompt_dumps"
     
