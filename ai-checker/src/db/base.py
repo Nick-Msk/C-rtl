@@ -84,13 +84,45 @@ class DbBase:
 
     @contextmanager
     def getconn(self):
-        return self.tx()          # алиас на переходный период
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            con = sqlite3.connect(self._path)
+            con.execute("PRAGMA foreign_keys = ON")
+            con.execute("PRAGMA journal_mode = WAL")
+            con.row_factory = sqlite3.Row
+            try:
+                self._bootstrap(con)
+                yield con
+                con.commit()
+            except Exception:
+                con.rollback()
+                raise
+            finally:
+                con.close()
+
+    @contextmanager
+    def getnewcon(self):
+        """Независимый взгляд на ТУ ЖЕ БД (schema_drift, сравнение
+        до/после). Обычным чтениям не нужен — для них .con."""
+        con = self._open()
+        try:
+            yield con
+            con.commit()
+        except BaseException:
+            con.rollback()
+            raise
+        finally:
+            con.close()
     
     @property
     def con(self) -> sqlite3.Connection:
         if self._con is None:
-            self._con = self._open()      # PRAGMA, row_factory — один раз
-            self._bootstrap()
+            self._con = self._open()
+            try:
+                self._bootstrap(self._con)
+                self._con.commit()
+            except BaseException:
+                self._con.rollback()
+                raise
         return self._con
 
     @contextmanager
@@ -209,23 +241,6 @@ class DbBase:
 
     def exists(self) -> bool:
         return self._path.is_file()
-
-    @contextmanager
-    def getconn(self):
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        con = sqlite3.connect(self._path)
-        con.execute("PRAGMA foreign_keys = ON")
-        con.execute("PRAGMA journal_mode = WAL")
-        con.row_factory = sqlite3.Row
-        try:
-            self._bootstrap(con)
-            yield con
-            con.commit()
-        except Exception:
-            con.rollback()
-            raise
-        finally:
-            con.close()
 
     # ------------------------------------------------------------------
     # схема + посев: один раз на экземпляр
@@ -466,8 +481,27 @@ def has_any_report() -> bool:
     Does not create the DB if it is missing; does not raise on a
     half-built or corrupt file — callers get False and decide.
     """
-    return con.execute("SELECT 1 FROM report LIMIT 1").fetchone() is not None
+    d = current()
+    if not d.exists():
+        return False
+    try:
+        return d.con.execute(
+            "SELECT 1 FROM report LIMIT 1").fetchone() is not None
+    except sqlite3.Error:
+        return False
 
+
+def projcategories_sync() -> int:
+    """Слепок категорий для всех живых модулей ТЕКУЩЕГО проекта."""
+
+    projname = get_current_project()
+    if not projname:
+        return 0
+    with connect() as con:
+        rows = con.execute(
+            "SELECT name FROM projmodules WHERE projname = ? AND del = 0",
+            (projname,)).fetchall()
+        return sum(projcategories_con(con, projname, r["name"]) for r in rows)
     
 
 def finding_key_str(finding) -> str:
@@ -2183,15 +2217,36 @@ def file_exts(*types: str) -> frozenset[str]:
     return current().file_exts(*types)
 
 
-def projcategories_sync() -> int:
-    """Слепок категорий для всех живых модулей ТЕКУЩЕГО проекта."""
-
-    projname = get_current_project()
-    if not projname:
-        return 0
+def projfilelinks_sync(links: list[tuple[str, str]]) -> dict[str, int]:
+    """Дифференциально: лишние удалить, новые вставить, dt существующих
+    не сбрасывать."""
+    now = _now_iso()
+    want = set(links)
     with connect() as con:
-        rows = con.execute(
-            "SELECT name FROM projmodules WHERE projname = ? AND del = 0",
-            (projname,)).fetchall()
-        return sum(projcategories_con(con, projname, r["name"]) for r in rows)
-    
+        have = {(r["file"], r["linkedfile"]) for r in con.execute(
+            "SELECT file, linkedfile FROM projfilelinks")}
+        for a, b in sorted(have - want):
+            con.execute("DELETE FROM projfilelinks "
+                        "WHERE file = ? AND linkedfile = ?", (a, b))
+        for a, b in sorted(want - have):
+            con.execute("INSERT OR IGNORE INTO projfilelinks "
+                        "(file, linkedfile, dt) VALUES (?, ?, ?)", (a, b, now))
+    return {"added": len(want - have), "deleted": len(have - want),
+            "kept": len(have & want)}
+
+
+def module_file_links(module: str) -> list[tuple[str, str]]:
+    return [(r["file"], r["linkedfile"]) for r in current().con.execute(
+        "SELECT l.file, l.linkedfile FROM projfilelinks l "
+        "JOIN projfiles f ON f.name = l.file "
+        "WHERE f.module = ? AND f.del = 0 ORDER BY l.file, l.linkedfile",
+        (module,))]
+
+
+def outside_includers(module: str) -> dict[str, int]:
+    return {r["linkedfile"]: r["n"] for r in current().con.execute(
+        "SELECT l.linkedfile, COUNT(*) AS n FROM projfilelinks l "
+        "JOIN projfiles t ON t.name = l.linkedfile "
+        "JOIN projfiles s ON s.name = l.file "
+        "WHERE t.module = ? AND s.module != ? AND s.del = 0 "
+        "GROUP BY l.linkedfile", (module, module))}

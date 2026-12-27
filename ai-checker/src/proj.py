@@ -15,6 +15,7 @@ from pathlib import Path
 import db
 import db.propagation
 import gitutil
+import parsedepends
 from common import brief_list
 from db.bootstrap import load_db
 from paths import MODULE_ROOT, ProjectPaths
@@ -184,6 +185,10 @@ def refresh(*, force: bool = False) -> None:
 
     c = db.projfiles_sync(scan_project(pp.repo_path))
 
+    lk = parsedepends.sync()
+    print(f"[proj] {pp.name}: links +{lk['added']} -{lk['deleted']}",
+          file=sys.stderr)
+
     if force:
             purged = db.projfiles_purge_deleted()
             if purged:
@@ -211,7 +216,7 @@ def use(projname: str,
         print(f"[proj] {pp.name}: FORCE=1 — switching despite drift", file=sys.stderr)
     _make_current(pp)
     db.projcategories_sync(pp.name)
-    
+
     print(f"[proj] current: {pp.name}")
 
 

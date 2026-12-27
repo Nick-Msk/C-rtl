@@ -790,6 +790,16 @@ def _dump_prompt(ctx: dict, finding: dict, system: str, user: str) -> None:
         print(f"  warn: prompt dump failed: {exc}", file=sys.stderr)
 
 
+def _file_links(module: str) -> str:
+    rows = db.module_file_links(module)
+    if not rows:
+        return "(none — single-file edits only)"
+    lines = [f"{a} -> {b}" for a, b in rows]
+    for f, n in sorted(db.outside_includers(module).items()):
+        lines.append(f"{f}: included by {n} file(s) OUTSIDE this module")
+    return "\n".join(lines)
+
+
 def _ask_classifier(finding: dict, 
                     module: Path, 
                     files: list[Path],
