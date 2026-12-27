@@ -1,8 +1,6 @@
 Project: <project>
 Source files:
-<types_block?>
-<files_block>
+<blocks>
 Section: <section>
 Finding:
 <finding>
-
