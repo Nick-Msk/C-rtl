@@ -72,6 +72,45 @@ class DbBase:
         self._exts: dict[tuple[str, ...], frozenset[str]] = {}
         self._root_module_label: str | None = None 
         self._fix_patterns: dict[tuple[str, str], list[dict]] = {}
+        self._con: sqlite3.Connection | None = None
+        self._depth = 0
+
+    @property
+    def con(self) -> sqlite3.Connection:
+        if self._con is None:
+            self._con = self._open()      # PRAGMA, row_factory — один раз
+            self._bootstrap()
+        return self._con
+
+    @contextmanager
+    def tx(self):
+        """Верхний уровень — COMMIT/ROLLBACK, вложенные — SAVEPOINT."""
+        c = self.con
+        outer = self._depth == 0
+        name = f"sp{self._depth}"
+        self._depth += 1
+        if not outer:
+            c.execute(f"SAVEPOINT {name}")
+        try:
+            yield c
+            if outer:
+                c.commit()
+            else:
+                c.execute(f"RELEASE {name}")
+        except BaseException:
+            if outer:
+                c.rollback()
+            else:
+                c.execute(f"ROLLBACK TO {name}")
+                c.execute(f"RELEASE {name}")
+            raise
+        finally:
+            self._depth -= 1
+
+    def close(self) -> None:
+        if self._con is not None:
+            self._con.close()
+            self._con = None
 
     @staticmethod
     def _fix_patterns_con(con, engine: str, lang: str) -> list[dict]:
@@ -250,10 +289,8 @@ class DbBase:
 
 _current: DbBase | None = None
 
-@contextmanager
 def connect():
-    with current().getconn() as con:
-        yield con
+    return current().tx()
 
 def set_current(db: DbBase) -> None:
     global _current
