@@ -6,8 +6,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from db.base import prompt_filename
-
 
 class PromptBuilder:
     # <<module>> — литерал <module>; <name> — переменная; <name?> — необязательная
@@ -18,7 +16,7 @@ class PromptBuilder:
         self._text: dict[tuple[str, str], str] = {}   # (name, lang) -> сырой текст
 
     def path(self, name: str, lang: str) -> Path:
-        return self._root / prompt_filename(name, lang)
+        return self._root / f"{name}.{lang}.md"
 
     def text(self, name: str, lang: str) -> str:
         k = (name, lang)
