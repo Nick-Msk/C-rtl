@@ -438,16 +438,14 @@ CREATE TABLE IF NOT EXISTS ast_strategy_values (
     PRIMARY KEY (strategyname, paramname)
 );
 
--- Глобальные категории анализа (общие для всех движков/языков)
 CREATE TABLE IF NOT EXISTS check_categories (
     id          INTEGER PRIMARY KEY,
     name        TEXT NOT NULL,
     enginetype  TEXT NOT NULL REFERENCES engines(type),
-    lang        TEXT NOT NULL CHECK(lang IN ('ru','en')),
     enabled     INTEGER NOT NULL DEFAULT 1,
-    descr       TEXT,
+    descr       TEXT,                     -- канонический fallback
     dt          TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE(name, enginetype, lang)
+    UNIQUE(name, enginetype)
 );
 
 -- Переопределения на уровне проекта/модуля
@@ -481,6 +479,35 @@ CREATE TABLE IF NOT EXISTS logstat (
     dbpath  TEXT NOT NULL,
     user    TEXT NOT NULL DEFAULT 'CLI',
     PRIMARY KEY (dbname, logdt)
+);
+
+CREATE TABLE IF NOT EXISTS i18n (
+    lang      TEXT NOT NULL CHECK(lang IN ('ru','en')),
+    tablename TEXT NOT NULL,
+    colname   TEXT NOT NULL,
+    id        TEXT NOT NULL,
+    value     TEXT NOT NULL,
+    dt        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S','now','localtime')),
+    PRIMARY KEY (lang, tablename, colname, id)
+);
+CREATE INDEX IF NOT EXISTS ix_i18n_row ON i18n(tablename, colname, id);
+
+CREATE TABLE IF NOT EXISTS fix_category (
+    id     INTEGER PRIMARY KEY,
+    name   TEXT NOT NULL UNIQUE,
+    descr  TEXT,                    -- канонический fallback
+    dt     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS fix_patterns (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL,
+    enginetype  TEXT NOT NULL REFERENCES engines(type),
+    category_id INTEGER NOT NULL REFERENCES fix_category(id) ON DELETE RESTRICT,
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    descr       TEXT,
+    dt          TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(name, enginetype)
 );
 
 PRAGMA user_version = 24;
