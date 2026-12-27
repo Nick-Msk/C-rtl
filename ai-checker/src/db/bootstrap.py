@@ -14,8 +14,8 @@ from pathlib import Path
 
 from paths import ProjectPaths
 
-from .base import DbBase, set_current
 from ..promptbuilder import PromptBuilder
+from .base import DbBase, set_current
 from .validate import validate_params
 
 

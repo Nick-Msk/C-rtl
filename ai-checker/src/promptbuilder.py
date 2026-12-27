@@ -51,14 +51,14 @@ class PromptBuilder:
         return out
 
     # ── рецепты ────────────────────────────────────────────────────
-    def classify_system(self, *, propose: bool, max_diff_lines: int,
-                        lang: str) -> str:
+    def classify_system(self, *, propose: bool, lang: str, data: dict) -> str:
         mode = self.render("fix/mode_propose" if propose else "fix/mode_strict",
                            {}, lang=lang)
         rules = self.render("fix/rule_free" if propose else "fix/rule_strict",
-                            {"MAX_DIFF": max_diff_lines}, lang=lang)
+                            data, lang=lang)
         return self.render("fix/classify_system",
-                           {"CLASS_MODE": mode, "LOCAL_RULES": rules}, lang=lang)
+                           {**data, "CLASS_MODE": mode, "LOCAL_RULES": rules},
+                           lang=lang)
 
     def fix_user(self, *, module: str, finding: dict,
                  files: list[tuple[str, str]], types_text: str | None,

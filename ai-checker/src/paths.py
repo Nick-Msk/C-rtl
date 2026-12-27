@@ -290,6 +290,9 @@ class ProjectPaths:
     def baseline_container(self, module: str, runid: int | str) -> Path:
         return self.mergearea_path / f"{module}-{runid}"
 
+    def types_digest_path(self, module: str, engine: str) -> Path:
+        """Кэш типов chunk-движка: reports/<proj>/<module>/<engine>/_types.h."""
+        return self.engine_path(module, engine) / "_types.h"
 
     @classmethod
     def name_from_lock(cls, lock: Path) -> str:

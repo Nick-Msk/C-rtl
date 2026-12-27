@@ -66,12 +66,23 @@ class DbBase:
         self._ready = False       # схема + сиды применены УСПЕШНО
         self._seeding = False     # посев идёт (защита от рекурсии)
         # производные наборы: время жизни = время жизни ЭТОЙ БД
-        self._exts: dict[tuple[str, ...], frozenset[str]] = {}
         self._terminal: frozenset[str] | None = None
         self._resolved: frozenset[str] | None = None
         self._ftypes: dict[str, str] | None = None          # token -> type
         self._exts: dict[tuple[str, ...], frozenset[str]] = {}
         self._root_module_label: str | None = None 
+        self._fix_patterns: dict[tuple[str, str], list[dict]] = {}
+
+    @staticmethod
+    def _fix_patterns_con(con, engine: str, lang: str) -> list[dict]:
+        return [dict(r) for r in con.execute(
+            "SELECT p.name, COALESCE(t.value, p.descr) AS descr "
+            "FROM fix_patterns p "
+            "LEFT JOIN i18n t ON t.tablename = 'fix_patterns' "
+            "  AND t.colname = 'descr' AND t.id = CAST(p.id AS TEXT) "
+            "  AND t.lang = ? "
+            "WHERE p.enginetype = ? AND p.enabled = 1 ORDER BY p.name",
+            (lang, engine))]
 
     # единственный запрос к таблице — ВСЕГДА на переданном con
     @staticmethod
@@ -223,6 +234,19 @@ class DbBase:
                 self._resolved = val
             return val
         return self._resolved
+
+    def fix_patterns(self, engine: str, lang: str, con=None) -> list[dict]:
+        key = (engine, lang)
+        if key in self._fix_patterns:
+            return self._fix_patterns[key]
+        if con is not None:
+            rows = self._fix_patterns_con(con, engine, lang)
+        else:
+            with self.getconn() as c:
+                rows = self._fix_patterns_con(c, engine, lang)
+        if not self._seeding:
+            self._fix_patterns[key] = rows
+        return rows
 
 _current: DbBase | None = None
 
@@ -2117,3 +2141,14 @@ def report_params_drift() -> None:
 
 def file_exts(*types: str) -> frozenset[str]:
     return current().file_exts(*types)
+
+
+def projcategories_sync() -> int:
+    """Слепок категорий для всех живых модулей ТЕКУЩЕГО проекта."""
+    d = current()
+    with d.getconn() as con:
+        rows = con.execute(
+            "SELECT name FROM projmodules WHERE projname = ? AND del = 0",
+            (d.name,)).fetchall()
+        return sum(projcategories_con(con, d.name, r["name"]) for r in rows)
+    

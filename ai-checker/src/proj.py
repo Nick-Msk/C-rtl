@@ -180,6 +180,8 @@ def refresh(*, force: bool = False) -> None:
                     f"relabel them into '.' — wrong PROJPATH?")
     db.set_project_paths([str(pp.repo_path)], pp.name)
     db.projmodules_sync(scanned, pp.name)
+    db.projcategories_sync(pp.name)
+
     c = db.projfiles_sync(scan_project(pp.repo_path))
 
     if force:
@@ -208,6 +210,8 @@ def use(projname: str,
                      f"       FORCE=1 to switch anyway, then make ai-proj-refresh")
         print(f"[proj] {pp.name}: FORCE=1 — switching despite drift", file=sys.stderr)
     _make_current(pp)
+    db.projcategories_sync(pp.name)
+    
     print(f"[proj] current: {pp.name}")
 
 

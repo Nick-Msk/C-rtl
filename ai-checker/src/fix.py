@@ -745,11 +745,24 @@ def _classify_with_llm(finding,
             "source": "llm", "dt": None}
 
 
-def _read_context(module: str, files: list[Path]) -> tuple[str | None, list[tuple[str, str]]]:
-    """Прочитать _types.h и исходники. Ничего не рендерит."""
+def _typical_local(engine: str, lang: str) -> str:
+    rows = db.fix_patterns(engine, lang)
+    return "\n".join(f"  - {r['descr']}" for r in rows) or "  - (none configured)"
+
+
+def _never_edit() -> str:
+    dirs, files = db.proj_excludes()
+    parts = [f"{d}/" for d in sorted(dirs)] + sorted(files)
+    return ", ".join(parts) or "(nothing excluded)"
+
+
+def _read_context(module: str, 
+                  check_engine: str,
+                  files: list[Path]) -> tuple[str | None, list[tuple[str, str]]]:
+    """Прочитать _types.h (если есть) и исходники. Ничего не рендерит."""
     pp = ProjectPaths.current()
     types_text = None
-    tp = types_digest_path(module)
+    tp = pp.types_digest_path(module, check_engine)
     if tp.is_file():
         try:
             types_text = tp.read_text(encoding="utf-8")
@@ -797,6 +810,9 @@ def _ask_classifier(finding: dict,
     c, l = measure(system, user_content)
     ctx["usage"]["chars"] += c
     ctx["usage"]["lines"] += l
+
+    if ctx["dump_prompt"]:
+        _dump_prompt(ctx, module, finding, system, user_content)
 
     # volume BEFORE the network call: a failed request (400/timeout)
     # still counts what it was about to send
@@ -1322,6 +1338,7 @@ def _build_ctx(args, model:
         "verify_on_commit": verify_on_commit,
         "engine": engine,
         "lang": db.get_param("fix", "lang", "en"),
+        "dump_prompt": db.get_param("fix", "dump_prompt", "0") == "1",
     }
 
 def _process_project(label: str, 
