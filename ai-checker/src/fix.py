@@ -800,9 +800,10 @@ def _ask_classifier(finding: dict,
     chunk_usage: dict = {}
 
     pb = prompts()
-    system = pb.classify_system(propose=ctx.get("propose", False),
-                                max_diff_lines=ctx["max_diff_lines"],
-                                lang=ctx["lang"])
+    subs = {**ctx["prompt_subs"], "FILE_LINKS": _file_links(module)}
+    system = prompts().classify_system(propose=ctx.get("propose", False),
+                                       lang=ctx["lang"], data=subs)
+    
     types_text, texts = _read_context(module, files)
     user_content = pb.fix_user(module=module, finding=finding, files=texts,
                                types_text=types_text,
@@ -1318,6 +1319,20 @@ def _build_ctx(args, model:
     verify_on_commit = db.get_param("fix", "verify_on_commit", True)
     engine = db.get_param("fix", "engine", "chunk")
 
+    lang = db.get_param("fix", "lang", "en")
+    engine = db.get_param("fix", "engine", "chunk")
+    subs = {
+        "MAX_DIFF":      db.get_param("fix", "max_diff_lines", MAX_DIFF_LINES),
+        "REASON_MAX":    db.get_param("fix", "reason_max_chars", 200),
+        "SUBJECT_MAX":   db.get_param("fix", "subject_max_chars", 60),
+        "SNIPPET_LINES": db.get_param("fix", "snippet_max_lines", 3),
+        "CODE_LANGUAGE": db.get_param("fix", "code_language", "C/C++"),
+        "PROJECT_KIND":  db.get_param("fix", "project_kind",
+                                      "small systems library"),
+        "TYPICAL_LOCAL": _typical_local(engine, lang),
+        "NEVER_EDIT":    _never_edit(),
+    }
+
     return {
         "run_id": state["fix_runid"],
         "fix_runid": state["fix_runid"],
@@ -1338,6 +1353,7 @@ def _build_ctx(args, model:
         "verify_on_commit": verify_on_commit,
         "engine": engine,
         "lang": db.get_param("fix", "lang", "en"),
+        "prompt_subs": subs,
         "dump_prompt": db.get_param("fix", "dump_prompt", "0") == "1",
     }
 
