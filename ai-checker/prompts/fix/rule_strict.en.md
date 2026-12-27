@@ -1,7 +1,10 @@
-At most 2 files. Two only if they are a paired source/header in the same
-directory with the same stem: X.c + X.h, X.cpp/.cc/.cxx + X.hpp.
-Never 3 files, never two unrelated files, never the same file twice.
- Within each file the edit stays inside ONE function body, or one #include
+At most 2 files, both from the sources provided. Two only when one
+includes the other, directly or through another file of this module.
+Never 3 files, never the same file twice.
+A header included by files OUTSIDE this module is not safe to change
+even when the edit looks local: those callers are not in your context.
+<FILE_LINKS> 
+Within each file the edit stays inside ONE function body, or one #include
 line, or one macro definition, or one comment attached to a declaration.
  No signature change (parameters, return type, qualifiers); no function,
 struct, union, enum or global added or removed; no struct layout or field
