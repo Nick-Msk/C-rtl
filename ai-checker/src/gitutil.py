@@ -552,12 +552,14 @@ def make_verifier(module: str,
                   log_dir: Path | None = None):
     """Return verify(wt) running `make <target>` inside the worktree."""
 
+    pp = ProjectPaths.current()
+    project = pp.name
     sub = work_prefix()
     name = "" if module == MODULE_ROOT else module
 
     def verify(wt: Path) -> None:
         for tpl in targets:
-            target = tpl.format(module=name)
+            target = tpl.format(module=name, project=project)
             print(f"  VERIFY   make {target}  [{wt.name}]", file=sys.stderr)
             
             cmd = ["make", target]
