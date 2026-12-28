@@ -69,9 +69,28 @@ from sysinfo import system_info
 from testbuild import build_commit_msg, commit_with_retries
 
 
-def attachments() -> list[Path]:
-    return sorted(p for p in ProjectPaths.global_lock_dir.glob(
-        f"{ProjectPaths.global_lock_prefix}*") if p.is_file())
+def _linked(a: Path, b: Path, module: str) -> bool:
+    """Один включает другой — прямо или транзитивно. Граф из projfilelinks."""
+    pp = ProjectPaths.current()
+    ra = str(a.relative_to(pp.repo_path))
+    rb = str(b.relative_to(pp.repo_path))
+    g: dict[str, set[str]] = {}
+    for src, dst in db.module_file_links(module):
+        g.setdefault(src, set()).add(dst)
+
+    def reaches(x: str, y: str) -> bool:
+        seen, stack = set(), [x]
+        while stack:
+            cur = stack.pop()
+            if cur == y:
+                return True
+            if cur in seen:
+                continue
+            seen.add(cur)
+            stack.extend(g.get(cur, ()))
+        return False
+
+    return reaches(ra, rb) or reaches(rb, ra)
 
 
 def latest_report_for_module(module: str) -> Path | None:
@@ -90,16 +109,12 @@ def latest_report_for_module(module: str) -> Path | None:
     return None
 
 
-def module_report_path(self, module: str) -> Path:
-    """Каталог отчётов модуля, все движки."""
-    return self.report_path / module
-
-
 def latest_report_for_file(stem: str) -> Path | None:
     d = ProjectPaths.current().files_root
     if not d.is_dir():
         return None
-    reports = sorted(d.rglob(f"*_{stem}*.md"), key=lambda p: p.stat().st_mtime)
+    reports = sorted(d.rglob(f"*_{stem}*.md"), 
+                     key=lambda p: p.stat().st_mtime)
     return reports[-1] if reports else None
 
 
@@ -148,16 +163,9 @@ def diff_line_counts(old: str, new: str) -> tuple[int, int]:
             removed += 1
     return added, removed
 
-def _is_paired(a: Path, b: Path) -> bool:
-    """X.c + X.h, X.cpp + X.hpp, X.cc + X.hpp, X.cxx + X.hpp — same dir, same stem."""
-    if a.parent != b.parent or a.stem != b.stem:
-        return False
-    pair = {a.suffix.lower(), b.suffix.lower()}
-    return pair in ({".c", ".h"}, {".cpp", ".hpp"},
-                    {".cc", ".hpp"}, {".cxx", ".hpp"})
 
-
-def validate_edits_propose(edits: list[dict], module: Path
+def validate_edits_propose(edits: list[dict], 
+                           module: str
                            ) -> tuple[list[tuple[Path, dict]] | None, str | None]:
     """Propose mode: NO locality/applicability rails. The human reviews
     the branch before merge, so keep the model's edits as-is. We only
@@ -195,7 +203,7 @@ def validate_edits_propose(edits: list[dict], module: Path
     return parsed, None
 
 def validate_edits(edits: list[dict], 
-                   module: Path,
+                   module: str,
                    max_diff_lines: int = MAX_DIFF_LINES
                    ) -> tuple[list[tuple[Path, dict]] | None, str | None]:
     """Strict validation for the automatic fix path: 1 or 2 edits,
@@ -204,6 +212,8 @@ def validate_edits(edits: list[dict],
     """
 
     pp = ProjectPaths.current()
+    module_root = pp.module_root(module).resolve()
+
     if not edits:
         return None, "no edits"
     if len(edits) > 2:
@@ -220,7 +230,7 @@ def validate_edits(edits: list[dict],
             return None, f"forbidden path: {rel}"
         p = (pp.repo_path / rel).resolve()
         try:
-            p.relative_to(module.resolve())
+            p.relative_to(module_root)
         except ValueError:
             return None, f"outside module: {rel}"
         if not p.is_file():
@@ -258,8 +268,9 @@ def validate_edits(edits: list[dict],
             return None, (f"{rel}: changes/removes function signature "
                           f"{sorted(removed)}")
         parsed.append((p, e))
-    if len(parsed) == 2 and not _is_paired(parsed[0][0], parsed[1][0]):
-        return None, "two files must be a paired X.c + X.h (same dir, same stem)"
+    if len(parsed) == 2 and not _linked(parsed[0][0], parsed[1][0], module):
+        return None, ("two files must be linked by #include "
+                      "(directly or transitively) within the module")
     weighted = 0
     for _p, e in parsed:
         a, r = diff_line_counts(e["old_snippet"], e["new_snippet"])
@@ -293,11 +304,10 @@ def _ensure_baseline(report_path: Path, module: Path) -> None:
     kind = "file" if report_path.is_relative_to(pp.files_root) else "full"
     try:
         db.ensure_report(report_path, 
-                         module=module.name, 
+                         module=module, 
                          kind=kind)
     except Exception as exc:  # noqa: BLE001
-        import traceback; 
-        
+        import traceback
         traceback.print_exc()
         print(f"  warn: cannot adopt report into db: {exc}", file=sys.stderr)
 
@@ -469,8 +479,8 @@ def _resolve_edits(finding: dict,
                else "no cached proposal")
         print(f"  SKIP: {why} — commit applies proposals, "
               f"it does not create them")
-        print(f"    make ai-fix-propose-{module.name} "
-              f"FIXLIST=\"{full_key}\"    # or ai-fix-{module.name} "
+        print(f"    make ai-fix-propose-{module} "
+              f"FIXLIST=\"{full_key}\"    # or ai-fix-{module} "
               f"for a strict re-classify")
         skipped.append(f"{full_key}: {why}")
         return None
@@ -486,7 +496,8 @@ def _resolve_edits(finding: dict,
                               needs_review, 
                               skipped)
 
-def _resolve_cached_edits(edits: list[dict], module: Path
+def _resolve_cached_edits(edits: list[dict], 
+                          module: str
                           ) -> tuple[list[tuple[Path, dict]] | None, str | None]:
     """Resolve cached proposal edits to paths. NO rule validation —
     the patch was already validated when proposed (strict rules for
@@ -529,7 +540,7 @@ def _load_pending(report_path: Path, finding: dict) -> dict | None:
 # "old_snippet exists verbatim at baseline". New gates join the tuple.
 
 def _refetch_hint(module: Path, full_key: str) -> str:
-    return (f"rerun 'make ai-fix-{module.name} AI_FIX_REFETCH=1 "
+    return (f"rerun 'make ai-fix-{module} AI_FIX_REFETCH=1 "
             f"FIXLIST=\"{full_key}\"' to reclassify")
 
 
@@ -546,7 +557,7 @@ def _chk_baseline_snippet(pending, edits, ctx, module, full_key):
         if e["old_snippet"] not in blob:
             return (f"snippet mismatch at baseline {ctx['base_sha'][:8]}: "
                     f"{_snippet_mismatch_detail(e['old_snippet'], blob)}"), (
-                (f"rerun 'make ai-fix-propose-{module.name} "
+                (f"rerun 'make ai-fix-propose-{module} "
                 f"FIXLIST=\"{full_key}\" AI_FIX_REFETCH=1'"),)
     return None
 
@@ -598,7 +609,7 @@ def _validate_cached(pending,
     commit_msg = build_commit_msg(
         finding, ", ".join(rels), pending["reason"], explanation,
         commit_subject=commit_subject,
-        project_name=module.name)
+        project_name=module)
     return {
         "edits": parsed,
         "reason": pending["reason"],
@@ -729,7 +740,7 @@ def _classify_with_llm(finding,
     rels = [str(p.relative_to(pp.repo_path)) for p, _ in parsed]
     commit_msg = build_commit_msg(finding, ", ".join(rels), reason, explanation,
                                    commit_subject=commit_subject,
-                                   project_name=module.name)
+                                   project_name=module)
     _save_proposal(report_path, 
                    finding, 
                    parsed, 
@@ -781,8 +792,12 @@ def _read_context(module: str,
     return types_text, out
 
 
-def _dump_prompt(ctx: dict, finding: dict, system: str, user: str) -> None:
-    d = ProjectPaths.current().fix_prompt_dump_path(ctx["module"], ctx["engine"])
+def _dump_prompt(ctx: dict,
+                 module: str,
+                 finding: dict, 
+                 system: str, 
+                 user: str) -> None:
+    d = ProjectPaths.current().fix_prompt_dump_path(module, ctx["engine"])
     key = db.finding_key_str(finding).replace("/", "-")
     try:
         d.mkdir(parents=True, exist_ok=True)
@@ -818,15 +833,26 @@ def _ask_classifier(finding: dict,
     if ctx.get("propose"):
         subs.pop("MAX_DIFF", None)
         subs.pop("FILE_LINKS", None)
+    else:
+        subs["FILE_LINKS"] = _file_links(module)
 
     from promptbuilder import builder
-    system = builder.classify_system(propose=ctx.get("propose", False),
-                                       lang=ctx["lang"], data=subs)
+    pb = builder()
+    system = pb.classify_system(propose=ctx.get("propose", False),
+                                lang=ctx["lang"], 
+                                data=subs,
+                                strict=ctx["prompt_strict"])
     
-    types_text, texts = _read_context(module, files)
-    user_content = builder.fix_user(module=module, finding=finding, files=texts,
+    types_text, texts = _read_context(module, 
+                                      ctx["check_engine"], 
+                                      files)
+    
+    user_content = pb.fix_user(module=module, 
+                               finding=finding, 
+                               files=texts,
                                types_text=types_text,
-                               budget=ctx["max_source"], lang=ctx["lang"])
+                               budget=ctx["max_source"], 
+                               lang=ctx["lang"])
     c, l = measure(system, user_content)
     ctx["usage"]["chars"] += c
     ctx["usage"]["lines"] += l
@@ -936,8 +962,11 @@ def _apply_or_report(outcome: dict,
             print(f"  [dry-run] cached proposal from {outcome['dt']}")
         else:
             print("  [dry-run] not applied (saved as proposal)")
-        _notify_tracker_proposal(key, finding, full_key,
-                                 explanation, diff)
+        _notify_tracker_proposal(report_path, 
+                                 finding, 
+                                 full_key,
+                                 explanation, 
+                                 diff)
         ctx["ready"] += 1
         ctx["proposed"].append(full_key)
         return
@@ -966,12 +995,13 @@ def _apply_or_report(outcome: dict,
                         ticket_id=ticket_id)
 
     verify = None
+
     if ctx.get("verify_on_commit") and ctx.get("verify_targets"):
         ctx["log_dir"].mkdir(parents=True, exist_ok=True)
-        verify = (make_verifier(module.name, ctx["verify_targets"],
-                            log_dir=ctx["log_dir"])
-              if ctx.get("verify_on_commit") and ctx.get("verify_targets")
-              else None)
+        verify = make_verifier(module, 
+                               ctx["verify_targets"],
+                               log_dir=ctx["log_dir"])
+        
     try:
         res = commit_with_retries(
             module=module, 
@@ -1302,9 +1332,11 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
         detail = ", ".join(f"{s}×{n}" for s, n in sorted(Counter(skipped).items()))
         print(f"  skip {len(skipped)} not eligible for '{actor}' ({detail})",
               file=sys.stderr)
-        proj = args.module or report_path.parent.name
+        
+        proj = args.module or (db.report_base(key) or {}).get("module") or ""
+
         for st in sorted(skipped_keys):
-            proj = args.module or (db.report_base(key) or {}).get("module") or ""
+            
             text = db.status_proposals(st, 
                                        project=proj,
                                        keys=",".join(skipped_keys[st]))
@@ -1317,10 +1349,10 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
         print(f"  selected {len(kept)} finding(s) for '{actor}':")
         for f in kept:
             k = _issue_key_or_none(f)
-            key = f"{rid}/{k[0]}/{k[1]}" if k else "?"
+            fkey = f"{rid}/{k[0]}/{k[1]}" if k else "?"
             st = statuses.get(k, db.conf.STATUS_ADDED) if k else db.conf.STATUS_ADDED
             title = f["text"].splitlines()[0][:72] if f.get("text") else ""
-            print(f"    {key:<12} {st:<14} [{f['section']}] {title}")
+            print(f"    {fkey:<12} {st:<14} [{f['section']}] {title}")
     return kept
 
 
@@ -1337,9 +1369,8 @@ def _build_ctx(args, model:
     
     verify_on_commit = db.get_param("fix", "verify_on_commit", True)
     engine = db.get_param("fix", "engine", "chunk")
-
     lang = db.get_param("fix", "lang", "en")
-    engine = db.get_param("fix", "engine", "chunk")
+
     subs = {
         "MAX_DIFF":      db.get_param("fix", "max_diff_lines", MAX_DIFF_LINES),
         "REASON_MAX":    db.get_param("fix", "reason_max_chars", 200),
@@ -1394,9 +1425,10 @@ def _process_project(label: str,
 
     started = datetime.now()
     t0 = time.perf_counter()
+    key = ProjectPaths.report_key(report_path)
 
     try:
-        report_runid = db.report_runid(report_path)
+        report_runid = db.report_runid(key)
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: cannot resolve report.run_id: {exc}",
               file=sys.stderr)
@@ -1408,17 +1440,21 @@ def _process_project(label: str,
     ctx["repo_root"] = pp.repo_path
     ctx["log_dir"] = pp.fix_logs_path(module, ctx["engine"])
 
-    info = db.report_base(report_path) or {}
+    info = db.report_base(key) or {}
     refresh = bool(getattr(args, "refetch", False)
                    or getattr(args, "propose", False))
     if refresh:
         base_sha = head_sha()
-        db.update_report_base(report_path, base_sha)
+        db.update_report_base(key, base_sha)
     else:
         base_sha = info.get("base_sha") or head_sha()
 
     rid = info.get("run_id") or ctx["check_runid"]
-    baseline = ensure_baseline_branch(module.name, rid, base_sha, reset=refresh)
+    baseline = ensure_baseline_branch(module, 
+                                      rid, 
+                                      base_sha, 
+                                      reset=refresh)
+    
     ctx["base_sha"], ctx["base_branch"], ctx["check_runid"] = base_sha, baseline, rid
 
     oc, ol = wc_files(gather_files(module))
@@ -1467,7 +1503,7 @@ def _process_project(label: str,
                            dt, report_out)
 
     if not args.apply and ctx.get("proposed"):
-        _print_dry_run_hint(label, module, ctx)
+        _print_dry_run_hint(module, ctx)
 
     if applied:
         _print_applied_branches(applied, ctx["base_branch"], ctx["run_id"])
@@ -1500,13 +1536,14 @@ def _print_project_summary(label: str, ctx: dict,
     print(f"[ai-fixer] report: {rel_display(report_out)}")
 
 
-def _print_dry_run_hint(label: str, ctx: dict) -> None:
+def _print_dry_run_hint(module: str,
+                        ctx: dict) -> None:
     ids = ",".join(ctx["proposed"])
     n = len(ctx["proposed"])
-    print(f"\n[ai-fixer] {n} fix(es) ready to commit for {label}:")
-    print(f"    make ai-fix-commit-{label} FIXLIST=\"{ids}\"")
+    print(f"\n[ai-fixer] {n} fix(es) ready to commit for {module}:")
+    print(f"    make ai-fix-commit-{module} FIXLIST=\"{ids}\"")
     print("  or commit all proposed (no FIXLIST):")
-    print(f"    make ai-fix-commit-{label}")
+    print(f"    make ai-fix-commit-{module}")
     print("  discard and reclassify with LLM:")
     print("    make ai-fix-log FIXLIST=\"<id>\" AI_FIX_REFETCH=1")
 
@@ -1560,7 +1597,8 @@ def _write_json_log(label: str,
         module, ctx["engine"], ctx["fix_runid"], ts, label)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log_path.write_text(json.dumps({
-        "module": label,
+        "label": label,
+        "module": module,
         "base_branch": ctx["base_branch"],
         "base_sha": ctx["base_sha"],
         "fix_runid": ctx["fix_runid"],
@@ -1697,8 +1735,11 @@ def _notify_tracker_commit(report_path,
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: tracker comment failed: {exc}", file=sys.stderr)
 
-def _notify_tracker_proposal(report_path, finding, full_key,
-                             explanation, diff) -> None:
+def _notify_tracker_proposal(report_path, 
+                             finding, 
+                             full_key,
+                             explanation, 
+                             diff) -> None:
     try:
         key = ProjectPaths.report_key(report_path)
 
