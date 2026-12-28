@@ -16,6 +16,7 @@ import db
 import llm
 from common import ROOT
 from gitutil import blob_text, commit_one_fix
+from paths import ProjectPaths
 from report import add_chunk_usage, measure
 
 RETRY_SYSTEM = """
@@ -155,8 +156,10 @@ def _retry_edits(finding: dict,
             return None, "", f"missing/identical snippet in {rel}"
         p = (ROOT / rel).resolve()
         try:
+            pp = ProjectPaths.current()
+            module_root = pp.module_root(module).resolve()
             #TODO: rework.  p.relative_to(project.resolve())
-            p.relative_to(module) 
+            p.relative_to(module_root) 
         except ValueError:
             return None, "", f"outside module: {rel}"
         blob = blob_text(ctx["base_sha"], p)
