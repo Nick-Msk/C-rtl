@@ -1401,7 +1401,7 @@ def _build_ctx(args, model:
     fix_temp = db.get_param("fix", "temperature", 0.0)
     verify_targets = [t.strip() for t in db.get_param(
         "fix", "verify_targets",
-        "test-{project},analyze-{project}").split(",") if t.strip()]
+        "test-{module},analyze-{module}").split(",") if t.strip()]
     
     verify_on_commit = db.get_param("fix", "verify_on_commit", True)
     engine = db.get_param("fix", "engine", "chunk")

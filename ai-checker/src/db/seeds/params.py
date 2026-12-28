@@ -33,7 +33,7 @@ PARAMS: dict[tuple[str, str], int | float | bool | str] = {
     ("fix", "default_limit")        : 50,
     ("fix", "max_diff_lines")       : 20,
     ("fix", "temperature")          : 0.0,
-    ("fix", "verify_targets")       : "test-{project},analyze-{project}",
+    ("fix", "verify_targets")       : "test-{module},analyze-{module}", # "цели верификации после коммита"
     ("fix", "verify_on_merge")      : False,
     ("fix", "verify_on_commit")     : True,
     ("fix", "keep_failed_worktree") : "1",
