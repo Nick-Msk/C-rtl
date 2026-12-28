@@ -811,6 +811,11 @@ def _ask_classifier(finding: dict,
 
     subs = {**ctx["prompt_subs"], "FILE_LINKS": _file_links(module)}
 
+    # can't send MAX_DIFF, FILE_LINKS in propose mode!
+    if ctx.get("propose"):
+        subs.pop("MAX_DIFF", None)
+        subs.pop("FILE_LINKS", None)
+
     from promptbuilder import builder
     system = builder.classify_system(propose=ctx.get("propose", False),
                                        lang=ctx["lang"], data=subs)
@@ -1366,6 +1371,7 @@ def _build_ctx(args, model:
         "lang": db.get_param("fix", "lang", "en"),
         "prompt_subs": subs,
         "dump_prompt": db.get_param("fix", "dump_prompt", "0") == "1",
+        "prompt_strict": db.get_param("fix", "prompt_strict", "1") == "1",
     }
 
 def _process_project(label: str, 

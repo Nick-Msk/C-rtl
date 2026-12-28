@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 
 
@@ -11,24 +12,41 @@ class PromptBuilder:
     # <<module>> — литерал <module>; <name> — переменная; <name?> — необязательная
     _TOKEN_RE = re.compile(r"<<(.*?)>>|<([A-Za-z_]\w*)(\?)?>", re.DOTALL)
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, 
+                 strict: bool = True):
         self._root = Path(root)
+        self._strict = strict
         self._text: dict[tuple[str, str], str] = {}   # (name, lang) -> сырой текст
 
     def path(self, name: str, lang: str) -> Path:
         return self._root / f"{name}.{lang}.md"
 
-    def text(self, name: str, lang: str) -> str:
+    def _check_unused(self, name: str, subs: dict,
+                      used: set[str], strict: bool | None) -> None:
+        unused = sorted(set(subs) - used)
+        if not unused:
+            return
+        msg = (f"parameter(s) not matched to the template {name}: "
+               f"{', '.join(unused)}")
+        on = self._strict if strict is None else strict
+        if on:
+            raise RuntimeError(f"prompt {name}: {msg}")
+        print(f"WARNING: {msg}", file=sys.stderr)
+
+    def text(self, name: str, 
+             lang: str) -> str:
         k = (name, lang)
         if k not in self._text:
             p = self.path(name, lang)
             try:
-                self._text[k] = p.read_text(encoding="utf-8").removesuffix("\n")
+                self._text[k] = p.read_text(encoding="utf-8").rstrip("\n")
             except FileNotFoundError as exc:
                 raise RuntimeError(f"prompt file not found: {p}") from exc
         return self._text[k]
 
-    def render(self, name: str, subs: dict, *, lang: str) -> str:
+    def render(self, name: str, subs: dict, *, lang: str,
+               strict: bool | None = None, _used: set[str] | None = None) -> str:
+        used = set() if _used is None else _used
         missing: list[str] = []
 
         def repl(m: re.Match) -> str:
@@ -36,6 +54,7 @@ class PromptBuilder:
             if lit is not None:
                 return f"<{lit}>"
             if key in subs:
+                used.add(key)
                 return str(subs[key])
             if opt:
                 return ""
@@ -46,17 +65,24 @@ class PromptBuilder:
         if missing:
             raise RuntimeError(f"prompt {name}.{lang}: unresolved variables: "
                                f"{', '.join(sorted(set(missing)))}")
+        if _used is None:                 # одиночный render — проверяем сразу
+            self._check_unused(name, subs, used, strict)
         return out
 
     # ── рецепты ────────────────────────────────────────────────────
-    def classify_system(self, *, propose: bool, lang: str, data: dict) -> str:
+    def classify_system(self, *, 
+                        propose: bool, lang: str, data: dict,
+                        strict: bool | None = None) -> str:
+        used: set[str] = set()
         mode = self.render("fix/mode_propose" if propose else "fix/mode_strict",
-                           {}, lang=lang)
+                           {}, lang=lang, _used=used)
         rules = self.render("fix/rule_free" if propose else "fix/rule_strict",
-                            data, lang=lang)
-        return self.render("fix/classify_system",
-                           {**data, "CLASS_MODE": mode, "LOCAL_RULES": rules},
-                           lang=lang)
+                            data, lang=lang, _used=used)
+        out = self.render("fix/classify_system",
+                          {**data, "CLASS_MODE": mode, "LOCAL_RULES": rules},
+                          lang=lang, _used=used)
+        self._check_unused("fix/classify_system", data, used, strict)
+        return out
 
     def fix_user(self, *, module: str, finding: dict,
                  files: list[tuple[str, str]], types_text: str | None,
