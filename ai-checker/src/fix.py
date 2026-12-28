@@ -616,7 +616,7 @@ def _validate_cached(pending,
     commit_msg = build_commit_msg(
         finding, ", ".join(rels), pending["reason"], explanation,
         commit_subject=commit_subject,
-        project_name=module)
+        module=module)
     return {
         "edits": parsed,
         "reason": pending["reason"],
@@ -748,7 +748,7 @@ def _classify_with_llm(finding,
     rels = [str(p.relative_to(pp.repo_path)) for p, _ in parsed]
     commit_msg = build_commit_msg(finding, ", ".join(rels), reason, explanation,
                                    commit_subject=commit_subject,
-                                   project_name=module)
+                                   module=module)
     _save_proposal(report_path, 
                    finding, 
                    parsed, 
