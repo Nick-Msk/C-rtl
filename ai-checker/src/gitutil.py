@@ -74,8 +74,8 @@ def baseline_branch_name(module: str, runid: int) -> str:
     seg = "" if module == MODULE_ROOT else f"{module}-"
     return f"ai-baseline/{seg}c{runid}"
 
-def mergearea_path(project: str, runid: int) -> Path:
-    return ProjectPaths.current().baseline_container(project, runid)
+def mergearea_path(module: str, runid: int) -> Path:
+    return ProjectPaths.current().baseline_container(module, runid)
 
 def git_in(cwd: Path, *args: str, input: str | None = None,
            check: bool = True) -> subprocess.CompletedProcess:
@@ -146,16 +146,18 @@ def harvest_fix_logs(wt: Path) -> list[Path]:
             print(f"  warn: cannot save log {src.name}: {exc}", file=sys.stderr)
     return saved
 
-def fix_worktree_path(project: str, runid: int,
-                      chunk_id: int, local_id: int) -> Path:
+def fix_worktree_path(module: str, 
+                      runid: int,
+                      chunk_id: int, 
+                      local_id: int) -> Path:
     """mergearea/<project>-<runid>/<project>-<runid>_<chunk>_<local>"""
-    return mergearea_path(project, runid) / f"{project}-{runid}_{chunk_id}_{local_id}"
+    return mergearea_path(module, runid) / f"{module}-{runid}_{chunk_id}_{local_id}"
 
 
-def ensure_baseline_branch(project: str, runid: int, sha: str,
+def ensure_baseline_branch(module: str, runid: int, sha: str,
                            *, reset: bool = False) -> str:
     """Pin baseline branch at `sha` without checking out a worktree."""
-    branch = baseline_branch_name(project, runid)
+    branch = baseline_branch_name(module, runid)
     if reset or not branch_exists(branch):
         r = git("branch", "-f", branch, sha, check=False)
         if r.returncode != 0:
@@ -163,11 +165,14 @@ def ensure_baseline_branch(project: str, runid: int, sha: str,
     return branch
 
 
-def ensure_fix_worktree(project: str, runid: int,
-                        chunk_id: int, local_id: int,
-                        branch_name: str, base_sha: str | None = None) -> Path:
+def ensure_fix_worktree(module: str, 
+                        runid: int,
+                        chunk_id: int, 
+                        local_id: int,
+                        branch_name: str, 
+                        base_sha: str | None = None) -> Path:
     """Mount an isolated worktree for a single fix branch."""
-    wt = fix_worktree_path(project, runid, chunk_id, local_id)
+    wt = fix_worktree_path(module, runid, chunk_id, local_id)
     if (wt / ".git").exists():
         return wt
     wt.parent.mkdir(parents=True, exist_ok=True)
@@ -209,11 +214,11 @@ def remove_fix_worktree(wt: Path) -> list[Path]:
     return saved
 
 
-def remove_baseline(project: str, runid: int) -> None:
+def remove_baseline(module: str, runid: int) -> None:
     """Remove all child fix worktrees, container dir, and baseline branch."""
 
-    container = mergearea_path(project, runid)
-    branch = baseline_branch_name(project, runid)
+    container = mergearea_path(module, runid)
+    branch = baseline_branch_name(module, runid)
     if container.is_dir():
         for child in tuple(container.iterdir()):
             if child.is_dir():
@@ -223,15 +228,17 @@ def remove_baseline(project: str, runid: int) -> None:
     git("branch", "-D", branch, check=False)
 
 
-def ensure_baseline(project: str, runid: int, sha: str,
+def ensure_baseline(module: str, 
+                    runid: int, 
+                    sha: str,
                     reset: bool = False) -> tuple[str, Path]:
     """Pin the reviewed state: branch at `sha` + worktree. Idempotent and
     self-healing: reuses the branch, re-adds a missing worktree.
     Called by ai-check (sha=HEAD) and lazily by ai-fix for adopted reports
     (sha=report.base_sha)."""
 
-    branch = baseline_branch_name(project, runid)
-    path = mergearea_path(project, runid)
+    branch = baseline_branch_name(module, runid)
+    path = mergearea_path(module, runid)
     wt_exists = (path / ".git").exists()
 
     if wt_exists and reset:
@@ -285,7 +292,8 @@ def git(*args: str,
         capture_output=True, 
         check=check)
 
-def list_branches(prefix: str, check_run: int | None = None
+def list_branches(prefix: str, 
+                  check_run: int | None = None
           ) -> tuple[list[str], list[str]]:
     """Return (merged, unmerged) branches matching '<prefix>*'.
 
@@ -351,8 +359,11 @@ def git_clean_check() -> tuple[str, str]:
     return branch, sha
 
 
-def make_fix_branch_name(project: str, fix_runid: int, seq: int,
-                         chunk_id: int, local_id: int,
+def make_fix_branch_name(module: str, 
+                         fix_runid: int, 
+                         seq: int,
+                         chunk_id: int, 
+                         local_id: int,
                          check_runid: int = 0,
                          ticket_id: int | None = None) -> str:
     """ai-checker-<proj>-c<check>-f<fix>-<seq>/<chunk>-<local>
@@ -370,7 +381,7 @@ def make_fix_branch_name(project: str, fix_runid: int, seq: int,
     `check_runid=0` falls back to omitting the `c<N>` part
     (legacy reports with no llmruns entry).
     """
-    parts = [f"ai-checker-{project}"]
+    parts = [f"ai-checker-{module}"]
     if ticket_id:
         parts.append(f"t{ticket_id}")
     if check_runid:
@@ -395,7 +406,7 @@ def _apply_edit(path: Path, old: str, new: str) -> bool:
     except OSError:
         return False
 
-def commit_one_fix(project: str, 
+def commit_one_fix(module: str, 
                    runid: int, 
                    chunk_id: int, 
                    local_id: int,
@@ -410,7 +421,7 @@ def commit_one_fix(project: str,
     never survives: the finally-block removes the worktree and deletes
     the branch, so only green fix branches exist."""
 
-    wt = ensure_fix_worktree(project, 
+    wt = ensure_fix_worktree(module, 
                              runid, 
                              chunk_id, 
                              local_id,
@@ -487,7 +498,10 @@ def is_ancestor(sha: str, into: str = "HEAD") -> bool:
                check=False).returncode == 0
 
 
-def merge_fix(branch: str, *, wt: Path, delete: bool = False,
+def merge_fix(branch: str, 
+              *, 
+              wt: Path, 
+              delete: bool = False,
               verify=None) -> tuple[str, bool]:
     """Verify the merge result in an isolated worktree (tests run THERE,
     never in the user's tree), then land it on base in ROOT via ff-only.
@@ -601,13 +615,18 @@ def make_verifier(module: str,
     return verify
 
 
-def discard_fix(project: str, runid: int, chunk_id: int, local_id: int,
-                branch: str, *, force: bool = False) -> bool:
+def discard_fix(module: str, 
+                runid: int, 
+                chunk_id: int, 
+                local_id: int,
+                branch: str, 
+                *, 
+                force: bool = False) -> bool:
     """Unmount the fix worktree FIRST — git refuses branch deletion
     while any worktree holds the branch — then delete the branch.
     Logs are harvested by remove_fix_worktree on the way out."""
 
-    wt = fix_worktree_path(project, runid, chunk_id, local_id)
+    wt = fix_worktree_path(module, runid, chunk_id, local_id)
     remove_fix_worktree(wt)
     return delete_branch(branch, force=force)
 
@@ -630,7 +649,8 @@ def _area_dir_re(module: str) -> re.Pattern[str]:
     return re.compile(rf"^{re.escape(module)}-(\d+)$")
 
 
-def cleanup_project_baselines(module: str, keep_runid: int) -> None:
+def cleanup_project_baselines(module: str, 
+                              keep_runid: int) -> None:
     # glob расширен до всего семейства: per-module glob '…/.-c*' под
     # новым именем не находит ничего. Членство решает Python.
     pat = _baseline_re(module)
@@ -662,6 +682,7 @@ def cleanup_project_baselines(module: str, keep_runid: int) -> None:
 def worktree_map() -> tuple[dict[str, Path], list[Path]]:
     """(branch -> путь, detached-пути). Единственный авторитет о том,
     куда смонтирована ветка; имя каталога ничего не решает."""
+
     r = git("worktree", "list", "--porcelain", check=False)
     if r.returncode != 0:
         return {}, []
@@ -678,10 +699,11 @@ def worktree_map() -> tuple[dict[str, Path], list[Path]]:
     return by_branch, detached
 
 
-def project_worktree_dirs(module: str) -> list[Path]:
+def module_worktree_dirs(module: str) -> list[Path]:
     """Контейнеры модуля — из git. Контейнер = сам baseline-worktree,
     либо родитель fix-worktree (baseline-ветка могла быть удалена
     раньше, а фиксы ещё смонтированы)."""
+
     area = _area().resolve()
     rx, fixp = _baseline_re(module), f"ai-checker-{module}-"
     out: set[Path] = set()
@@ -694,6 +716,7 @@ def project_worktree_dirs(module: str) -> list[Path]:
 
 def project_branches(module: str) -> tuple[list[str], list[str]]:
     """(fix branches, baseline branches) of one module."""
+
     r = git("for-each-ref", "--format=%(refname:short)",
             "refs/heads/", check=False)
     if r.returncode != 0:
@@ -704,14 +727,16 @@ def project_branches(module: str) -> tuple[list[str], list[str]]:
             [b for b in names if rx.match(b)])
 
 
-def clean_project(project: str, *, dry_run: bool = False) -> dict:
-    """Nuke EVERY git artifact of one project. Logs are harvested first;
+def clean_module(module: str, 
+                  *, 
+                  dry_run: bool = False) -> dict:
+    """Nuke EVERY git artifact of one module. Logs are harvested first;
     reports/ and the DB are NOT touched. Branches go with -D: 'clean'
     means clean, an unmerged fix is exactly what is being thrown away."""
     stats = {"logs": 0, "worktrees": 0, "branches": 0, "dirs": 0}
-    fix_br, base_br = project_branches(project)
-    containers = project_worktree_dirs(project)
-    print(f"[ai-clean] {project}: {len(containers)} mergearea dir(s), "
+    fix_br, base_br = project_branches(module)
+    containers = module_worktree_dirs(module)
+    print(f"[ai-clean] {module}: {len(containers)} mergearea dir(s), "
           f"{len(fix_br)} fix branch(es), {len(base_br)} baseline branch(es)")
 
     # Children FIRST: a fix worktree lives inside the container, and the
@@ -749,18 +774,18 @@ def clean_project(project: str, *, dry_run: bool = False) -> dict:
     return stats
 
 
-def _warn_orphan_issues(project: str) -> None:
+def _warn_orphan_issues(module: str) -> None:
     """Branches are gone, but DB rows may still say 'fixed'. merge.py
     recreates a missing branch from fix_commit, so until gc collects the
     object ai-merge would RESURRECT what clean just deleted."""
     import db
-    rows = db.fixed_issues(project)
+    rows = db.fixed_issues(module)
     if not rows:
         return
     keys = " ".join(f"{r['runid']}/{r['chunk_id']}/{r['local_id']}" for r in rows)
     print(f"[ai-clean] warn: {len(rows)} issue(s) still 'fixed' in DB — "
           f"ai-merge can resurrect them from sha until gc runs.\n"
-          f"           close them:  make ai-reject-{project} FIXLIST=\"{keys}\"",
+          f"           close them:  make ai-reject-{module} FIXLIST=\"{keys}\"",
           file=sys.stderr)
 
 def run_branch_cleanup(args) -> int:
@@ -813,7 +838,7 @@ def run_clean(args) -> int:
     lock = acquire_lock()
     try:
         for name in projects:
-            st = clean_project(name, dry_run=args.dry_run)
+            st = clean_module(name, dry_run=args.dry_run)
             print(f"[ai-clean] {name}: {st['logs']} log(s) saved, "
                   f"{st['worktrees']} worktree(s), "
                   f"{st['branches']} branch(es), {st['dirs']} dir(s)")
@@ -851,6 +876,7 @@ def run_clean_baselines(args) -> int:
 
 def remote_web_url(remote: str = "origin") -> str:
     """https://github.com/owner/repo from the origin URL, or ''."""
+
     r = git("remote", "get-url", remote, check=False)
     url = r.stdout.strip()
     if not url:
@@ -884,7 +910,8 @@ def blob_text(sha: str, path: Path) -> str | None:
     r = git("show", f"{sha}:{rel}", check=False)
     return r.stdout if r.returncode == 0 else None
 
-def delete_branch(name: str, force: bool = False) -> bool:
+def delete_branch(name: str, 
+                  force: bool = False) -> bool:
     """True iff the branch is gone after this call.
     Already-absent counts as success: cleanup is idempotent —
     decide/merge may run the removal twice (db_status.decide +
@@ -916,10 +943,12 @@ def fetch_base(base: str = "master") -> str | None:
     return up
 
 
-def merged_ref(fix_commit: str, base: str = "master",
+def merged_ref(fix_commit: str, 
+               base: str = "master",
                upstream: str | None = None) -> str | None:
     """Which ref already contains the fix: local base first, then
     its upstream. None = still pending everywhere we can see."""
+
     for ref in (base, upstream):
         if not ref:
             continue
@@ -948,6 +977,7 @@ def merge_info(fix_commit: str, ref: str) -> tuple[str, str]:
 def ast_checkout_path(projname: str) -> Path:
     """runsdata/ast-checkout/<projname>/ — имя РЕПОЗИТОРИЯ (ngutils),
     не модуля (checker): модуль лежит внутри как подкаталог."""
+
     return ProjectPaths.by_name(projname).astcheckout_path
 
 
@@ -955,6 +985,7 @@ def ast_checkout_path(projname: str) -> Path:
 def ast_follow_branch(orig_root: Path) -> str:
     """ast.branch if set, else origin/HEAD, else the current branch.
     No invented 'main'/'master'."""
+
     b = str(db.get_param("ast", "branch", "") or "").strip()
     if b:
         return b
@@ -976,7 +1007,8 @@ def _is_git_repo(path: Path) -> bool:
 
 
 
-def ensure_ast_checkout_updated(orig_root: Path, projname: str,
+def ensure_ast_checkout_updated(orig_root: Path, 
+                                projname: str,
                                 *, pinned: str | None = None) -> Path:
     """Create or REFRESH runsdata/ast-checkout/<projname>/.
     pinned = this run's baseline sha -> stay there (reproducible re-runs).
