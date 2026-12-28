@@ -431,7 +431,7 @@ def ensure_report(report_path: Path | str,
 
     existing = report_id_by_key(key)
     if existing is not None:
-        runid = report_runid(report_path)
+        runid = report_runid(key)
         _heal_empty_report(existing, runid, p, key)
         return runid
 
@@ -898,12 +898,12 @@ def latest_runid_by_project() -> dict[str, int]:
         ).fetchall()
     return {r["module"]: r["rid"] for r in rows if r["rid"]}
 
-def report_runid(report_path: str) -> int | None:
+def report_runid(report_key: str) -> int | None:
     """Return report.run_id for this report, or None (legacy / not ingested)."""
 
     with connect() as con:  # обычный connect
         row = con.execute(
-            "SELECT run_id FROM report WHERE path = ?", (report_path,)).fetchone()
+            "SELECT run_id FROM report WHERE path = ?", (report_key,)).fetchone()
     return row["run_id"] if row else None
 
 def load_proposal(report_key: str, finding) -> dict | None:
