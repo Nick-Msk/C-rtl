@@ -546,16 +546,18 @@ def merged_branches(prefix: str = "ai-checker-") -> list[str]:
             merged.append(b)
     return merged
 
-def make_verifier(project: str, targets: list[str],
-                  *, log_dir: Path | None = None):
+def make_verifier(module: str, 
+                  targets: list[str],
+                  *, 
+                  log_dir: Path | None = None):
     """Return verify(wt) running `make <target>` inside the worktree."""
 
     sub = work_prefix()
-    name = "" if project == MODULE_ROOT else project
+    name = "" if module == MODULE_ROOT else module
 
     def verify(wt: Path) -> None:
         for tpl in targets:
-            target = tpl.format(project=name)
+            target = tpl.format(module=name)
             print(f"  VERIFY   make {target}  [{wt.name}]", file=sys.stderr)
             
             cmd = ["make", target]
