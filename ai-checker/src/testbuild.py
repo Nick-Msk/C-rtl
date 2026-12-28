@@ -40,10 +40,12 @@ If unrecoverable from what you see: {"class": "needs_review",
 """
 
 
-def build_commit_msg(finding: dict, rel: str, reason: str,
+def build_commit_msg(finding: dict, 
+                     rel: str, 
+                     reason: str,
                      explanation: str, *,
                      commit_subject: str = "",
-                     project_name: str = "",
+                     module: str = "",
                      branch: str = "") -> str:
     """fix(ngutils/<proj>): <english subject> (<branch>)."""
     subject = (commit_subject or explanation).splitlines()[0].strip()
@@ -52,7 +54,7 @@ def build_commit_msg(finding: dict, rel: str, reason: str,
         subject = subject[:57].rstrip(" .,;:!?()[]") + "..."
     if not subject:
         subject = "auto-fix"
-    scope = f"ngutils/{project_name}" if project_name else "ngutils"
+    scope = f"ngutils/{module}" if module else "ngutils"
     header = f"fix({scope}): {subject}"
     if branch:
         header += f" ({branch})"
@@ -88,9 +90,13 @@ def _retry_model(args, ctx: dict) -> str | None:
     return m
 
 
-def _retry_edits(finding: dict, project: Path,
-                 prev: list[tuple[Path, dict]], test_out: str,
-                 args, model: str, ctx: dict):
+def _retry_edits(finding: dict, 
+                 module: str,
+                 prev: list[tuple[Path, dict]], 
+                 test_out: str,
+                 args, 
+                 model: str, 
+                 ctx: dict):
     """ONE re-ask after a verify failure.
     Contract: (parsed_pairs, commit_subject, None) | (None, "", error).
     EVERY return below is a 3-tuple — this is the only 3-valued
@@ -149,30 +155,39 @@ def _retry_edits(finding: dict, project: Path,
             return None, "", f"missing/identical snippet in {rel}"
         p = (ROOT / rel).resolve()
         try:
-            p.relative_to(project.resolve())
+            #TODO: rework.  p.relative_to(project.resolve())
+            p.relative_to(module) 
         except ValueError:
-            return None, "", f"outside project: {rel}"
+            return None, "", f"outside module: {rel}"
         blob = blob_text(ctx["base_sha"], p)
         if blob is None or old not in blob:
             return None, "", f"old_snippet not in baseline: {rel}"
         parsed.append((p, e))
     return parsed, verdict.get("commit_subject", ""), None
 
-def _is_verify_failure(msg: str, project_name: str,
+def _is_verify_failure(msg: str, module: str,
                        targets: list[str]) -> bool:
     """Only build/test/analyze failures are retryable; snippet/apply
     errors are not (they need a refetch, not a rebuild).
     Substring, not prefix: commit_one_fix wraps verify errors as
     'commit <sha> on <branch>: <target> failed:'."""
     first = msg.splitlines()[0] if msg else ""
-    return any(f"{t.format(project=project_name)} failed" in first
+    return any(f"{t.format(module=module)} failed" in first
                for t in targets)
 
 
-def commit_with_retries(*, project: Path, finding: dict, args, ctx: dict,
-                        chunk_id: int, local_id: int, branch: str,
+def commit_with_retries(*, 
+                        module: str, 
+                        finding: dict, 
+                        args, 
+                        ctx: dict,
+                        chunk_id: int, 
+                        local_id: int, 
+                        branch: str,
                         edits: list[tuple[Path, dict]],
-                        subject: str, reason: str, explanation: str,
+                        subject: str, 
+                        reason: str, 
+                        explanation: str,
                         verify) -> dict:
     """Commit; on verify failure re-ask the model and retry from the
     pristine baseline, up to llm.retry_rebuild_count extra attempts.
@@ -181,29 +196,32 @@ def commit_with_retries(*, project: Path, finding: dict, args, ctx: dict,
     targets = ctx.get("verify_targets") or []
     files = [str(p.relative_to(ROOT)) for p, _ in edits]
     commit_msg = build_commit_msg(
-        finding, ", ".join(files), reason, explanation,
-        commit_subject=subject, project_name=project.name,
+        finding, 
+        ", ".join(files), 
+        reason, explanation,
+        commit_subject=subject, 
+        module=module,
         branch=branch)
 
     for attempt in range(retries + 1):
         triples = [(p, e["old_snippet"], e["new_snippet"])
                    for p, e in edits]
         try:
-            sha, _ = commit_one_fix(project.name, ctx["check_runid"],
+            sha, _ = commit_one_fix(module, ctx["check_runid"],
                                     chunk_id, local_id, ctx["base_sha"],
                                     branch, triples, commit_msg,
                                     verify=verify)
         except RuntimeError as exc:
             msg = str(exc)
             if (attempt >= retries
-                    or not _is_verify_failure(msg, project.name, targets)):
+                    or not _is_verify_failure(msg, module, targets)):
                 raise
             model = _retry_model(args, ctx)
             if not model:
                 raise
             print(f"  retry {attempt + 1}/{retries}: tests failed, "
                   f"re-asking model", file=sys.stderr)
-            fixed, subj, err = _retry_edits(finding, project, edits, msg,
+            fixed, subj, err = _retry_edits(finding, module, edits, msg,
                                             args, model, ctx)
             if err:
                 raise RuntimeError(f"{msg}\nretry {attempt + 1}: {err}")
@@ -214,8 +232,12 @@ def commit_with_retries(*, project: Path, finding: dict, args, ctx: dict,
                 if e.get("explanation"))
             files = [str(p.relative_to(ROOT)) for p, _ in edits]
             commit_msg = build_commit_msg(
-                finding, ", ".join(files), reason, explanation,
-                commit_subject=subject, project_name=project.name,
+                finding, 
+                ", ".join(files), 
+                reason, 
+                explanation,
+                commit_subject=subject, 
+                module=module,
                 branch=branch)
             print(f"  retry {attempt + 1}/{retries}: corrected patch "
                   f"({len(edits)} edit(s): {', '.join(files)})",
