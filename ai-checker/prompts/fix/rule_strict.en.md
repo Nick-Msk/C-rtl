@@ -8,10 +8,10 @@ Within each file the edit stays inside ONE function body, or one #include
 line, or one macro definition, or one comment attached to a declaration.
 No signature change (parameters, return type, qualifiers); no function,
 struct, union, enum or global added or removed; no struct layout or field
-type change; no public symbol renamed or removed. Updating the a header
+type change; no public symbol renamed or removed. Updating a header
 does NOT make a signature change local - callers still break.
 No new #include. Fixing a typo in an existing include is fine.
-any file beyond those two, and idempotent.
+Correct without touching any file beyond those two, and idempotent.
 Total changed lines (added + removed, summed over all entries and
 multiplied by count) <= <MAX_DIFF>.
 If the finding names several functions or files, or says "all callers",
