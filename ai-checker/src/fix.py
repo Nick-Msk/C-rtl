@@ -910,7 +910,9 @@ def _save_proposal(report_path: Path, finding: dict,
                    commit_subject: str = "") -> None:
 
     pp = ProjectPaths.current()
+    key = ProjectPaths.report_key(report_path)
     proposal_edits = []
+
     for p, e in parsed:
         try:
             sha256 = hashlib.sha256(
@@ -926,10 +928,13 @@ def _save_proposal(report_path: Path, finding: dict,
             "file_sha256": sha256,
         })
     try:
-        db.save_proposal(report_path, finding,
+        db.save_proposal(key, 
+                         finding,
                          edits=proposal_edits,
-                         commit_msg=commit_msg, reason=reason,
-                         runid=runid, fix_runid=fix_runid,
+                         commit_msg=commit_msg, 
+                         reason=reason,
+                         runid=runid, 
+                         fix_runid=fix_runid,
                          commit_subject=commit_subject)
     except Exception as exc:  # noqa: BLE001
         print(f"  warn: proposal save failed: {exc}", file=sys.stderr)
