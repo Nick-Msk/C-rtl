@@ -506,6 +506,8 @@ def resolve_path(token: str, module_root: Path) -> Path | None:
                   module_root / "test" / token]
     if "/" in token:
         candidates.append(module_root / Path(*Path(token).parts[-2:]))
+
+    import db
     exts = db.file_exts("source", "include")
     for c in candidates:
         try:
