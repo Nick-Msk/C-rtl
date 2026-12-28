@@ -45,7 +45,7 @@ from common import (
     wc_files,
 )
 from db import transition_state_machine
-from db.bootstrap import load_db, prompts
+from db.bootstrap import load_db
 from gitutil import (
     blob_text,
     commit_patch,
@@ -809,13 +809,14 @@ def _ask_classifier(finding: dict,
 
     chunk_usage: dict = {}
 
-    pb = prompts()
     subs = {**ctx["prompt_subs"], "FILE_LINKS": _file_links(module)}
-    system = prompts().classify_system(propose=ctx.get("propose", False),
+
+    from promptbuilder import builder
+    system = builder.classify_system(propose=ctx.get("propose", False),
                                        lang=ctx["lang"], data=subs)
     
     types_text, texts = _read_context(module, files)
-    user_content = pb.fix_user(module=module, finding=finding, files=texts,
+    user_content = builder.fix_user(module=module, finding=finding, files=texts,
                                types_text=types_text,
                                budget=ctx["max_source"], lang=ctx["lang"])
     c, l = measure(system, user_content)
