@@ -174,6 +174,8 @@ def validate_edits_propose(edits: list[dict],
     pairing, diff-size, duplicate-file are NOT checked here."""
 
     pp = ProjectPaths.current()
+    module_root = pp.module_root(module).resolve()
+
     if not edits:
         return None, "no edits"
     parsed: list[tuple[Path, dict]] = []
@@ -185,7 +187,7 @@ def validate_edits_propose(edits: list[dict],
             return None, "missing file/old_snippet/new_snippet"
         p = (pp.repo_path / rel).resolve()
         try:
-            p.relative_to(module.resolve())
+            p.relative_to(module_root)
         except ValueError:
             return None, f"outside module: {rel}"
         if not p.is_file():
@@ -212,14 +214,17 @@ def validate_edits(edits: list[dict],
     """
 
     pp = ProjectPaths.current()
+    
     module_root = pp.module_root(module).resolve()
 
     if not edits:
         return None, "no edits"
     if len(edits) > 2:
         return None, f"too many files ({len(edits)}, max 2)"
+    
     parsed: list[tuple[Path, dict]] = []
     seen: set[Path] = set()
+
     for e in edits:
         rel = e.get("file", "")
         old = e.get("old_snippet", "")
@@ -506,6 +511,8 @@ def _resolve_cached_edits(edits: list[dict],
     """
 
     pp = ProjectPaths.current()
+    module_root = pp.module_root(module).resolve()
+
     parsed: list[tuple[Path, dict]] = []
     for e in edits:
         rel = e.get("file", "")
@@ -513,7 +520,7 @@ def _resolve_cached_edits(edits: list[dict],
             return None, "missing file"
         p = (pp.repo_path / rel).resolve()
         try:
-            p.relative_to(module.resolve())
+            p.relative_to(module_root)
         except ValueError:
             return None, f"outside module: {rel}"
         if not p.is_file():
@@ -720,7 +727,8 @@ def _classify_with_llm(finding,
     if ctx.get("propose"):
         parsed, verr = validate_edits_propose(raw_edits, module)
     else:
-        parsed, verr = validate_edits(raw_edits, module,
+        parsed, verr = validate_edits(raw_edits, 
+                                      module,
                                       max_diff_lines=ctx["max_diff_lines"])
         
     if verr:
