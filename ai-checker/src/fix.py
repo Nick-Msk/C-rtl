@@ -903,10 +903,13 @@ def _ask_classifier(finding: dict,
         return None, f"bad JSON: {exc}"
 
 
-def _save_proposal(report_path: Path, finding: dict,
+def _save_proposal(report_path: Path, 
+                   finding: dict,
                    parsed: list[tuple[Path, dict]],
-                   commit_msg: str, reason: str,
-                   runid: int, fix_runid: int,
+                   commit_msg: str, 
+                   reason: str,
+                   runid: int, 
+                   fix_runid: int,
                    commit_subject: str = "") -> None:
 
     pp = ProjectPaths.current()
