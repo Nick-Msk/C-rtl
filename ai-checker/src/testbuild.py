@@ -224,8 +224,13 @@ def commit_with_retries(*,
                 raise
             print(f"  retry {attempt + 1}/{retries}: tests failed, "
                   f"re-asking model", file=sys.stderr)
-            fixed, subj, err = _retry_edits(finding, module, edits, msg,
-                                            args, model, ctx)
+            fixed, subj, err = _retry_edits(finding, 
+                                            module, 
+                                            edits, 
+                                            msg,
+                                            args, 
+                                            model, 
+                                            ctx)
             if err:
                 raise RuntimeError(f"{msg}\nretry {attempt + 1}: {err}")
             edits = fixed
