@@ -9,10 +9,12 @@ Safety model:
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import shutil
 import subprocess
 import sys
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -20,7 +22,35 @@ import db
 from common import rel_display
 from paths import MODULE_ROOT, ProjectPaths
 
+
+@dataclass(frozen=True)
+class FixTreeId:
+    """Идентичность fix-ворктри. Передаётся параметром, из имени
+    каталога НЕ восстанавливается. Проект всегда через current()."""
+    module: str
+    runid: int
+    chunk_id: int
+    local_id: int
+    engine: str = ""      # для маршрутизации логов
+
 FIX_LOG_SUBDIR = Path("logs") / "result"
+
+_IDENT = ".fixtree.json"
+
+def _write_ident(wt: Path, tid: FixTreeId) -> None:
+    try:
+        (wt / _IDENT).write_text(json.dumps(asdict(tid)), encoding="utf-8")
+    except OSError:
+        pass
+
+def _read_ident(wt: Path) -> FixTreeId | None:
+    p = wt / _IDENT
+    if not p.is_file():
+        return None
+    try:
+        return FixTreeId(**json.loads(p.read_text(encoding="utf-8")))
+    except (OSError, json.JSONDecodeError, TypeError, KeyError):
+        return None
 
 
 def _keep_failed() -> bool:
@@ -31,12 +61,16 @@ def _keep_failed() -> bool:
         return False
 
 
-def quarantine_fix_worktree(wt: Path, branch: str, sha: str) -> Path:
+def quarantine_fix_worktree(tid: FixTreeId, 
+                            wt: Path,
+                            branch: str, 
+                            sha: str) -> Path:
     """Keep a failed fix worktree for inspection: harvest logs, detach
     HEAD (failed commit stays reachable inside the quarantine), move
     the dir aside so retries recreate the original path and reuse the
     branch. Drop later: git worktree remove --force <path>."""
-    for p in harvest_fix_logs(wt):
+
+    for p in harvest_fix_logs(tid, wt):
         print(f"  LOG      {rel_display(p)}", file=sys.stderr)
     git_in(wt, "checkout", "--detach", check=False)
     git("branch", "-D", branch, check=False)   # label free for retry
@@ -104,40 +138,28 @@ def head_sha() -> str:
     return r.stdout.strip()
 
 
-def fix_logs_dir(project: str) -> Path:
-    """Surviving logs live on the tool side, next to the reports."""
-    return ProjectPaths.fix_logs_path
-
-
-def parse_fix_worktree(wt: Path) -> tuple[str, int, int, int] | None:
-    """Inverse of fix_worktree_path: '<proj>-<runid>_<chunk>_<local>'.
-    None for anything else (baseline container, stray dirs)."""
-    m = re.fullmatch(r"(.+)-(\d+)_(\d+)_(\d+)", wt.name)
-    if not m:
-        return None
-    return m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))
-
-
-def harvest_fix_logs(wt: Path) -> list[Path]:
-    """Copy test/analyze logs out of a fix worktree before it is deleted.
-    Name: <runid>_<chunk>_<local>_<timestamp>_<original-name>.
-    Best-effort: never raises, a lost log must not break a merge."""
-    ident = parse_fix_worktree(wt)
-    if ident is None:
-        return []
-    project, runid, chunk, local = ident
+def _engine_of(module: str) -> str:
     try:
-        src_dir = wt / work_prefix() / project / FIX_LOG_SUBDIR
+        return db.project_engine(module)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def harvest_fix_logs(tid: FixTreeId, 
+                     wt: Path) -> list[Path]:
+    engine = tid.engine or _engine_of(tid.module)
+    try:
+        src_dir = wt / work_prefix() / tid.module / FIX_LOG_SUBDIR
     except (RuntimeError, ValueError):
         return []
     if not src_dir.is_dir():
         return []
-    dst_dir = fix_logs_dir(project)
+    dst_dir = ProjectPaths.current().fix_logs_path(tid.module, engine)
     ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     saved: list[Path] = []
     for src in sorted(src_dir.rglob("*.log")):
         name = "_".join(src.relative_to(src_dir).parts)
-        dst = dst_dir / f"{runid}_{chunk}_{local}_{ts}_{name}"
+        dst = dst_dir / f"{tid.runid}_{tid.chunk_id}_{tid.local_id}_{ts}_{name}"
         try:
             dst_dir.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
@@ -146,12 +168,9 @@ def harvest_fix_logs(wt: Path) -> list[Path]:
             print(f"  warn: cannot save log {src.name}: {exc}", file=sys.stderr)
     return saved
 
-def fix_worktree_path(module: str, 
-                      runid: int,
-                      chunk_id: int, 
-                      local_id: int) -> Path:
-    """mergearea/<project>-<runid>/<project>-<runid>_<chunk>_<local>"""
-    return mergearea_path(module, runid) / f"{module}-{runid}_{chunk_id}_{local_id}"
+def fix_worktree_path(tid: FixTreeId) -> Path:
+    return ProjectPaths.current().fix_worktree_path(
+        tid.module, tid.runid, tid.chunk_id, tid.local_id)
 
 
 def ensure_baseline_branch(module: str, runid: int, sha: str,
@@ -165,14 +184,12 @@ def ensure_baseline_branch(module: str, runid: int, sha: str,
     return branch
 
 
-def ensure_fix_worktree(module: str, 
-                        runid: int,
-                        chunk_id: int, 
-                        local_id: int,
-                        branch_name: str, 
+def ensure_fix_worktree(tid: FixTreeId, 
+                        branch_name: str,
                         base_sha: str | None = None) -> Path:
     """Mount an isolated worktree for a single fix branch."""
-    wt = fix_worktree_path(module, runid, chunk_id, local_id)
+
+    wt = fix_worktree_path(tid)
     if (wt / ".git").exists():
         return wt
     wt.parent.mkdir(parents=True, exist_ok=True)
@@ -191,20 +208,21 @@ def ensure_fix_worktree(module: str,
     return wt
 
 
-def remove_fix_worktree(wt: Path) -> list[Path]:
+def remove_fix_worktree(wt: Path, tid: FixTreeId | None = None) -> list[Path]:
     """Harvest logs, then unmount and delete one fix worktree. Returns
     saved log paths. THE single teardown route — merge, reject and clean
     all get log preservation for free."""
 
+    tid = tid or _read_ident(wt)
     saved: list[Path] = []
     if wt.exists():
-        saved = harvest_fix_logs(wt)
+        saved = harvest_fix_logs(tid, wt) if tid else []
         for p in saved:
             print(f"  LOG      {rel_display(p)}", file=sys.stderr)
-        git("worktree", "remove", "--force", str(wt), check=False)
-        if wt.exists():
-            shutil.rmtree(wt, ignore_errors=True)
-        git("worktree", "prune", check=False)
+    git("worktree", "remove", "--force", str(wt), check=False)
+    if wt.exists():
+        shutil.rmtree(wt, ignore_errors=True)
+    git("worktree", "prune", check=False)
     parent = wt.parent
     if parent.is_dir() and parent.parent == _area():
         try:

@@ -210,9 +210,14 @@ def commit_with_retries(*,
         triples = [(p, e["old_snippet"], e["new_snippet"])
                    for p, e in edits]
         try:
-            sha, _ = commit_one_fix(module, ctx["check_runid"],
-                                    chunk_id, local_id, ctx["base_sha"],
-                                    branch, triples, commit_msg,
+            sha, _ = commit_one_fix(module, 
+                                    ctx["check_runid"],
+                                    chunk_id, 
+                                    local_id, 
+                                    ctx["base_sha"],
+                                    branch, 
+                                    triples, 
+                                    commit_msg,
                                     verify=verify)
         except RuntimeError as exc:
             msg = str(exc)
