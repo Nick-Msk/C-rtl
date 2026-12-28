@@ -497,27 +497,28 @@ def renumber_findings(body: str) -> str:
     return "\n".join(lines)
 
 # ── Path resolution for findings ─────────────────────────────────────
-def resolve_path(token: str, module_root: Path) -> Path | None:
-    pp = ProjectPaths.current()
-    repo = pp.repo_path
-    candidates = [repo / token, module_root / token,
-                  module_root / "src" / token,
-                  module_root / "include" / token,
-                  module_root / "test" / token]
-    if "/" in token:
-        candidates.append(module_root / Path(*Path(token).parts[-2:]))
+def resolve_path(token: str, module: str) -> Path | None:
+    """Разрешить ссылку из находки через инвентарь. Принадлежность
+    файла — данные (projfiles), не геометрия каталогов."""
 
     import db
-    exts = db.file_exts("source", "include")
-    for c in candidates:
-        try:
-            c = c.resolve()
-            c.relative_to(repo)
-            if c.is_file() and c.suffix.lower() in exts:
-                return c
-        except (ValueError, OSError):
-            continue
-    return None
+    pp = ProjectPaths.current()
+    if Path(token).suffix.lower() not in db.file_exts("source", "include"):
+        return None
+    rows = db.get_project_files()                 # живой инвентарь всего репо
+    base = Path(token).name
+    exact = [r for r in rows if r["name"] == token]
+    hits = exact or [r for r in rows if Path(r["name"]).name == base]
+    same = [r for r in hits if r["module"] == module]
+    pick = same or hits                            # контекст из других модулей
+    if len(pick) != 1:                             # нет или неоднозначно
+        return None                                # не угадываем
+    p = (pp.repo_path / pick[0]["name"]).resolve()
+    try:
+        p.relative_to(pp.repo_path)
+    except ValueError:
+        return None
+    return p if p.is_file() else None
 
 
 def module_relpaths() -> dict[str, str]:
@@ -564,18 +565,17 @@ def parse_excluded_tag(stem: str) -> list[str]:
 
 def gather_context_files(finding: dict, module: str) -> list[Path]:
     """Files mentioned in finding, or whole module as fallback."""
-    root = ProjectPaths.current().module_root(module)
+    
     hits: list[Path] = []
     seen: set[Path] = set()
     for token in FILE_REF_RE.findall(finding["text"]):
-        p = resolve_path(token, root)
+        p = resolve_path(token, module)
         if p and p not in seen:
             seen.add(p)
             hits.append(p)
     if hits:
         return hits
     gf = gather_files(module)
-
     import db
     hdr = db.file_exts("include")
     return ([f for f in gf if f.suffix.lower() not in hdr]
