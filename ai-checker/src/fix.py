@@ -842,6 +842,7 @@ def _ask_classifier(finding: dict,
     if ctx.get("propose"):
         subs.pop("MAX_DIFF", None)
         subs.pop("FILE_LINKS", None)
+        subs.pop("MAX_FILES", None)
     else:
         subs["FILE_LINKS"] = _file_links(module)
 
