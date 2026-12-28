@@ -45,13 +45,12 @@ def eligible_statuses(actor: str) -> frozenset[str]:
     return frozenset(r["status"] for r in rows)
 
 
-def report_statuses(report_path) -> dict[tuple[int, int], str]:
-    rel = db._rel(report_path)
-    with db.connect() as con:
-        rows = con.execute(
-            "SELECT chunk_id, local_id, status FROM issue "
-            "WHERE report_id = (SELECT id FROM report WHERE path = ?)",
-            (rel,)).fetchall()
+def report_statuses(report_key: str) -> dict[tuple[int, int], str]:
+    """Ключ отчёта, не путь: конвертация на границе уже сделана."""
+    rows = db.current().con.execute(
+        "SELECT chunk_id, local_id, status FROM issue "
+        "WHERE report_id = (SELECT id FROM report WHERE path = ?)",
+        (report_key,)).fetchall()
     return {(r["chunk_id"], r["local_id"]): r["status"] for r in rows}
 
 
