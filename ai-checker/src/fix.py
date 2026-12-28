@@ -296,6 +296,9 @@ def _ensure_baseline(report_path: Path, module: Path) -> None:
                          module=module.name, 
                          kind=kind)
     except Exception as exc:  # noqa: BLE001
+        import traceback; 
+        
+        traceback.print_exc()
         print(f"  warn: cannot adopt report into db: {exc}", file=sys.stderr)
 
 
