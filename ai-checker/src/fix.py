@@ -216,11 +216,12 @@ def validate_edits(edits: list[dict],
     pp = ProjectPaths.current()
     
     module_root = pp.module_root(module).resolve()
+    max_files = db.get_param("fix", "rule_strict_maxfiles", 2)
 
     if not edits:
         return None, "no edits"
-    if len(edits) > 2:
-        return None, f"too many files ({len(edits)}, max 2)"
+    if len(edits) > max_files:
+        return None, f"too many files ({len(edits)}, max {max_files})"
     
     parsed: list[tuple[Path, dict]] = []
     seen: set[Path] = set()
@@ -568,7 +569,7 @@ def _chk_baseline_snippet(pending, edits, ctx, module, full_key):
                 f"FIXLIST=\"{full_key}\" AI_FIX_REFETCH=1'"),)
     return None
 
-
+# TODO: rework that
 _APPLY_CHECKS = (_chk_baseline_snippet,)
 
 def _fail_stale(report_path, finding, full_key, actor, skipped,
@@ -1381,6 +1382,7 @@ def _build_ctx(args, model:
 
     subs = {
         "MAX_DIFF":      db.get_param("fix", "max_diff_lines", MAX_DIFF_LINES),
+        "MAX_FILES":     db.get_param("fix", "rule_strict_maxfiles", 2),
         "REASON_MAX":    db.get_param("fix", "reason_max_chars", 200),
         "SUBJECT_MAX":   db.get_param("fix", "subject_max_chars", 60),
         "SNIPPET_LINES": db.get_param("fix", "snippet_max_lines", 3),

@@ -43,6 +43,7 @@ PARAMS: dict[tuple[str, str], int | float | bool | str] = {
     ("fix", "subject_max_chars")    : "60", # "лимит commit_subject"),
     ("fix", "snippet_max_lines")    : "3",  # "лимит строк old_snippet"),
     ("fix", "code_language")        : "C/C++", #"язык кода в промптах фиксера"),
+    ("fix", "rule_strict_maxfiles") : "2", #"максимум файлов в одной правке (strict mode)"),
     ("fix", "project_kind")         : "small systems library", # "как описать проект модели"),
     ("llm", "url")                  : "http://127.0.0.1:1234",
     ("llm", "model_name")           : "",

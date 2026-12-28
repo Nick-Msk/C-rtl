@@ -1,4 +1,4 @@
-At most 2 files, both from the sources provided. Two only when one
+At most <MAX_FILES> files, both from the sources provided. Two only when one
 includes the other, directly or through another file of this module.
 Never 3 files, never the same file twice.
 
