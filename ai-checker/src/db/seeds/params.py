@@ -82,7 +82,7 @@ PARAMS: dict[tuple[str, str], int | float | bool | str] = {
     ("test", "fixtures")            : "tests/fixtures",
     ("test", "journal")             : "tests/artifacts/emulate.jsonl",
     ("test", "track_repo")          : "test-sandbox",
-    ("test", "verify_targets")      : "all-{project},run-{project}",
+    ("test", "verify_targets")      : "all-{module},run-{module}",
     ("test", "report_fixture")      : "check.md",
     ("test", "classifier_fixture")  : "classifier.json",
     ("test", "stub_host")           : "127.0.0.1",
@@ -93,7 +93,7 @@ PARAMS: dict[tuple[str, str], int | float | bool | str] = {
     ("ast", "branch")               : "",     # empty = defined from origin/HEAD
     ("ast", "libclang")             : "/opt/homebrew/opt/llvm/lib/libclang.dylib",   # empty  = bundled pip wheel; otherwise dylib path
     ("ast", "logging")              : "1",   # verbose per-function/per-emit lines
-    ("doxy", "verify_targets")      : "test-{project}",
+    ("doxy", "verify_targets")      : "test-{module}",
     ("doxy", "macro_min_lines")     : 2,
     ("doxy", "engine")              : "ast_libclang",
     ("doxy", "timeout")             : 120,
