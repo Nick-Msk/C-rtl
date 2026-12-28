@@ -204,7 +204,7 @@ def _context() -> ProjectPaths:
                            "make ai-global-attach PROJPATH=<dir> PROJNAME=<name>")
     return ProjectPaths(name="sandbox", targetrepo_path=Path(r).resolve())
 
-# TODO: remove that to bootstrap, coomon must NOT know
+# TODO: remove that to bootstrap, common must NOT know
 def _alive_modules(pp: ProjectPaths) -> list[dict]:
     """Живые модули: один запрос, один отказ. Песочница — из каталогов."""
     if ProjectPaths.current_or_none() is None:
@@ -497,21 +497,21 @@ def renumber_findings(body: str) -> str:
     return "\n".join(lines)
 
 # ── Path resolution for findings ─────────────────────────────────────
-def resolve_path(token: str, project: Path) -> Path | None:
-    candidates = [
-        ROOT / token,
-        project / token,
-        project / "src" / token,
-        project / "include" / token,
-        project / "test" / token,
-    ]
+def resolve_path(token: str, module_root: Path) -> Path | None:
+    pp = ProjectPaths.current()
+    repo = pp.repo_path
+    candidates = [repo / token, module_root / token,
+                  module_root / "src" / token,
+                  module_root / "include" / token,
+                  module_root / "test" / token]
     if "/" in token:
-        candidates.append(project / Path(*Path(token).parts[-2:]))
+        candidates.append(module_root / Path(*Path(token).parts[-2:]))
+    exts = db.file_exts("source", "include")
     for c in candidates:
         try:
             c = c.resolve()
-            c.relative_to(ROOT)
-            if c.is_file() and c.suffix.lower() in SRC_EXTS:
+            c.relative_to(repo)
+            if c.is_file() and c.suffix.lower() in exts:
                 return c
         except (ValueError, OSError):
             continue
@@ -560,22 +560,24 @@ def parse_excluded_tag(stem: str) -> list[str]:
     return []
 
 
-def gather_context_files(finding: dict, 
-                         project: Path) -> list[Path]:
-    """Files mentioned in finding, or whole project as fallback."""
-    # 1. Try to find mentioned files
+def gather_context_files(finding: dict, module: str) -> list[Path]:
+    """Files mentioned in finding, or whole module as fallback."""
+    root = ProjectPaths.current().module_root(module)
     hits: list[Path] = []
     seen: set[Path] = set()
     for token in FILE_REF_RE.findall(finding["text"]):
-        p = resolve_path(token, project)
+        p = resolve_path(token, root)
         if p and p not in seen:
             seen.add(p)
             hits.append(p)
     if hits:
         return hits
-    gf = gather_files(project.name)
-    return ([f for f in gf if f.suffix.lower() not in HEADER_EXTS]
-            + [f for f in gf if f.suffix.lower() in HEADER_EXTS])
+    gf = gather_files(module)
+
+    import db
+    hdr = db.file_exts("include")
+    return ([f for f in gf if f.suffix.lower() not in hdr]
+            + [f for f in gf if f.suffix.lower() in hdr])
 
 # ── Type-digest location (used by both sides) ───────────────────────
 def types_digest_path(module: str) -> Path:
