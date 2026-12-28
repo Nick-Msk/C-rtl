@@ -260,6 +260,11 @@ class ProjectPaths:
             return self.lockfile_path
         return None
 
+    @property
+    def files_root(self) -> Path:
+        """Отчёты одиночных файлов (--file): вне проектной разбивки."""
+        return self.global_reports_path / "_files"
+
     @classmethod
     def all(cls) -> list[ProjectPaths]:
         seen: dict[str, ProjectPaths] = {}
@@ -331,10 +336,6 @@ class ProjectPaths:
     def checkout_module_root(self, module: str) -> Path:
         return (self.astcheckout_path if module == MODULE_ROOT
                 else self.astcheckout_path / module)
-
-    def files_engine_path(self, engine: str) -> Path:
-        """Одиночный файл (--file): вне проектной разбивки."""
-        return self.global_reports_path / "_files" / engine
 
     def module_report_path(self, module: str) -> Path:
         """Каталог отчётов модуля, без привязки к движку."""
