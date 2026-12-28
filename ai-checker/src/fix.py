@@ -749,7 +749,8 @@ def _classify_with_llm(finding,
     commit_msg = build_commit_msg(finding, ", ".join(rels), reason, explanation,
                                    commit_subject=commit_subject,
                                    module=module)
-    _save_proposal(report_path, 
+    saved = _save_proposal(
+                   report_path, 
                    finding, 
                    parsed, 
                    commit_msg, 
@@ -757,14 +758,24 @@ def _classify_with_llm(finding,
                    runid=ctx["check_runid"], 
                    fix_runid=ctx["fix_runid"],
                    commit_subject=commit_subject)
+
+    if not saved:
+        print(f"  SKIP: proposal not saved ({db.finding_key_str(finding)})")
+        skipped.append(f"{full_key}: proposal save failed")
+        return None
+    
     _db_set(report_path, 
             finding, 
             db.conf.STATUS_PROPOSED, 
             actor=actor, 
             reason=reason)
-    return {"edits": parsed, "reason": reason, "explanation": explanation,
-            "commit_msg": commit_msg, "commit_subject": commit_subject,
-            "source": "llm", "dt": None}
+    return {"edits": parsed, 
+            "reason": reason, 
+            "explanation": explanation,
+            "commit_msg": commit_msg, 
+            "commit_subject": commit_subject,
+            "source": "llm", 
+            "dt": None}
 
 
 def _typical_local(engine: str, lang: str) -> str:
@@ -909,7 +920,7 @@ def _save_proposal(report_path: Path,
                    reason: str,
                    runid: int, 
                    fix_runid: int,
-                   commit_subject: str = "") -> None:
+                   commit_subject: str = "") -> bool:
 
     pp = ProjectPaths.current()
     key = ProjectPaths.report_key(report_path)
@@ -930,7 +941,8 @@ def _save_proposal(report_path: Path,
             "file_sha256": sha256,
         })
     try:
-        db.save_proposal(key, 
+        return db.save_proposal(
+                         key, 
                          finding,
                          edits=proposal_edits,
                          commit_msg=commit_msg, 
@@ -940,6 +952,7 @@ def _save_proposal(report_path: Path,
                          commit_subject=commit_subject)
     except Exception as exc:  # noqa: BLE001
         handle_error(exc, f"  warn: proposal save failed: {exc}")
+        return False
 
 def _apply_or_report(outcome: dict, 
                      finding: dict, 
