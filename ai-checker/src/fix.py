@@ -38,6 +38,7 @@ from common import (
     discover_modules,
     gather_context_files,
     gather_files,
+    handle_error,
     iter_findings,
     rel_display,
     release_lock,
@@ -313,9 +314,7 @@ def _ensure_baseline(report_path: Path, module: Path) -> None:
                          module=module, 
                          kind=kind)
     except Exception as exc:  # noqa: BLE001
-        import traceback
-        traceback.print_exc()
-        print(f"  warn: cannot adopt report into db: {exc}", file=sys.stderr)
+        handle_error(exc, f"  warn: cannot adopt report into db: {exc}", file=sys.stderr)
 
 
 def _module_of_report(rp: Path, fallback: str) -> str:
@@ -428,7 +427,7 @@ def _db_set(report_path: Path,
                 tracker_common.comment_status(iid, status,
                     f"{reason_txt}\n\nNext: {props}" if props else reason_txt)
     except Exception as exc:  # noqa: BLE001
-        print(f"  warn: tracker comment failed: {exc}", file=sys.stderr)
+        handle_error(exc, f"  warn: tracker comment failed: {exc}")
 
 def _clear_proposal(report_path: Path, finding: dict) -> None:
     """Best-effort proposal cleanup. Currently unused in _handle_finding
@@ -438,7 +437,7 @@ def _clear_proposal(report_path: Path, finding: dict) -> None:
     try:
         db.clear_proposal(key, finding)
     except Exception as exc:  # noqa: BLE001
-        print(f"  warn: proposal clear failed: {exc}", file=sys.stderr)
+        handle_error(exc, f"  warn: proposal clear failed: {exc}")
 
 def _print_finding_header(finding: dict, idx: int, total: int,
                           runid: int) -> str:
@@ -535,7 +534,7 @@ def _load_pending(report_path: Path, finding: dict) -> dict | None:
     try:
         return db.load_proposal(key, finding)
     except Exception as exc:  # noqa: BLE001
-        print(f"  warn: proposal load failed: {exc}", file=sys.stderr)
+        handle_error(exc, f"  warn: proposal load failed: {exc}")
         return None
 
 # ── Cached-proposal validity ────────────────────────────────────────
@@ -875,7 +874,7 @@ def _ask_classifier(finding: dict,
     try:
         db.llmrun_add_volume(ctx["fix_runid"], 0, 0, c, l)
     except Exception as exc:  # noqa: BLE001
-        print(f"  warn: volume stats write failed: {exc}", file=sys.stderr)
+        handle_error(exc, f"  warn: volume stats write failed: {exc}")
 
     messages = [{"role": "system", "content": system},
                 {"role": "user",   "content": user_content}]
@@ -940,7 +939,7 @@ def _save_proposal(report_path: Path,
                          fix_runid=fix_runid,
                          commit_subject=commit_subject)
     except Exception as exc:  # noqa: BLE001
-        print(f"  warn: proposal save failed: {exc}", file=sys.stderr)
+        handle_error(exc, f"  warn: proposal save failed: {exc}")
 
 def _apply_or_report(outcome: dict, 
                      finding: dict, 
@@ -999,7 +998,7 @@ def _apply_or_report(outcome: dict,
             if link and not link["dry"] and link["remote_id"]:
                 ticket_id = int(link["remote_id"])
     except Exception as exc:  # noqa: BLE001
-        print(f"  warn: ticket id lookup failed: {exc}", file=sys.stderr)
+        handle_error(exc, f"  warn: ticket id lookup failed: {exc}")
 
     ctx["seq"] += 1
     try:
@@ -1335,7 +1334,13 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
     kept: list[dict] = []
     skipped: list[str] = []
     skipped_keys: dict[str, list[str]] = {}
-    rid = db.report_runid(key) or 0
+
+    rid = 0;
+    try:
+        rid = db.report_runid(key) or 0
+    except Exception as exc:  # noqa: BLE001
+        handle_error(exc, f"resolve report.run_id for {key}")
+        rid = 0
     for f in findings:
         k = _issue_key_or_none(f)
         st = statuses.get(k, db.conf.STATUS_ADDED) if k else db.conf.STATUS_ADDED
@@ -1483,8 +1488,7 @@ def _process_project(label: str,
     try:
         db.llmrun_add_volume(ctx["fix_runid"], oc, ol, 0, 0)
     except Exception as exc:  # noqa: BLE001
-        print(f"[ai-fixer] warn: volume stats write failed: {exc}",
-              file=sys.stderr)
+        handle_error(exc, f"[ai-fixer] warn: volume stats write failed: {exc}")
 
     for idx, finding in enumerate(findings, 1):
         t_finding = time.perf_counter()
@@ -1675,8 +1679,7 @@ def _run_job(args, jobs: list[tuple[str, Path, str]]) -> tuple[int, dict]:
         try:
             report_runid = db.report_runid(key) or 0
         except Exception as exc:  # noqa: BLE001
-            print(f"  warn: cannot resolve report.run_id: {exc}",
-                  file=sys.stderr)
+            handle_error(exc, f"  warn: cannot resolve report.run_id: {exc}")
             report_runid = 0
 
         runid = db.llmrun_start(
@@ -1752,7 +1755,7 @@ def _notify_tracker_commit(report_path,
             f"```diff\n{patch}\n```\n")
         tracker_common.comment_ticket(iid, body, new_status=db.conf.STATUS_FIXED)
     except Exception as exc:  # noqa: BLE001
-        print(f"  warn: tracker comment failed: {exc}", file=sys.stderr)
+        handle_error(exc, f"  warn: tracker comment failed: {exc}")
 
 def _notify_tracker_proposal(report_path, 
                              finding, 
@@ -1774,7 +1777,7 @@ def _notify_tracker_proposal(report_path,
         tracker_common.comment_ticket(iid, body,
                                       new_status=db.STATUS_PROPOSED)
     except Exception as exc:  # noqa: BLE001
-        print(f"  warn: tracker comment failed: {exc}", file=sys.stderr)
+        handle_error(exc, f"  warn: tracker comment failed: {exc}")
 
 
 def _run(args) -> int:

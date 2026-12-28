@@ -527,6 +527,16 @@ def module_relpaths() -> dict[str, str]:
     return {m["name"]: m["relativepath"] for m in db.proj_modules()}
 
 
+def handle_error(exc: Exception, context: str, *, fatal: bool = False) -> None:
+    """Централизованная обработка ошибок. fatal=True — всегда бросать
+    (критичные операции типа commit). Иначе — по параметру raise_on_warning."""
+
+    import db
+    if fatal or db.get_param("fix", "raise_on_warning", True):
+        raise RuntimeError(f"{context}: {exc}") from exc
+    print(f"  warn: {context}: {exc}", file=sys.stderr)
+
+
 def gather_files(module: str, 
                  *, 
                  file_type: str | None = None) -> list[Path]:
@@ -534,6 +544,7 @@ def gather_files(module: str,
     path geometry: a split strategy or a manual pin may put a file in a
     module outside its directory. Inventory names are repo-relative, so
     the only anchor is targetrepo_path — no projpaths lookup, no guessing."""
+    
     import db
     pp = ProjectPaths.current()
     rows = db.get_project_files(file_type=file_type, module=module)
@@ -565,7 +576,7 @@ def parse_excluded_tag(stem: str) -> list[str]:
 
 def gather_context_files(finding: dict, module: str) -> list[Path]:
     """Files mentioned in finding, or whole module as fallback."""
-    
+
     hits: list[Path] = []
     seen: set[Path] = set()
     for token in FILE_REF_RE.findall(finding["text"]):
