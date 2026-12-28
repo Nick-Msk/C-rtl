@@ -2213,6 +2213,10 @@ def report_params_drift() -> None:
         report_drift(con)
 
 
+def fix_patterns(engine: str, lang: str) -> list[dict]:
+    return current().fix_patterns(engine, lang)
+
+
 def file_exts(*types: str) -> frozenset[str]:
     return current().file_exts(*types)
 
