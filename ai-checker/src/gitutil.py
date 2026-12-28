@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 import db
-from common import ROOT, rel_display
+from common import rel_display
 from paths import MODULE_ROOT, ProjectPaths
 
 FIX_LOG_SUBDIR = Path("logs") / "result"
@@ -94,7 +94,8 @@ def work_prefix() -> Path:
     """ROOT relative to the git toplevel. Worktrees mirror the TOPLEVEL,
     not ROOT, so every ROOT-relative path needs this prefix inside a
     worktree."""
-    return ROOT.resolve().relative_to(repo_root())
+    return (ProjectPaths.current().repo_path.resolve()
+            .relative_to(repo_root()))
 
 def head_sha() -> str:
     r = git("rev-parse", "HEAD", check=False)
@@ -273,11 +274,16 @@ def merge_touched_files(branch: str) -> set[str]:
     r = git("diff", "--name-only", f"HEAD...{branch}", check=False)
     return {ln.strip() for ln in r.stdout.splitlines() if ln.strip()}
 
-def git(*args: str, input: str | None = None,
+def git(*args: str, 
+        input: str | None = None,
         check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["git", *args], cwd=ROOT, text=True,
-        input=input, capture_output=True, check=check)
+        ["git", *args], 
+        cwd=ProjectPaths.current().repo_path, 
+        text=True,
+        input=input, 
+        capture_output=True, 
+        check=check)
 
 def list_branches(prefix: str, check_run: int | None = None
           ) -> tuple[list[str], list[str]]:
@@ -389,24 +395,34 @@ def _apply_edit(path: Path, old: str, new: str) -> bool:
     except OSError:
         return False
 
-def commit_one_fix(project: str, runid: int, chunk_id: int, local_id: int,
-                   base_sha: str, branch_name: str,
-                   edits: list[tuple[Path, str, str]], msg: str,
-                   *, verify=None) -> tuple[str, Path]:
+def commit_one_fix(project: str, 
+                   runid: int, 
+                   chunk_id: int, 
+                   local_id: int,
+                   base_sha: str, 
+                   branch_name: str,
+                   edits: list[tuple[Path, str, str]], 
+                   msg: str,
+                   *, 
+                   verify=None) -> tuple[str, Path]:
     """Create an isolated worktree at `base_sha`, commit edits, then run
     `verify(wt)` INSIDE that worktree. A patch that fails verification
     never survives: the finally-block removes the worktree and deletes
     the branch, so only green fix branches exist."""
 
-    wt = ensure_fix_worktree(project, runid, chunk_id, local_id,
-                             branch_name, base_sha=base_sha)
+    wt = ensure_fix_worktree(project, 
+                             runid, 
+                             chunk_id, 
+                             local_id,
+                             branch_name, 
+                             base_sha=base_sha)
     ok = False
     prefix = work_prefix()
     sha = ""
     try:
         targets: list[Path] = []
         for path, old, new in edits:
-            rel = str(path.relative_to(ROOT))
+            rel = str(str(path.relative_to(ProjectPaths.current().repo_path)))
             target = wt / prefix / rel
             targets.append(target)
             if not target.is_file():
@@ -1059,11 +1075,17 @@ def current_commit() -> tuple[str | None, str | None]:
     head_sha(): ingest не должен ронять прогон на не-git каталоге."""
     try:
         sha = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True,
-            stderr=subprocess.DEVNULL, timeout=2).strip()
+            ["git", "rev-parse", "HEAD"], 
+            cwd=ProjectPaths.current().repo_path, 
+            text=True,
+            stderr=subprocess.DEVNULL, 
+            timeout=2).strip()
         branch = subprocess.check_output(
-            ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=ROOT,
-            text=True, stderr=subprocess.DEVNULL, timeout=2).strip()
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"], 
+            cwd=ProjectPaths.current().repo_path,
+            text=True, 
+            stderr=subprocess.DEVNULL, 
+            timeout=2).strip()
         if sha and sha != "HEAD":
             return sha, branch
     except (OSError, subprocess.SubprocessError):
