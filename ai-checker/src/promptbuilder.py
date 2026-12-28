@@ -23,7 +23,7 @@ class PromptBuilder:
         if k not in self._text:
             p = self.path(name, lang)
             try:
-                self._text[k] = p.read_text(encoding="utf-8")
+                self._text[k] = p.read_text(encoding="utf-8").removesuffix("\n")
             except FileNotFoundError as exc:
                 raise RuntimeError(f"prompt file not found: {p}") from exc
         return self._text[k]
