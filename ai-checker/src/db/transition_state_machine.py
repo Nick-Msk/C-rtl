@@ -69,22 +69,29 @@ def can_transition(src: str, actor: str, dst: str) -> bool:
         return can_transition_con(con, src, actor, dst)
 
 
-def transition(report_path, finding, actor: str, new_status: str, **kw) -> bool:
+def transition(report_key: str, 
+               finding, actor: str, 
+               new_status: 
+               str, 
+               **kw) -> bool:
     """Валидированный писатель одной находки: get_status -> can_transition
     -> update. Соединения последовательные (flock исключает гонки).
     Для массовых писателей используй гейт / WHERE-подзапрос, не это."""
 
-    cur = db.get_status(report_path, finding) or db.STATUS_ADDED
+    cur = db.get_status(report_key, finding) or db.STATUS_ADDED
     if not can_transition(cur, actor, new_status):
         print(f"  warn: illegal transition {cur} -[{actor}]-> {new_status} "
               f"({db.finding_key_str(finding)}); write skipped",
               file=sys.stderr)
         return False
-    return db.update_issue_status(report_path, finding, new_status, **kw)
+    return db.update_issue_status(report_key, finding, new_status, **kw)
 
 
-def decide(con, runid: int, chunk: int, local: int,
-           new_status: str, reason: str = "") -> tuple[bool, str]:
+def decide(con, runid: int, 
+           chunk: int, 
+           local: int,
+           new_status: str, 
+           reason: str = "") -> tuple[bool, str]:
     """Валидированный UPDATE по ключу на соединении вызывающего.
     Возвращает (ok, message). reason пустой -> не трогаем прежний."""
     
