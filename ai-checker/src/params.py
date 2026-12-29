@@ -126,7 +126,8 @@ def cmd_set(module: str, name: str, value: str | None) -> int:
               "known modules", file=sys.stderr)
         return 1
     verb = "reset to default" if value is None else f"set to {value}"
-    print(f"{module}.{name}: {verb}")
+    
+    print(f"{module}.{name}: {verb}  [{db.current().path.name}]")
     return 0
 
 
@@ -263,12 +264,53 @@ def cmd_transitions(args) -> int:
     return 0
 
 
+def cmd_reload(force: bool) -> int:
+    """Реестр уже применён в load_db: недостающее добавлено,
+    default_value/descr обновлены, value сохранён (policy CODE).
+    Здесь — аудит и, с FORCE=1, сброс value на default_value."""
+
+    cur = db.current()
+    print(f"[ai-config] reload: {cur.path.name}")
+    rows = db.all_params()
+    changed = [r for r in rows if r["value"] != r["default_value"]]
+    print(f"  {len(rows)} param(s), {len(changed)} differ from default")
+    if force:
+        n = sum(1 for r in changed
+                if db.set_param(r["module"], r["name"], None))
+        print(f"  FORCE=1: {n} value(s) reset to default")
+    else:
+        print("  values kept (FORCE=1 to reset)")
+
+    con = cur.con                              # чтение — без tx
+    deleted = [f"{r['module']}.{r['name']}" for r in con.execute(
+        "SELECT module, name FROM params WHERE is_del = 1 ORDER BY 1, 2")]
+    if deleted:
+        print(f"  {len(deleted)} soft-deleted: {', '.join(deleted)}")
+
+    from db.seeds.params import PARAMS  # форму кортежа сверить
+    have = {(r["module"], r["name"]) for r in con.execute(
+        "SELECT module, name FROM params WHERE is_del = 0")}
+    absent = [f"{m}.{n}" for m, n, *_ in PARAMS if (m, n) not in have]
+    if absent:
+        print(f"  ERROR: {len(absent)} registry param(s) absent from DB: "
+              f"{', '.join(absent)}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def run(args) -> int:
-    # БД процесса: текущий проект, без него — главная (шаблон).
-    # конфиг правится и без прикреплённого проекта.
-    pp = ProjectPaths.current_or_none()
-    load_db(pp.db_path if pp else ProjectPaths.global_initdb_path)
-    
+    # --global — шаблон; иначе ТЕКУЩИЙ проект. Без текущего — громкий
+    # отказ, а не тихая подмена цели (раньше падало в шаблон молча).
+    if args.global_db:
+        load_db(ProjectPaths.global_initdb_path)
+    else:
+        pp = ProjectPaths.current_or_none()
+        if pp is None:
+            sys.exit("ERROR: no current project; --global targets the "
+                     "template, or make ai-global-use PROJNAME=<proj>")
+        load_db(pp.db_path)
+    if args.reload:
+        return cmd_reload(args.force)
     if args.save is not None:
         return cmd_save(args.save)
     if args.restore is not None:
@@ -286,6 +328,7 @@ def run(args) -> int:
         return cmd_set(args.module, args.name, args.value)
     if args.modules:
         return cmd_modules()
+    
     return cmd_list(args.json, args.long)
 
 
@@ -298,6 +341,11 @@ def main() -> int:
     ap.add_argument("--status", help="filter transitions by source status")
     ap.add_argument("--new-status")
     ap.add_argument("--enabled-only", action="store_true")
+    ap.add_argument("--global", dest="global_db", action="store_true",
+                    help="operate on template runsdata/check.db, "
+                         "not the current project's DB")
+    ap.add_argument("--force", action="store_true",
+                    help="with --reload: also reset value to default_value")
 
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--modules", action="store_true",
@@ -314,6 +362,8 @@ def main() -> int:
                       metavar="FILE", help="dump config as SQL inserts")
     mode.add_argument("--restore", nargs="?", const=str(DEFAULT_SAVE),
                       metavar="FILE", help="apply a config dump")
+    mode.add_argument("--reload", action="store_true",
+                      help="reseed params from registry + audit absent/deleted")
 
     sub = ap.add_subparsers(dest="cmd")
     p_set = sub.add_parser("set")

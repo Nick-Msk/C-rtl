@@ -25,11 +25,20 @@ define require_actor
 }
 endef
 
-ai-config:  ## list tunable params from check.db
-	@$(AI_RUN) src/params.py $(AI_CONFIG_ARGS)
+ai-config:  ## list params (GLOBAL=1 — template check.db)
+	@$(AI_RUN) src/params.py $(if $(GLOBAL),--global,) $(AI_CONFIG_ARGS)
 
-ai-config-set:  ## set param: MODULE= NAME= VALUE=
-	@$(AI_RUN) src/params.py set $(MODULE) $(NAME) $(if $(VALUE),"$(VALUE)")
+ai-config-set:  ## set param: MODULE= NAME= VALUE= (GLOBAL=1 — template)
+	@$(AI_RUN) src/params.py $(if $(GLOBAL),--global,) set $(MODULE) $(NAME) $(if $(VALUE),"$(VALUE)")
+
+ai-config-reload:  ## reseed current project's params (FORCE=1 resets values)
+	@$(AI_RUN) src/params.py --reload $(if $(FORCE),--force,)
+
+ai-global-config:  ## list params of the template runsdata/check.db
+	@$(AI_RUN) src/params.py --global $(AI_CONFIG_ARGS)
+
+ai-global-config-reload:  ## reseed template runsdata/check.db (FORCE=1 resets values)
+	@$(AI_RUN) src/params.py --global --reload $(if $(FORCE),--force,)
 
 ai-config-transitions:  ## show status machine (ACTOR=, STATUS=, ENABLED=1)
 	@$(AI_RUN) src/params.py --transitions $(AI_TRANS_ARGS)
@@ -50,4 +59,3 @@ ai-config-restore:  ## apply a config dump (FILENAME=...)
 
 ai-config-reset-transitions:  ## restore every allowed='y'
 	@$(AI_RUN) src/params.py --reset-transitions
-
