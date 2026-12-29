@@ -78,12 +78,6 @@ class Engine(base.Engine):
         # ONE checkout call, before anything derived from it
         self.checkout = gitutil.ensure_ast_checkout_updated(
             self.orig_root, self.projname, pinned=self._pinned(ctx))
-        # self.module_rel = self._module_relpath()
-        # mr = self.module_rel
-        # self.orig_module_root = (self.orig_root if mr == MODULE_ROOT
-        #                          else self.orig_root / mr)
-        # self.module_root = (self.checkout if mr == MODULE_ROOT
-        #                     else self.checkout / mr)
         
         self.ctx = base.RunContext(
             module=ctx.module, 
@@ -123,10 +117,6 @@ class Engine(base.Engine):
         self._decl_origin: dict[str, str] = {}
         self._macros_by_name: dict[str, str] = {}
         self._raw_seen: dict[str, int] = {}
-        self.stat = {"units_planned": 0, "files_parsed": 0,
-                     "files_failed": 0, "diag_errors": 0,
-                     "units_overflow": 0,
-                     "context_chars": 0, "payload_chars": 0}
         self._public_fn_names: set[str] = set()
         self._unit_graph: dict[int, str] = {}   # ordinal (== '## Part i') -> graph stem
         self._units: list[base.Unit] = []
@@ -485,7 +475,7 @@ class Engine(base.Engine):
             return None
     
     def _origin(self, c) -> str:
-        """'module' for anything inside the checkout, 'external' for
+        """'repo' for anything inside the checkout, 'external' for
         libc / brew headers, 'builtin' when clang has no file for it."""
         f = c.location.file
         if not f:
@@ -585,10 +575,11 @@ class Engine(base.Engine):
         """Repo declarations always; external (libc/brew) only when
         ast_projparams.loadexternal is on. Recursion stays repo-only
         regardless (_expand) — otherwise FILE drags in half of stdio."""
+
         parts = []
         for u in sorted(usrs):
             origin = self._decl_origin.get(u)
-            if origin != "module" and not (self.load_external
+            if origin != "repo" and not (self.load_external
                                             and origin == "external"):
                 continue
             d = self._by_usr.get(u)
