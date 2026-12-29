@@ -32,6 +32,8 @@ class ProjectPaths:
     targetrepo_path: Path | None = None
     data_root: Path | None = None
 
+    _lock_cache:                ClassVar[dict[Path, tuple[int, int, ProjectPaths]]] = {}
+
     # ── код инструмента + реестр: фиксировано в home ────────────
     global_home_path:           ClassVar[Path] = _find_home()
     global_runs_path:           ClassVar[Path] = global_home_path / "runsdata"
@@ -202,7 +204,7 @@ class ProjectPaths:
     def mkdirs(self) -> None:
         for d in (self.report_path, self.backup_path,
                   self.migration_backup_path, self.mergearea_path,
-                  self.global_astcheckout_path, self.global_lock_dir):
+                  self.astcheckout_path, self.global_lock_dir):
             d.mkdir(parents=True, exist_ok=True)
 
     # ── отладка: полная карта путей ─────────────────────────────
@@ -250,17 +252,22 @@ class ProjectPaths:
     # ── конструирование ─────────────────────────────────────────
     @classmethod
     def from_lock(cls, lock: Path) -> ProjectPaths:
-        n = lock.name
-        name = (n[len(cls.global_lock_current_prefix):]
-                if n.startswith(cls.global_lock_current_prefix)
-                else n[len(cls.global_lock_prefix):])
+        st = lock.stat()
+        hit = cls._lock_cache.get(lock)
+        if hit is not None and hit[:2] == (st.st_mtime_ns, st.st_size):
+            return hit[2]
         raw = lock.read_text(encoding="utf-8").strip()
-        if not raw:
-            return cls(name=name, targetrepo_path=None)   # init-only lock
-        p = Path(raw)
-        if not p.is_absolute() or not p.is_dir():
-            raise RuntimeError(f"ERROR: {lock.name} points to a bad path: {raw!r}")
-        return cls(name=name, targetrepo_path=p.resolve())
+        name = cls.name_from_lock(lock)        # вместо повторного разбора
+        target = None
+        if raw:
+            p = Path(raw)
+            if not p.is_absolute() or not p.is_dir():
+                raise RuntimeError(
+                    f"ERROR: {lock.name} points to a bad path: {raw!r}")
+            target = p.resolve()
+        pp = cls(name=name, targetrepo_path=target)
+        cls._lock_cache[lock] = (st.st_mtime_ns, st.st_size, pp)
+        return pp
 
     @property
     def existing_lockfile_path(self) -> Path | None:
