@@ -1213,6 +1213,13 @@ def current_commit() -> tuple[str | None, str | None]:
     return None, None
 
 
+def verify_target(tpl: str, module: str) -> str:
+    """Единая подстановка для make_verifier и _is_verify_failure."""
+    pp = ProjectPaths.current()
+    name = "" if module == MODULE_ROOT else module
+    return tpl.format(module=name, project=pp.name)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="ai-checker git artifacts: branch cleanup and worktree teardown")
