@@ -86,8 +86,8 @@ class ProjectPaths:
     @property
     def gittree(self):
         """Корень дерева git-артефактов; внутреннюю кухню paths не знает."""
-        from gitutil import GitTree  # лениво: gitutil тянет paths
-        return GitTree(self)
+        from gitutil import FixTreeId  # лениво: gitutil тянет paths
+        return FixTreeId(self)
 
     # 0. lock
     @property
