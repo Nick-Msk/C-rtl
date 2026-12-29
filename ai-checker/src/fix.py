@@ -1780,11 +1780,11 @@ def _notify_tracker_proposal(report_path,
 
 
 def _run(args) -> int:
-    # БД процесса: текущий проект, без него — шаблон.
-    # ПЕРВОЙ строкой: llm.resolve_url уже читает db.param.
     pp = ProjectPaths.current_or_none()
-    load_db(pp.db_path if pp else ProjectPaths.global_initdb_path)
-
+    if pp is None:
+        sys.exit("ERROR: no current project; "
+                 "make ai-global-attach PROJPATH=<dir> PROJNAME=<name>")
+    load_db(pp.db_path)
     if args.limit is None:
         args.limit = db.get_param("fix", "default_limit", DEFAULT_LIMIT)
 

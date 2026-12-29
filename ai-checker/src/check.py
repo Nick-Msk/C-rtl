@@ -527,24 +527,25 @@ def _run_checks(args, model: str, runid: int) -> tuple[int, dict]:
 
 def _run(args) -> int:
     args.exclude_dir = list(set(args.exclude_dir))
-
-    # БД процесса: текущий проект; без него — главная. Достаточно для
-    # --models и прочих инфраструктурных запросов, не требует прикрепления.
-    pp = ProjectPaths.current_or_none()
-    load_db(pp.db_path if pp else ProjectPaths.global_initdb_path)
-
-    args.base_url = llm.resolve_url(args.base_url)
-
-    if args.models:                       # БД и лок не нужны
+    if args.models:                       # инфраструктура: БД без прикрепления
+        load_db(ProjectPaths.global_initdb_path)
+        args.base_url = llm.resolve_url(args.base_url)
         for m in llm.check_health(args.base_url):
             print(m)
         return 0
-
+    # полный прогон невозможен без текущего проекта — шаблона недостаточно
+    pp = ProjectPaths.current_or_none()
+    if pp is None:
+        sys.exit("ERROR: no current project; "
+                 "make ai-global-attach PROJPATH=<dir> PROJNAME=<name>")
+    load_db(pp.db_path)
+    args.base_url = llm.resolve_url(args.base_url)
     llm.check_health(args.base_url)
     try:
         model = llm.resolve_model(args.base_url, args.model)
     except llm.LLMError as e:
         sys.exit(f"ERROR: {e}")
+
     print(f"[ai-checker] endpoint={args.base_url} model={model}", file=sys.stderr)
 
     lock_fd = acquire_lock()

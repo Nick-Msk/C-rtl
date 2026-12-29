@@ -21,7 +21,8 @@ from pathlib import Path
 
 import db
 import db.conf as db_conf
-from common import discover_projects
+from common import discover_modules
+from db.bootstrap import load_db
 from paths import MODULE_ROOT, ProjectPaths
 
 MODES = ("off", "dry", "live")
@@ -637,6 +638,7 @@ def sync_statuses(module: str) -> int:
         updated += 1
     return updated
 
+
 def comment_status(issue_id: int, 
                    status: str, 
                    reason: str = "") -> bool:
@@ -648,21 +650,32 @@ def comment_status(issue_id: int,
             f"**Reason:** {reason or '(none)'}\n")
     return comment_ticket(issue_id, body, new_status=status)
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description="Push findings to the bug tracker")
-    g = ap.add_mutually_exclusive_group()
-    g.add_argument("--project")
-    g.add_argument("--all", action="store_true")
-    ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--force", action="store_true",
-                    help="re-push even if already linked")
-    args = ap.parse_args()
-    names = ([args.project] if args.project
-             else [p.name for p in discover_projects()])
+
+def _run(args) -> int:
+    pp = ProjectPaths.current_or_none()
+    if pp is None:
+        sys.exit("ERROR: no current project; push needs an attachment "
+                 "with findings (make ai-global-attach …)")
+    load_db(pp.db_path)
+    names = [args.project] if args.project else discover_modules()
     rc = 0
     for n in names:
         rc |= push_project(n, force=args.force, dry_override=args.dry_run)
     return rc
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description="Push findings to the bug tracker")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--project",
+                   help="module name from projmodules ('.', 'log', …)")
+    g.add_argument("--all", action="store_true",
+                   help="every module of the current attachment (default)")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--force", action="store_true",
+                    help="re-push even if already linked")
+    return _run(ap.parse_args())
 
 
 if __name__ == "__main__":
