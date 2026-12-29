@@ -14,7 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -22,18 +22,79 @@ import db
 from common import handle_error, rel_display
 from paths import MODULE_ROOT, ProjectPaths
 
+GIT_NAMESPACE = "ai-baseline"
+_IDENT = ".fixtree.json"
 
 @dataclass(frozen=True)
 class FixTreeId:
-    """Идентичность fix-ворктри. Передаётся параметром, из имени
-    каталога НЕ восстанавливается. Проект всегда через current()."""
-    module: str
-    runid: int
-    chunk_id: int
-    local_id: int
-    engine: str = ""      # для маршрутизации логов
+    """Идентичность узла дерева git-артефактов.
+    Передаётся параметрами; из имён каталогов НЕ восстанавливается."""
+    pp: ProjectPaths
+    module: str = MODULE_ROOT
+    runid: int = 0
+    chunk_id: int = 0
+    local_id: int = 0
+    fix_runid: int = 0
+    seq: int = 0
+    ticket_id: int | None = None
+    engine: str = ""
+    has_git: bool = True        # ФИЗИЧЕСКИЙ: в целевом репо есть .git
 
-_IDENT = ".fixtree.json"
+    @property
+    def project(self) -> str:
+        return self.pp.name
+
+    @property
+    def level(self) -> str:
+        if not self.runid:
+            return "root"
+        return "fix" if (self.chunk_id or self.local_id) else "baseline"
+
+    @property
+    def isgittree(self) -> bool:
+        """СТРУКТУРНЫЙ: узел отображается в ref. Корень — только namespace."""
+        return self.level != "root"
+
+    @property
+    def _seg(self) -> str:
+        return "" if self.module == MODULE_ROOT else f"{self.module}-"
+
+    @property
+    def ref(self) -> str | None:
+        if not self.isgittree:
+            return None
+        stem = f"{GIT_NAMESPACE}/{self.project}-{self._seg}c{self.runid}"
+        if self.level == "baseline":
+            return stem
+        t = f"t{self.ticket_id}-" if self.ticket_id else ""
+        return (f"{stem}-{t}f{self.fix_runid}-{self.seq}"
+                f"/{self.chunk_id}-{self.local_id}")
+
+    @property
+    def path(self) -> Path:
+        if self.level == "root":
+            return self.pp.mergearea_path
+        if self.level == "baseline":
+            return self.pp.baseline_container(self.module, self.runid)
+        return self.pp.fix_worktree_path(
+            self.module, self.runid, self.chunk_id, self.local_id)
+
+    @property
+    def parent(self) -> FixTreeId | None:
+        if self.level == "root":
+            return None
+        if self.level == "baseline":
+            return FixTreeId(self.pp, engine=self.engine, has_git=self.has_git)
+        return FixTreeId(self.pp, self.module, self.runid,
+                         engine=self.engine, has_git=self.has_git)
+
+    def child(self, chunk_id: int, local_id: int, *,
+              fix_runid: int, seq: int,
+              ticket_id: int | None = None) -> FixTreeId:
+        if self.level != "baseline":
+            raise ValueError("fix nodes hang off a baseline")
+        return replace(self, chunk_id=chunk_id, local_id=local_id,
+                       fix_runid=fix_runid, seq=seq, ticket_id=ticket_id)
 
 def _write_ident(wt: Path, tid: FixTreeId) -> None:
     try:
