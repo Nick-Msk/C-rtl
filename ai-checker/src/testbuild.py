@@ -14,7 +14,7 @@ from pathlib import Path
 
 import db
 import llm
-from common import ROOT, module_root
+from common import module_root
 from gitutil import blob_text, commit_one_fix
 from paths import ProjectPaths
 from report import add_chunk_usage, measure
@@ -102,9 +102,13 @@ def _retry_edits(finding: dict,
     Contract: (parsed_pairs, commit_subject, None) | (None, "", error).
     EVERY return below is a 3-tuple — this is the only 3-valued
     function in the pipeline."""
+
+    pp = ProjectPaths.current()
+    repo = pp.repo_path
+
     parts = [f"# Finding\n{finding['text']}",
              "# Your previous patch (broke tests)"]
-    parts += [f"--- {p.relative_to(ROOT)}\nOLD:\n{e['old_snippet']}\n"
+    parts += [f"--- {p.relative_to(repo)}\nOLD:\n{e['old_snippet']}\n"
               f"NEW:\n{e['new_snippet']}" for p, e in prev]
     parts.append("# Compiler/test output\n"
                  + "\n".join(test_out.splitlines()[:80]))
@@ -112,8 +116,8 @@ def _retry_edits(finding: dict,
     for p, _ in prev:
         blob = blob_text(ctx["base_sha"], p)
         if blob is None:
-            return None, "", f"cannot read baseline {p.relative_to(ROOT)}"
-        parts.append(f"### {p.relative_to(ROOT)}\n```\n{blob}\n```")
+            return None, "", f"cannot read baseline {p.relative_to(repo)}"
+        parts.append(f"### {p.relative_to(repo)}\n```\n{blob}\n```")
     user = "\n\n".join(parts)
 
     c, l = measure(RETRY_SYSTEM, user)
@@ -154,11 +158,9 @@ def _retry_edits(finding: dict,
                          e.get("new_snippet", ""))
         if not rel or not old or not new or old == new:
             return None, "", f"missing/identical snippet in {rel}"
-        p = (ROOT / rel).resolve()
+        p = (repo / rel).resolve()
         try:
-            mr = module_root(module).resolve()
-            #TODO: rework.  p.relative_to(project.resolve())
-            p.relative_to(mr) 
+            p.relative_to(module_root(module).resolve())
         except ValueError:
             return None, "", f"outside module: {rel}"
         blob = blob_text(ctx["base_sha"], p)
@@ -194,9 +196,12 @@ def commit_with_retries(*,
     """Commit; on verify failure re-ask the model and retry from the
     pristine baseline, up to llm.retry_rebuild_count extra attempts.
     Returns final bookkeeping; raises RuntimeError on any failure."""
+
+    repo = ProjectPaths.current().repo_path
+
     retries = int(db.get_param("llm", "retry_rebuild_count", 2))
     targets = ctx.get("verify_targets") or []
-    files = [str(p.relative_to(ROOT)) for p, _ in edits]
+    files = [str(p.relative_to(repo)) for p, _ in edits]
     commit_msg = build_commit_msg(
         finding, 
         ", ".join(files), 
@@ -242,7 +247,7 @@ def commit_with_retries(*,
             explanation = "; ".join(
                 e.get("explanation", "") for _, e in edits
                 if e.get("explanation"))
-            files = [str(p.relative_to(ROOT)) for p, _ in edits]
+            files = [str(p.relative_to(repo)) for p, _ in edits]
             commit_msg = build_commit_msg(
                 finding, 
                 ", ".join(files), 
