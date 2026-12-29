@@ -51,6 +51,38 @@ class ProjectPaths:
     global_lock_prefix:      ClassVar[str] = "lock."
     global_lock_current_prefix: ClassVar[str] = "lock.current."
 
+    # ── данные исполнения: из data_root ────────────────────────────
+    @property
+    def _workspace(self) -> Path:
+        return self.data_root if self.data_root is not None else self.global_home_path
+
+    @property
+    def reports_root(self) -> Path:
+        return self._workspace / "reports"
+
+    @property
+    def mergearea_root(self) -> Path:
+        return self._workspace / "mergearea"
+
+    # 2. рабочая область результата
+    @property
+    def report_path(self) -> Path:
+        return self.reports_root / self.name
+
+    # 4/6. всё гитовое — в mergearea        
+    @property
+    def mergearea_path(self) -> Path:
+        return self.mergearea_root / self.name
+
+    @property
+    def astcheckout_path(self) -> Path:
+        return self.mergearea_root / "ast-checkout" / self.name
+
+    @property
+    def files_root(self) -> Path:
+        """Отчёты одиночных файлов (--file): вне проектной разбивки."""
+        return self.reports_root / "_files"
+
     @property
     def gittree(self):
         """Корень дерева git-артефактов; внутреннюю кухню paths не знает."""
@@ -67,11 +99,6 @@ class ProjectPaths:
         return (self.global_lock_dir
                 / f"{self.global_lock_current_prefix}{self.name}")
 
-    # ── данные исполнения: из data_root ────────────────────────────
-    @property
-    def _workspace(self) -> Path:
-        return self.data_root if self.data_root is not None else self.global_home_path
-
     @property
     def repo_path(self) -> Path:
         """Корень целевого репозитория; громкий отказ для init-only."""
@@ -80,10 +107,7 @@ class ProjectPaths:
                         f"run ai-global-attach PROJPATH=<dir> PROJNAME={self.name}")
         return self.targetrepo_path
 
-    # 2. рабочая область результата
-    @property
-    def report_path(self) -> Path:
-        return self.global_reports_path / self.name
+
 
     # 3. БД проекта + бэкапы
     @property
@@ -93,15 +117,6 @@ class ProjectPaths:
     @property
     def backup_path(self) -> Path:
         return self.global_db_backup_path / self.name
-
-    # 4/6. всё гитовое — в mergearea
-    @property
-    def mergearea_path(self) -> Path:
-        return self.global_mergearea_path / self.name
-
-    @property
-    def astcheckout_path(self) -> Path:
-        return self.global_astcheckout_path / self.name
 
     # 5.1
     @property
@@ -258,11 +273,6 @@ class ProjectPaths:
             return self.lockfile_path
         return None
 
-    @property
-    def files_root(self) -> Path:
-        """Отчёты одиночных файлов (--file): вне проектной разбивки."""
-        return self.global_reports_path / "_files"
-
     @classmethod
     def all(cls) -> list[ProjectPaths]:
         seen: dict[str, ProjectPaths] = {}
@@ -289,9 +299,6 @@ class ProjectPaths:
                 return pp
         raise RuntimeError(f"ERROR: project {name!r} not attached; "
                  f"make ai-global-attach PROJPATH=<dir> PROJNAME={name}")
-
-    def baseline_container(self, module: str, runid: int | str) -> Path:
-        return self.mergearea_path / f"{module}-{runid}"
 
     def types_digest_path(self, module: str, engine: str) -> Path:
         """Кэш типов chunk-движка: reports/<proj>/<module>/<engine>/_types.h."""
@@ -342,11 +349,13 @@ class ProjectPaths:
     def fix_prompt_dump_path(self, module: str, engine: str) -> Path:
         return self.fix_path(module, engine) / "prompt_dumps"
 
-    def fix_worktree_path(self, 
-                          module: str, 
-                          runid: int,
-                          chunk_id: int, 
-                          local_id: int) -> Path:
+    def baseline_container(self, module: str, runid: int | str) -> Path:
+        seg = "" if module == MODULE_ROOT else f"{module}-"
+        return self.mergearea_path / f"{self.name}-{seg}{runid}"
+
+    def fix_worktree_path(self, module: str, runid: int,
+                          chunk_id: int, local_id: int) -> Path:
+        seg = "" if module == MODULE_ROOT else f"{module}-"
         return (self.baseline_container(module, runid)
-                / f"{self.name}-{module}-{runid}_{chunk_id}_{local_id}")
+                / f"{self.name}-{seg}{runid}_{chunk_id}_{local_id}")
     
