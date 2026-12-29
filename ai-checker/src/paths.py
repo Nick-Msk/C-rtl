@@ -51,6 +51,12 @@ class ProjectPaths:
     global_lock_prefix:      ClassVar[str] = "lock."
     global_lock_current_prefix: ClassVar[str] = "lock.current."
 
+    @property
+    def gittree(self):
+        """Корень дерева git-артефактов; внутреннюю кухню paths не знает."""
+        from gitutil import GitTree  # лениво: gitutil тянет paths
+        return GitTree(self)
+
     # 0. lock
     @property
     def lockfile_path(self) -> Path:
@@ -66,14 +72,6 @@ class ProjectPaths:
     def _workspace(self) -> Path:
         return self.data_root if self.data_root is not None else self.global_home_path
 
-    @property
-    def global_mergearea_path(self) -> Path:
-        return self._workspace / "mergearea"
-
-    @property
-    def _data(self) -> Path:
-        return self.data_root if self.data_root is not None else self.tool_root
-    
     @property
     def repo_path(self) -> Path:
         """Корень целевого репозитория; громкий отказ для init-only."""
@@ -343,4 +341,12 @@ class ProjectPaths:
 
     def fix_prompt_dump_path(self, module: str, engine: str) -> Path:
         return self.fix_path(module, engine) / "prompt_dumps"
+
+    def fix_worktree_path(self, 
+                          module: str, 
+                          runid: int,
+                          chunk_id: int, 
+                          local_id: int) -> Path:
+        return (self.baseline_container(module, runid)
+                / f"{self.name}-{module}-{runid}_{chunk_id}_{local_id}")
     
