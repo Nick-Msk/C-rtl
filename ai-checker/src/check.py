@@ -14,9 +14,6 @@ import fileutils
 import gitutil
 import llm
 from common import (
-    MAX_CHARS,
-    OUT_ROOT,
-    ROOT,
     acquire_lock,
     discover_modules,
     excluded_tag,
@@ -61,13 +58,16 @@ def _cleanup_old_branches(runid: int) -> list[tuple[str, str, str]]:
     # 1. Promote hand-merged fixes BEFORE close_period nulls fix_branch;
     #    unmount worktree first or branch -d refuses ('+' in git br).
     try:
+        by_branch, _ = gitutil.worktree_map()
         for r in db.fixed_issues():
-            if gitutil.is_merged(r["fix_branch"]):
+            branch = r.get("fix_branch")
+            if branch and gitutil.is_merged(branch):
                 sha = gitutil.git("rev-parse", "--short", "HEAD").stdout.strip()
                 if db.mark_merged(r["id"], sha):
-                    gitutil.remove_fix_worktree(gitutil.fix_worktree_path(
-                        r["module"], r["runid"], r["chunk_id"], r["local_id"]))
-                    gitutil.delete_branch(r["fix_branch"])
+                    wt = by_branch.get(branch)
+                    if wt:
+                        gitutil.remove_worktree_at(wt)  # логи + unmount
+                    gitutil.delete_branch(branch)
     except Exception as exc:  # noqa: BLE001
         print(f"[ai-checker] warn: merge reconcile failed: {exc}",
               file=sys.stderr)
@@ -152,15 +152,18 @@ def _prompt_subs(lang: str) -> dict[str, str]:
 
 def _prepare_run(args) -> dict:
     """One-time setup shared by every module in this invocation."""
-    OUT_ROOT.mkdir(parents=True, exist_ok=True)
+
+    pp = ProjectPaths.current()
+    pp.global_reports_path.mkdir(parents=True, exist_ok=True)
+
     sysinfo = system_info()
     db.seed_defaults()          # BEFORE any prompt lookup: fresh DB gets rows here
 
-    lang = str(db.get_param("check", "prompt_lang", "ru"))
+    lang = str(db.get_param("check", "prompt_lang", "en"))
     system_prompt = db.load_prompt("check", lang, **_prompt_subs(lang))
 
     try:
-        (OUT_ROOT / "_machine.json").write_text(
+        ProjectPaths.global_machine_info_path.write_text(
             json.dumps(sysinfo, indent=2, ensure_ascii=False),
             encoding="utf-8")
     except OSError as exc:
@@ -178,7 +181,7 @@ def _prepare_run(args) -> dict:
         "stream"        : not args.no_stream,
         "sysinfo"       : sysinfo,
         "temperature"   : db.get_param("check", "temperature", 0.2),
-        "max_chars"     : db.get_param("check", "max_chars", MAX_CHARS),
+        "max_chars"     : db.get_param("check", "max_chars", 60),
         "tag_chars"     : db.get_param("check", "tag_context_chars", 20_000),
         "all_usage"     : new_usage(),
         "engine"        : args.engine or str(db.get_param("check", "engine", "chunk")),
@@ -228,12 +231,12 @@ def _build_ctx(name: str, args, model:
     engine = state["engine"]
     tag = excluded_tag(sorted(set(args.exclude_dir))) if not args.file else ""
     if args.file:
-        sub = (ProjectPaths.current().files_root / engine if args.file
-                else pp.engine_path(name, engine))
+        sub = pp.files_root / engine
         stem = f"{state['ts']}_{name}{tag}"
     else:
-        sub = pp.engine_path(name, engine)      # владелец путей — paths
-        stem = f"{state['runid']}_{state['ts']}{tag}"   # модуль уже в каталоге
+        sub = pp.engine_path(name, engine)
+        stem = f"{state['runid']}_{state['ts']}{tag}"
+
     report = sub / f"{stem}.md"
 
     return {
@@ -411,11 +414,13 @@ def _process_project(name,
                      runid, 
                      state) -> None:
     ctx = _build_ctx(name, args, state["model"], state)
+    pp = ProjectPaths.current()
+
     rctx = engines.RunContext(
         module=name, 
         lang=state["lang"], 
-        root=ROOT, 
-        out_root=OUT_ROOT,
+        root=pp.repo_path, 
+        out_root=pp.report_path,
         budget=state["max_chars"], 
         tag_chars=state["tag_chars"],
         full_headers=args.full_headers, 
@@ -423,7 +428,10 @@ def _process_project(name,
         engine=state["engine"],
         report_dir=ctx["sub"],
         carry_hint=not args.no_carry)
+    
     eng = engines.create(state["engine"], rctx)
+    if eng is None:
+        raise RuntimeError(f"engine {state['engine']!r} not available")
     ctx["engine"] = eng
 
     # Rawlog setup: dump raw user prompts to reports/<proj>/rawdata/
@@ -440,7 +448,11 @@ def _process_project(name,
                 f"nothing was sent to the LLM; check ast_projparams.sources "
                 f"and reports/{name}/ast-error/{runid}/")
         base_sha = gitutil.head_sha()
-        baseline = gitutil.ensure_baseline_branch(name, runid, base_sha)
+
+        pp = ProjectPaths.current()
+        base = gitutil.FixTreeId(pp, name, runid)
+        baseline = base.pin(base_sha)
+
         print(f"[ai-checker] {_label(name)}: baseline {baseline} @ {base_sha[:7]}",
               file=sys.stderr)
         ctx["baseline_branch"] = baseline
@@ -497,7 +509,8 @@ def _run_checks(args, model: str, runid: int) -> tuple[int, dict]:
 
     jobs = _resolve_jobs(args)
     if not jobs:
-        sys.exit(f"ERROR: no modules found under {ROOT}")
+        pp = ProjectPaths.current()
+        sys.exit(f"ERROR: no modules found under {pp.repo_path}")
 
     done = 0
     for name, files in jobs:
