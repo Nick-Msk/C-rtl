@@ -1235,20 +1235,18 @@ def _prepare_run() -> dict:
     """One-time setup: machine snapshot + accumulator state.
     Каталоги fix создаются по месту: модуль/движок здесь ещё неизвестны."""
     
-    pp = ProjectPaths.current()
     base_branch = base_sha = None
 
     ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
 
     sysinfo = system_info()
     try:
-        pp.global_machine_info_path.parent.mkdir(parents=True, exist_ok=True)
-        pp.global_machine_info_path.write_text(
+        ProjectPaths.global_machine_info_path.parent.mkdir(parents=True, exist_ok=True)
+        ProjectPaths.global_machine_info_path.write_text(
             json.dumps(sysinfo, indent=2, ensure_ascii=False),
-            encoding="utf-8")
+                encoding="utf-8")
     except OSError as exc:
-        print(f"[ai-fixer] warn: cannot write _machine.json: {exc}",
-              file=sys.stderr)
+         handle_error(exc, f"[ai-fixer] warn: cannot write _machine.json: {exc}")
 
     return {
         "base_branch": base_branch,
