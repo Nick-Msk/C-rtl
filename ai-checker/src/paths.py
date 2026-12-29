@@ -231,6 +231,7 @@ class ProjectPaths:
             ("global_test_path",         lambda: self.global_test_path),
             ("global_initdb_path",       lambda: self.global_initdb_path),
             ("global_db_backup_path",    lambda: self.global_db_backup_path),
+            ("global_machine_info_path", lambda: self.global_machine_info_path),
             ("lockfile_path",            lambda: self.lockfile_path),
             ("current_lockfile_path",    lambda: self.current_lockfile_path),
             ("existing_lockfile_path",   lambda: self.existing_lockfile_path),
