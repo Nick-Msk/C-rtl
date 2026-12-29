@@ -209,45 +209,79 @@ class ProjectPaths:
 
     # ── отладка: полная карта путей ─────────────────────────────
     def selfprint(self, out=sys.stdout, *, module: str = "{module}",
-                  engine: str = "{engine}", runid: str = "{runid}") -> None:
-        """Печатает ВСЕ пути. Раз ничего вне класса путей не считает,
-        это исчерпывающая карта. Флаг существования сразу показывает
-        отсутствующий каталог. Без module/engine — шаблоны."""
-        rows: list[tuple[str, Path]] = [
-            ("global_home_path",           self.global_home_path),
-            ("global_runs_path",           self.global_runs_path),
-            ("global_reports_path",        self.global_reports_path),
-            ("global_mergearea_path",      self.global_mergearea_path),
-            ("global_astcheckout_path",    self.global_astcheckout_path),
-            ("global_migration_path",      self.global_migration_path),
-            ("global_prompt_path",         self.global_prompt_path),
-            ("global_test_path",           self.global_test_path),
-            ("global_initdb_path",         self.global_initdb_path),
-            ("global_db_backup_path",      self.global_db_backup_path),
-            ("lockfile_path",              self.lockfile_path),
-            ("current_lockfile_path",      self.current_lockfile_path),
-            ("targetrepo_path",            self.targetrepo_path or Path("-")),
-            ("report_path",                self.report_path),
-            ("db_path",                    self.db_path),
-            ("backup_path",                self.backup_path),
-            ("mergearea_path",             self.mergearea_path),
-            ("astcheckout_path",           self.astcheckout_path),
-            ("migration_backup_path",      self.migration_backup_path),
-            ("fix_path",                   self.fix_path(module, engine)),
-            ("fix_hist_path",              self.fix_hist_path(module, engine)),
-            ("fix_logs_path",              self.fix_logs_path(module, engine)),
-            ("engine_path",                self.engine_path(module, engine)),
-            ("engine_graph_path",
-             self.engine_graph_path(module, engine, runid)),
-            ("engine_raw_path",
-             self.engine_raw_path(module, engine, runid)),
-            ("engine_hist_path",           self.engine_hist_path(module, engine)),
-            ("baseline_container",         self.baseline_container(module, runid)),
+                  engine: str = "{engine}", runid: str = "{runid}",
+                  fix_runid: str = "{fix_runid}",
+                  label: str = "{label}") -> None:
+        """Исчерпывающая карта путей. tpl = шаблон с подстановкой,
+        ok/-- = существует/нет, err = взять не удалось (init-only)."""
+        now = datetime.now()
+        ts = now.strftime("%Y-%m-%d_%H-%M-%S")
+        e: list[tuple[str, object]] = [
+            ("global_home_path",         lambda: self.global_home_path),
+            ("global_runs_path",         lambda: self.global_runs_path),
+            ("global_lock_dir",          lambda: self.global_lock_dir),
+            ("global_lock_path",         lambda: self.global_lock_path),
+            ("global_reports_path",      lambda: self.global_reports_path),
+            ("global_mergearea_path",    lambda: self.global_mergearea_path),
+            ("global_astcheckout_path",  lambda: self.global_astcheckout_path),
+            ("global_prompt_path",       lambda: self.global_prompt_path),
+            ("global_config_path",       lambda: self.global_config_path),
+            ("global_schema_path",       lambda: self.global_schema_path),
+            ("global_migration_path",    lambda: self.global_migration_path),
+            ("global_test_path",         lambda: self.global_test_path),
+            ("global_initdb_path",       lambda: self.global_initdb_path),
+            ("global_db_backup_path",    lambda: self.global_db_backup_path),
+            ("lockfile_path",            lambda: self.lockfile_path),
+            ("current_lockfile_path",    lambda: self.current_lockfile_path),
+            ("existing_lockfile_path",   lambda: self.existing_lockfile_path),
+            ("targetrepo_path",          lambda: self.targetrepo_path),
+            ("repo_path",                lambda: self.repo_path),
+            ("report_path",              lambda: self.report_path),
+            ("files_root",               lambda: self.files_root),
+            ("db_path",                  lambda: self.db_path),
+            ("backup_path",              lambda: self.backup_path),
+            ("backup_path_for(db)",      lambda: self.backup_path_for(self.db_path)),
+            ("mergearea_path",           lambda: self.mergearea_path),
+            ("astcheckout_path",         lambda: self.astcheckout_path),
+            ("migration_backup_path",    lambda: self.migration_backup_path),
+            ("module_root",              lambda: self.module_root(module)),
+            ("module_root_rel",          lambda: self.module_root_rel(module)),
+            ("checkout_module_root",     lambda: self.checkout_module_root(module)),
+            ("module_report_path",       lambda: self.module_report_path(module)),
+            ("baseline_container",       lambda: self.baseline_container(module, runid)),
+            ("engine_path",              lambda: self.engine_path(module, engine)),
+            ("engine_hist_path",         lambda: self.engine_hist_path(module, engine)),
+            ("engine_graph_path",        lambda: self.engine_graph_path(module, engine, runid)),
+            ("engine_raw_path",          lambda: self.engine_raw_path(module, engine, runid)),
+            ("types_digest_path",        lambda: self.types_digest_path(module, engine)),
+            ("report_file",              lambda: self.report_file(module, engine, runid, now)),
+            ("find_report",              lambda: self.find_report(module, engine, runid)),
+            ("fix_path",                 lambda: self.fix_path(module, engine)),
+            ("fix_hist_path",            lambda: self.fix_hist_path(module, engine)),
+            ("fix_logs_path",            lambda: self.fix_logs_path(module, engine)),
+            ("fix_prompt_dump_path",     lambda: self.fix_prompt_dump_path(module, engine)),
+            ("fix_report_file",          lambda: self.fix_report_file(module, engine, fix_runid, now)),
+            ("fix_log_file",             lambda: self.fix_log_file(module, engine, fix_runid, ts, label)),
+            ("find_fix_report",          lambda: self.find_fix_report(module, engine, fix_runid)),
         ]
-        w = max(len(k) for k, _ in rows)
-        print(f"project: {self.name}", file=out)
-        for k, p in rows:
-            print(f"  {k:<{w}}  {'ok' if p.exists() else '--'}  {p}", file=out)
+        rows: list[tuple[str, str, str]] = []
+        for name, fn in e:
+            try:
+                p = fn()
+            except Exception as exc:                      # noqa: BLE001
+                rows.append((name, "err", str(exc).splitlines()[0]))
+                continue
+            if p is None:
+                rows.append((name, "--", "(none)"))
+                continue
+            s = str(p)
+            rows.append((name, "tpl", s) if "{" in s else
+                        (name, "ok" if p.exists() else "--", s))
+        w = max(len(n) for n, _, _ in rows)
+        print(f"project: {self.name}   "
+              f"data_root={self.data_root or '(home)'}", file=out)
+        for n, st, s in rows:
+            print(f"  {n:<{w}}  {st:<3}  {s}", file=out)
 
     # ── конструирование ─────────────────────────────────────────
     @classmethod
