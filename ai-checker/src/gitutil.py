@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 import db
-from common import rel_display
+from common import handle_error, rel_display
 from paths import MODULE_ROOT, ProjectPaths
 
 
@@ -32,8 +32,6 @@ class FixTreeId:
     chunk_id: int
     local_id: int
     engine: str = ""      # для маршрутизации логов
-
-FIX_LOG_SUBDIR = Path("logs") / "result"
 
 _IDENT = ".fixtree.json"
 
@@ -144,29 +142,40 @@ def _engine_of(module: str) -> str:
     except Exception:  # noqa: BLE001
         return ""
 
-
-def harvest_fix_logs(tid: FixTreeId, 
-                     wt: Path) -> list[Path]:
-    engine = tid.engine or _engine_of(tid.module)
+def harvest_fix_logs(
+    wt: Path, 
+    module: str, 
+    engine: str
+) -> list[Path]:
+    """
+    Copy build/test logs from worktree to persistent location.
+    
+    Args:
+        wt: worktree path
+        module: module name (for destination path)
+        engine: engine type (for destination path)
+    """
+    pp = ProjectPaths.current()
+    dst_dir = pp.fix_logs_path(module, engine)
     try:
-        src_dir = wt / work_prefix() / tid.module / FIX_LOG_SUBDIR
-    except (RuntimeError, ValueError):
+        dst_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        handle_error(exc, f"  warn: ccreate dir {dst_dir.name}");
         return []
-    if not src_dir.is_dir():
-        return []
-    dst_dir = ProjectPaths.current().fix_logs_path(tid.module, engine)
-    ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     saved: list[Path] = []
-    for src in sorted(src_dir.rglob("*.log")):
-        name = "_".join(src.relative_to(src_dir).parts)
-        dst = dst_dir / f"{tid.runid}_{tid.chunk_id}_{tid.local_id}_{ts}_{name}"
-        try:
-            dst_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-            saved.append(dst)
-        except OSError as exc:
-            print(f"  warn: cannot save log {src.name}: {exc}", file=sys.stderr)
+    log_subdir = wt / "logs"
+    if log_subdir.is_dir():
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        for log in log_subdir.glob("*.log"):
+            dst = dst_dir / f"{ts}_{log.name}"
+            try:
+                shutil.copy2(log, dst)
+                saved.append(dst)
+            except OSError as exc:
+                handle_error(exc, f"  warn: cannot save log {log.name}: {exc}")
+                return []
     return saved
+
 
 def fix_worktree_path(tid: FixTreeId) -> Path:
     return ProjectPaths.current().fix_worktree_path(
