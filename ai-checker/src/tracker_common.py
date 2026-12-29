@@ -21,7 +21,8 @@ from pathlib import Path
 
 import db
 import db.conf as db_conf
-from common import OUT_ROOT, discover_projects
+from common import discover_projects
+from paths import MODULE_ROOT, ProjectPaths
 
 MODES = ("off", "dry", "live")
 
@@ -108,8 +109,22 @@ class Tracker:
         Backends without a repo lifecycle (jira today): no-op."""
         return None
 
-def _request(method: str, url: str, payload: dict | None,
-             headers: dict | None = None, timeout: int = 15) -> tuple[object, str]:
+
+def tracker_scope(module: str) -> str:
+    """Идентичность на стороне трекера: <прикрепление>-<модуль>.
+    Трекер общий для всех прикреплений, имена модулей пересекаются."""
+    
+    pp = ProjectPaths.current_or_none()
+    if pp is None:
+        return module
+    return pp.name if module == MODULE_ROOT else f"{pp.name}-{module}"
+
+
+def _request(method: str, 
+             url: str, 
+             payload: dict | None,
+             headers: dict | None = None, 
+             timeout: int = 15) -> tuple[object, str]:
     hdr = {"Accept": "application/json"}
     if payload is not None:
         hdr["Content-Type"] = "application/json"
@@ -138,8 +153,10 @@ def patch_json(url, payload, headers=None, timeout=15):
 def get_json(url, headers=None, timeout=15):
     return _request("GET", url, None, headers, timeout)
 
+
 def load(name: str) -> Tracker:
     return importlib.import_module(f"tracker_{name}").tracker()
+
 
 def remote_status(backend: str, status: str) -> str:
     with db.connect() as con:
@@ -149,8 +166,9 @@ def remote_status(backend: str, status: str) -> str:
     return row["remote_status"] if row else ""
 
 
-def artifact_path(project: str, backend: str) -> Path:
-    return OUT_ROOT / project / f"tracker-{backend}.json"
+def artifact_path(scope: str, backend: str) -> Path:
+    return ProjectPaths.current().report_path / "tracker" / f"{scope}-{backend}.json"
+
 
 def close_old_tickets(keep_runid: int,
                       events: list | None = None) -> int:
@@ -211,7 +229,7 @@ def close_old_tickets(keep_runid: int,
         print(f"[tracker] {closed} ticket(s) closed, {failed} failed")
     return 1 if failed else 0
 
-def push_project(project: str, 
+def push_project(module: str, 
                  *, 
                  force: bool = False,
                  dry_override: bool = False,
@@ -231,17 +249,18 @@ def push_project(project: str,
         print(f"[tracker] {name}: {err}", file=sys.stderr)
         return 1
     
-    err = be.ensure_project(project)
+    scope = tracker_scope(module)
+    err = be.ensure_project(scope)
     if err:
-        print(f"[tracker] {name}: ensure_project({project}): {err}",
+        print(f"[tracker] {name}: ensure_project({scope}): {err}",
               file=sys.stderr)
         return 1
     
     dry = dry_override or mode == "dry" or be.force_dry()
 
-    rows = [r for r in db.list_issues(project=project, latest_only=True)
+    rows = [r for r in db.list_issues(module=module, latest_only=True)
             if r["status"] not in (db_conf.STATUS_SUPPRESSED, db_conf.STATUS_STALE)]
-    linked = db.remote_links(project, name)
+    linked = db.remote_links(module, name)
 
     entries: list[dict] = []
     pushed = skipped = failed = 0
@@ -251,7 +270,7 @@ def push_project(project: str,
         if not force and prev and not prev["dry"] and prev["remote_id"]:
             skipped += 1
             continue
-        t = Ticket(r["id"], r["key"], project, r["section"], r["title"],
+        t = Ticket(r["id"], r["key"], scope, r["section"], r["title"],
                    r.get("text") or r["title"], r["status"],
                    remote_status(name, r["status"]))
         payload = be.build(t)
@@ -278,18 +297,22 @@ def push_project(project: str,
         else:
             events.append((label, t.key, ref))
 
-    out = artifact_path(project, name)
+    out = artifact_path(scope, name)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(
-        {"project": project, "backend": name, "mode": mode, "dry": dry,
+        {"project": scope, "backend": name, "mode": mode, "dry": dry,
          "dt": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
          "issues": entries}, indent=2, ensure_ascii=False), encoding="utf-8")
     return 0
 
-def comment_ticket(issue_id: int, text: str, *, new_status: str = "") -> bool:
+def comment_ticket(issue_id: int, 
+                   text: str, 
+                   *, 
+                   new_status: str = "") -> bool:
     """Forward-sync: comment on the ticket this issue was pushed to.
     Uses the backend the ticket ACTUALLY lives in, not track.backend.
     Best-effort: never raises into the caller."""
+
     mode = str(db.get_param("track", "mode", "off")).strip().lower()
     if mode not in ("dry", "live"):
         return False
@@ -322,11 +345,14 @@ def comment_ticket(issue_id: int, text: str, *, new_status: str = "") -> bool:
     return True
 
 
-def close_decision_ticket(issue_id: int, status: str, reason: str = "",
+def close_decision_ticket(issue_id: int, 
+                          status: str, 
+                          reason: str = "",
                           comment: str = "") -> bool:
     """Close the remote ticket for a no-work human/automated decision:
     rejected (won't fix) or no-action (not a defect). The ticket
     mirrors 'is work pending', not the local terminal axis."""
+
     mode = str(db.get_param("track", "mode", "off")).strip().lower()
     if mode not in ("dry", "live"):
         return False
@@ -365,6 +391,7 @@ def close_decision_ticket(issue_id: int, status: str, reason: str = "",
 def reopen_ticket(issue_id: int, reason: str = "") -> bool:
     """ai-reopen reversed the local decision — the remote ticket must
     not stay closed and lie about pending work."""
+
     mode = str(db.get_param("track", "mode", "off")).strip().lower()
     if mode not in ("dry", "live"):
         return False
@@ -439,6 +466,7 @@ def ensure_tracker_repo() -> bool:
     """Make the configured destination exist (bootstrap helper).
     Backend/params come from the CURRENT db like every tracker call —
     no test knowledge here."""
+
     mode = str(db.get_param("track", "mode", "off")).strip().lower()
     if mode not in ("dry", "live"):
         return False
@@ -468,6 +496,7 @@ def reset_tracker_repo(confirm: str) -> bool:
     Reads params from the CURRENT db like every tracker call — callers
     point db at the sandbox first (db.use_test_db). Nothing in prod
     calls this; `confirm` guards against a mis-pointed db."""
+
     mode = str(db.get_param("track", "mode", "off")).strip().lower()
     if mode not in ("dry", "live"):
         return False
@@ -491,8 +520,11 @@ def reset_tracker_repo(confirm: str) -> bool:
     print(f"[tracker] repo reset ({name}: {confirm})")
     return True
 
-def close_ticket_with_reason(issue_id: int, *, terminal_status: str,
-                           reason: str = "", comment: str = "") -> bool:
+def close_ticket_with_reason(issue_id: int, 
+                             *, 
+                             terminal_status: str,
+                             reason: str = "", 
+                             comment: str = "") -> bool:
     """Close the remote ticket for a terminal status transition.
     Composes a body with Reason + optional user Comment.
     Uses the backend the ticket actually lives in.
@@ -542,6 +574,7 @@ def marker(r: dict) -> str:
        '~'             dry-run payload only, no ticket exists
        ''              never pushed
     """
+
     if not r.get("remote_backend"):
         return ""
     if r.get("remote_dry"):
@@ -549,7 +582,7 @@ def marker(r: dict) -> str:
     rid = str(r.get("remote_id") or "")
     return f"^{rid}" if rid else "^"
 
-def sync_statuses(project: str) -> int:
+def sync_statuses(module: str) -> int:
     """Forward-sync: update remote ticket status to match local.
     Compares issue.status with issue_remote.remote_status (mapped via
     tracker_mapping), calls be.set_status for mismatches.
@@ -576,7 +609,7 @@ def sync_statuses(project: str) -> int:
     mapping = {r["status"]: r["remote_status"] for r in rows}
 
     # Load issues + remote links
-    issues = db.list_issues(project=project, latest_only=True)
+    issues = db.list_issues(module=module, latest_only=True)
     updated = 0
     for r in issues:
         link = db.remote_link(r["id"])
@@ -604,10 +637,13 @@ def sync_statuses(project: str) -> int:
         updated += 1
     return updated
 
-def comment_status(issue_id: int, status: str, reason: str = "") -> bool:
+def comment_status(issue_id: int, 
+                   status: str, 
+                   reason: str = "") -> bool:
     """Forward-sync journal line: local status transition -> comment.
     Body of the ticket stays a creation-time snapshot by design;
     comments are the log."""
+
     body = (f"**ai-checker: status → {status}**\n\n"
             f"**Reason:** {reason or '(none)'}\n")
     return comment_ticket(issue_id, body, new_status=status)
