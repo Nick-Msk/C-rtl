@@ -180,16 +180,23 @@ def store_system_includes(projname: str, dirs: list[str]) -> None:
 
 def init_module(projname: str, module: str, cmd: str, root: Path) -> None:
     """Capture build flags and system includes for a module."""
+
+    if not root.is_dir():
+        sys.exit(f"ERROR: root directory does not exist: {root}")
+
     seed_module_params(projname, module)
     flags = capture_build_flags(cmd, root)
     store_build_flags(projname, module, flags)
+
     srcs = flags.get("sources", "").split()
     hdrs = db.module_files(module, "include")
+
     from common import brief_list
     print(f"[ast] {projname}.{module}: {len(hdrs)} header(s) reviewed "
           f"as module API: {brief_list(hdrs)}", file=sys.stderr)
     print(f"[ast] {projname}.{module}: {len(srcs)} built source(s): "
           f"{brief_list(srcs)}", file=sys.stderr)
+    
     sysdirs = capture_system_includes(flags.get("cc") or "cc")
     if not sysdirs:
         sys.exit(f"ERROR: cc={flags.get('cc')!r} gave no system include dirs")
@@ -203,20 +210,42 @@ def show_params(projname: str, module: str) -> None:
 
 def _run(args) -> int:
     pp = ProjectPaths.current_or_none()
-    load_db(pp.db_path if pp else ProjectPaths.global_initdb_path)
-
-    pn = args.projname or (pp.name if pp else None)
-    if pn is None:
-        sys.exit("ERROR: --projname required when no project attached")
-
-    root = pp.repo_path if pp else Path.cwd()
-
+    
+    # --global: работаем с шаблоном (только для show)
+    if args.global_db:
+        if args.cmd == "init":
+            sys.exit("ERROR: --global not supported for init "
+                     "(needs a repo to run build commands)")
+        load_db(ProjectPaths.global_initdb_path)
+        pn = args.projname
+        if not pn:
+            sys.exit("ERROR: --global requires --projname")
+    else:
+        # Без прикрепления — отказ
+        if pp is None:
+            sys.exit("ERROR: no current project; "
+                     "make ai-global-attach PROJPATH=<dir> PROJNAME=<name> "
+                     "or use --global for template")
+        load_db(pp.db_path)
+        pn = args.projname or pp.name
+    
     if args.cmd == "show":
         show_params(pn, args.module)
         return 0
+    
+    # init: требует прикрепление с repo_path
+    if pp is None or pp.targetrepo_path is None:
+        sys.exit("ERROR: init requires an attached project with a repo; "
+                 "make ai-global-attach PROJPATH=<dir> PROJNAME=<name>")
+    
+    root = pp.repo_path
+    if not root.is_dir():
+        sys.exit(f"ERROR: repo path does not exist: {root}")
+    
     if not args.cmd.strip():
         sys.exit("ERROR: --cmd is required for init "
                  "(e.g. AST_CMD=\"make lib-checker\")")
+    
     init_module(pn, args.module, args.cmd, root)
     return 0
 
@@ -229,6 +258,10 @@ def main() -> int:
     ap.add_argument("--projname", default="")
     ap.add_argument("--module", default=".",
                     help="module name (default: '.')")
+    ap.add_argument("--global", dest="global_db", action="store_true",
+                    help="operate on template runsdata/check.db "
+                         "(show only, not init)")
+    
     return _run(ap.parse_args())
 
 if __name__ == "__main__":
