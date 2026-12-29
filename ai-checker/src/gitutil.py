@@ -297,16 +297,35 @@ class FixTreeId:
                     git("branch", "-D", br, check=False)
 
     def remove_baseline(self) -> None:
-        """Дочерние fix-ворктри (по манифесту), контейнер, ветка."""
-        self._ok("baseline")
+        """Удалить все дочерние fix-ворктри, контейнер и baseline-ветку."""
+        br = self._ok("baseline")
         container = self.path
         if container.is_dir():
             for child in sorted(container.iterdir()):
                 if child.is_dir():
-                    remove_worktree_at(child)
+                    tid = _read_ident(child)
+                    if tid is not None:
+                        tid.remove()
+                    else:
+                        # Осиротевший каталог без манифеста
+                        print(f"  warn: {child.name}: no {_IDENT} — removing",
+                              file=sys.stderr)
+                        git("worktree", "remove", "--force", str(child), check=False)
+                        if child.exists():
+                            shutil.rmtree(child, ignore_errors=True)
             shutil.rmtree(container, ignore_errors=True)
             git("worktree", "prune", check=False)
-        git("branch", "-D", self.ref, check=False)
+        git("branch", "-D", br, check=False)
+
+
+def cleanup_project_baselines(module: str, keep_runid: int) -> None:
+    """Удалить старые baseline-ветки модуля, оставить только keep_runid.
+    Вызывается check.py после успешного прогона."""
+    pp = ProjectPaths.current()
+    for b in db.all_baselines():
+        if b["module"] == module and b["run_id"] != keep_runid:
+            tid = FixTreeId(pp, module, b["run_id"])
+            tid.remove_baseline()
 
 
 def _write_ident(wt: Path, tid: FixTreeId) -> None:

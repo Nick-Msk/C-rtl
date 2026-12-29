@@ -16,7 +16,7 @@ from clang.cindex import TranslationUnit, TranslationUnitLoadError
 import db
 import gitutil
 from common import HEADER_EXTS, lang_of
-from paths import MODULE_ROOT, ProjectPaths
+from paths import ProjectPaths
 
 from . import base
 
@@ -78,12 +78,12 @@ class Engine(base.Engine):
         # ONE checkout call, before anything derived from it
         self.checkout = gitutil.ensure_ast_checkout_updated(
             self.orig_root, self.projname, pinned=self._pinned(ctx))
-        self.module_rel = self._module_relpath()
-        mr = self.module_rel
-        self.orig_module_root = (self.orig_root if mr == MODULE_ROOT
-                                 else self.orig_root / mr)
-        self.module_root = (self.checkout if mr == MODULE_ROOT
-                            else self.checkout / mr)
+        # self.module_rel = self._module_relpath()
+        # mr = self.module_rel
+        # self.orig_module_root = (self.orig_root if mr == MODULE_ROOT
+        #                          else self.orig_root / mr)
+        # self.module_root = (self.checkout if mr == MODULE_ROOT
+        #                     else self.checkout / mr)
         
         self.ctx = base.RunContext(
             module=ctx.module, 
@@ -372,7 +372,9 @@ class Engine(base.Engine):
         Keyed by THIS runid on purpose: an older run's baseline is still
         alive until cleanup_project_baselines, and pinning to it would
         freeze the checkout on already-reviewed code."""
-        br = gitutil.baseline_branch_name(ctx.module, ctx.runid)
+
+        pp = ProjectPaths.current()
+        br = gitutil.FixTreeId(pp, ctx.module, ctx.runid).ref
         if not gitutil.branch_exists(br):
             return None
         r = gitutil.git("rev-parse", br, check=False)
