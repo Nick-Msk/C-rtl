@@ -46,6 +46,7 @@ PARAMS: dict[tuple[str, str], int | float | bool | str] = {
     ("fix", "rule_strict_maxfiles") : "2", #"максимум файлов в одной правке (strict mode)"),
     ("fix", "raise_on_warning")     : "1", #"падать на ошибках БД/трекера/git (1) или печатать warn и продолжать (0)"),
     ("fix", "project_kind")         : "small systems library", # "как описать проект модели"),
+    ("fix", "retry_output_lines")   : "80",  #"строк вывода сборки в retry-промпте"),
     ("llm", "url")                  : "http://127.0.0.1:1234",
     ("llm", "model_name")           : "",
     ("llm", "api-key")              : "test1",

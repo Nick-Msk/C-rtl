@@ -27,7 +27,7 @@ def build_commit_msg(finding: dict,
                      commit_subject: str = "",
                      module: str = "",
                      branch: str = "") -> str:
-    """fix(ngutils/<proj>): <english subject> (<branch>)."""
+    """fix(<proj>/<module>): <english subject> (<branch>)."""
 
     pp = ProjectPaths.current()
     limit = int(db.get_param("fix", "subject_max_chars", 60))
