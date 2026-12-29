@@ -1241,8 +1241,8 @@ def _prepare_run() -> dict:
 
     sysinfo = system_info()
     try:
-        pp.machine_info_path.parent.mkdir(parents=True, exist_ok=True)
-        pp.machine_info_path.write_text(
+        pp.global_machine_info_path.parent.mkdir(parents=True, exist_ok=True)
+        pp.global_machine_info_path.write_text(
             json.dumps(sysinfo, indent=2, ensure_ascii=False),
             encoding="utf-8")
     except OSError as exc:

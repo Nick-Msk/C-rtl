@@ -33,23 +33,24 @@ class ProjectPaths:
     data_root: Path | None = None
 
     # ── код инструмента + реестр: фиксировано в home ────────────
-    global_home_path:        ClassVar[Path] = _find_home()
-    global_runs_path:        ClassVar[Path] = global_home_path / "runsdata"
-    global_initdb_path:      ClassVar[Path] = global_runs_path / "check.db"
-    global_db_backup_path:   ClassVar[Path] = global_runs_path / "check_db_bkps"
-    global_lock_dir:         ClassVar[Path] = global_home_path / "lock"
-    global_lock_path:        ClassVar[Path] = global_lock_dir / "ai-checker.lock"
-    global_reports_path:     ClassVar[Path] = global_home_path / "reports"
-    global_mergearea_path:   ClassVar[Path] = global_home_path / "mergearea"
-    global_astcheckout_path: ClassVar[Path] = global_mergearea_path / "ast-checkout"
-    global_prompt_path:      ClassVar[Path] = global_home_path / "prompts"
-    global_config_path:      ClassVar[Path] = global_home_path / "config"
-    global_schema_path:      ClassVar[Path] = global_config_path / "check.sql"
-    global_migration_path:   ClassVar[Path] = global_home_path / "migration"
-    global_test_path:        ClassVar[Path] = global_home_path / "tests"
-    global_db_prefix:        ClassVar[str] = "check-"
-    global_lock_prefix:      ClassVar[str] = "lock."
+    global_home_path:           ClassVar[Path] = _find_home()
+    global_runs_path:           ClassVar[Path] = global_home_path / "runsdata"
+    global_initdb_path:         ClassVar[Path] = global_runs_path / "check.db"
+    global_db_backup_path:      ClassVar[Path] = global_runs_path / "check_db_bkps"
+    global_lock_dir:            ClassVar[Path] = global_home_path / "lock"
+    global_lock_path:           ClassVar[Path] = global_lock_dir / "ai-checker.lock"
+    global_reports_path:        ClassVar[Path] = global_home_path / "reports"
+    global_mergearea_path:      ClassVar[Path] = global_home_path / "mergearea"
+    global_astcheckout_path:    ClassVar[Path] = global_mergearea_path / "ast-checkout"
+    global_prompt_path:         ClassVar[Path] = global_home_path / "prompts"
+    global_config_path:         ClassVar[Path] = global_home_path / "config"
+    global_schema_path:         ClassVar[Path] = global_config_path / "check.sql"
+    global_migration_path:      ClassVar[Path] = global_home_path / "migration"
+    global_test_path:           ClassVar[Path] = global_home_path / "tests"
+    global_db_prefix:           ClassVar[str] = "check-"
+    global_lock_prefix:         ClassVar[str] = "lock."
     global_lock_current_prefix: ClassVar[str] = "lock.current."
+    global_machine_info_path:   ClassVar[Path] = global_reports_path / "_machine.json"
 
     # ── данные исполнения: из data_root ────────────────────────────
     @property
@@ -122,10 +123,6 @@ class ProjectPaths:
     @property
     def migration_backup_path(self) -> Path:
         return self.global_migration_path / "backups" / self.name
-
-    @property
-    def machine_info_path(self) -> Path:
-        return self.global_reports_path / "_machine.json"
 
     # 9. движок
     def engine_path(self, module: str, engine: str) -> Path:
