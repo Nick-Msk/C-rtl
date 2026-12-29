@@ -14,21 +14,24 @@ import re
 import shutil
 import subprocess
 import sys
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
 import db
-from common import handle_error, rel_display
+from common import acquire_lock, handle_error, rel_display, release_lock
 from paths import MODULE_ROOT, ProjectPaths
 
 GIT_NAMESPACE = "ai-baseline"
 _IDENT = ".fixtree.json"
+_IDENT_FIELDS = ("module", "runid", "chunk_id", "local_id",
+                 "fix_runid", "seq", "ticket_id", "engine")
+
 
 @dataclass(frozen=True)
 class FixTreeId:
-    """Идентичность узла дерева git-артефактов.
-    Передаётся параметрами; из имён каталогов НЕ восстанавливается."""
+    """Идентичность узла дерева git-артефактов + операции над ним.
+    Идентичность передаётся параметрами; из имён НЕ восстанавливается."""
     pp: ProjectPaths
     module: str = MODULE_ROOT
     runid: int = 0
@@ -38,21 +41,23 @@ class FixTreeId:
     seq: int = 0
     ticket_id: int | None = None
     engine: str = ""
-    has_git: bool = True        # ФИЗИЧЕСКИЙ: в целевом репо есть .git
+    has_git: bool = True
 
+    # ── идентичность ─────────────────────────────────────────
     @property
     def project(self) -> str:
         return self.pp.name
 
     @property
     def level(self) -> str:
+        """fix опознаётся по fix_runid, НЕ по chunk/local: fix.py
+        ставит 0,0 при битом ключе — и узел молча стал бы baseline."""
         if not self.runid:
             return "root"
-        return "fix" if (self.chunk_id or self.local_id) else "baseline"
+        return "fix" if self.fix_runid else "baseline"
 
     @property
     def isgittree(self) -> bool:
-        """СТРУКТУРНЫЙ: узел отображается в ref. Корень — только namespace."""
         return self.level != "root"
 
     @property
@@ -93,22 +98,231 @@ class FixTreeId:
               ticket_id: int | None = None) -> FixTreeId:
         if self.level != "baseline":
             raise ValueError("fix nodes hang off a baseline")
+        if not fix_runid:
+            raise ValueError("fix node needs fix_runid")
         return replace(self, chunk_id=chunk_id, local_id=local_id,
                        fix_runid=fix_runid, seq=seq, ticket_id=ticket_id)
 
+    # ── операции ─────────────────────────────────────────────
+    def _ok(self, want: str) -> str:
+        if not self.has_git:
+            raise RuntimeError(f"{self.project}: target is not a git repo")
+        if self.level != want:
+            raise ValueError(f"{want} operation on a {self.level} node")
+        return self.ref
+
+    def pin(self, sha: str, *, reset: bool = False) -> str:
+        """Baseline-ветка на sha, без ворктри."""
+        br = self._ok("baseline")
+        if reset or not branch_exists(br):
+            r = git("branch", "-f", br, sha, check=False)
+            if r.returncode != 0:
+                raise RuntimeError(f"cannot pin baseline: {r.stderr.strip()}")
+        return br
+
+    def mount_baseline(self, sha: str, *, reset: bool = False) -> Path:
+        """Baseline-ветка + ворктри. Идемпотентно, самолечится."""
+        br, wt = self.pin(sha, reset=reset), self.path
+        if (wt / ".git").exists():
+            if reset:
+                r = git_in(wt, "checkout", "-f", br, check=False)
+                if r.returncode != 0:
+                    raise RuntimeError(f"cannot reset baseline: {r.stderr.strip()}")
+            return wt
+        wt.parent.mkdir(parents=True, exist_ok=True)
+        if wt.exists():
+            shutil.rmtree(wt, ignore_errors=True)
+        git("worktree", "prune", check=False)
+        r = git("worktree", "add", str(wt), br, check=False)
+        if r.returncode != 0:
+            raise RuntimeError(f"baseline worktree add failed: {r.stderr.strip()}")
+        _write_ident(wt, self)
+        return wt
+
+    def mount(self, base_sha: str | None = None) -> Path:
+        br, wt = self._ok("fix"), self.path
+        if (wt / ".git").exists():
+            return wt
+        wt.parent.mkdir(parents=True, exist_ok=True)
+        if wt.exists():
+            shutil.rmtree(wt, ignore_errors=True)
+        git("worktree", "prune", check=False)
+        if branch_exists(br):
+            r = git("worktree", "add", str(wt), br, check=False)
+        else:
+            if not base_sha:
+                raise RuntimeError(f"branch {br} missing and no base_sha given")
+            r = git("worktree", "add", "-b", br, str(wt), base_sha, check=False)
+        if r.returncode != 0:
+            raise RuntimeError(f"fix worktree add failed: {r.stderr.strip()}")
+        _write_ident(wt, self)
+        return wt
+
+    def harvest(self) -> list[Path]:
+        """Логи сборки из ворктри в fix/<module>/<engine>/logs.
+        Best-effort: потерянный лог не должен ронять merge."""
+        src_dir = self.path / work_prefix() / self.module / "logs" / "result"
+        if not src_dir.is_dir():
+            return []
+        dst_dir = self.pp.fix_logs_path(self.module, self.engine or _engine_of(self.module))
+        ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        saved: list[Path] = []
+        for src in sorted(src_dir.rglob("*.log")):
+            name = "_".join(src.relative_to(src_dir).parts)
+            dst = dst_dir / (f"{self.runid}_{self.chunk_id}_{self.local_id}"
+                             f"_{ts}_{name}")
+            try:
+                dst_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+                saved.append(dst)
+            except OSError as exc:
+                handle_error(exc, f"cannot save log {src.name}")
+        return saved
+
+    def remove(self) -> list[Path]:
+        """Единственный маршрут демонтажа: логи, потом unmount."""
+        wt, saved = self.path, []
+        if wt.exists():
+            saved = self.harvest()
+            for p in saved:
+                print(f"  LOG      {rel_display(p)}", file=sys.stderr)
+            git("worktree", "remove", "--force", str(wt), check=False)
+            if wt.exists():
+                shutil.rmtree(wt, ignore_errors=True)
+            git("worktree", "prune", check=False)
+        parent = wt.parent
+        if parent.is_dir() and parent.parent == self.pp.mergearea_path:
+            try:
+                next(parent.iterdir())
+            except StopIteration:
+                parent.rmdir()
+        return saved
+
+    def quarantine(self, sha: str) -> Path:
+        br, wt = self._ok("fix"), self.path
+        for p in self.harvest():
+            print(f"  LOG      {rel_display(p)}", file=sys.stderr)
+        git_in(wt, "checkout", "--detach", check=False)
+        git("branch", "-D", br, check=False)
+        dst, i = wt.with_name(wt.name + "-failed"), 1
+        while dst.exists():
+            dst = wt.with_name(f"{wt.name}-failed.{i}")
+            i += 1
+        r = git("worktree", "move", "--force", str(wt), str(dst), check=False)
+        if r.returncode != 0:
+            print(f"  warn: worktree move failed ({r.stderr.strip()}); removing",
+                  file=sys.stderr)
+            self.remove()
+            return wt
+        _write_ident(dst, self)          # идентичность переезжает вместе с каталогом
+        print(f"  KEPT     {rel_display(dst)} @ {sha or '?'}", file=sys.stderr)
+        return dst
+
+    def discard(self, *, force: bool = False) -> bool:
+        br = self._ok("fix")
+        self.remove()                    # git не удалит ветку под ворктри
+        return delete_branch(br, force=force)
+
+
+    def verifier(self, targets: list[str], *, log_dir: Path | None = None):
+        sub, module = work_prefix(), self.module
+        def verify(wt: Path) -> None:
+            for tpl in targets:
+                target = verify_target(tpl, module)
+                print(f"  VERIFY   make {target}  [{wt.name}]", file=sys.stderr)
+            
+            cmd = ["make", target]
+            if target.startswith("test-docker"):
+                cmd.append(f"DOCKER_BUILD_DIR={wt / '.docker-build'}")
+            r = subprocess.run(cmd, check=False, cwd=wt / sub,
+                               text=True, capture_output=True)
+            out = (r.stdout or "") + (r.stderr or "")
+            if log_dir is not None:
+                try:
+                    log_dir.mkdir(parents=True, exist_ok=True)
+                    (log_dir / f"{wt.name}__{target}.log").write_text(
+                        out, encoding="utf-8")
+                except OSError:
+                    pass
+            if r.returncode != 0:
+                tail = "\n".join(out.splitlines()[-25:])
+                raise RuntimeError(f"{target} failed:\n{tail}")
+            ok = [ln for ln in out.splitlines()
+                  if ln.strip() and not ln.startswith("make[")]
+            if ok:
+                print(f"  VERIFY   ok {target}: {ok[-1]}", file=sys.stderr)
+        return verify
+
+    def commit(self, edits: list[tuple[Path, str, str]], msg: str,
+               *, verify=None) -> tuple[str, Path]:
+        br = self._ok("fix")
+        wt = self.mount()
+        ok, prefix, sha = False, work_prefix(), ""
+        try:
+            targets: list[Path] = []
+            for path, old, new in edits:
+                rel = path.relative_to(self.pp.repo_path)
+                target = wt / prefix / rel
+                targets.append(target)
+                if not target.is_file():
+                    raise RuntimeError(f"file missing in worktree: {prefix / rel}")
+                if not _apply_edit(target, old, new):
+                    raise RuntimeError(f"apply_edit failed on {prefix / rel}")
+            r = git_in(wt, "add", "--", *[str(t) for t in targets], check=False)
+            if r.returncode != 0:
+                raise RuntimeError(f"git add failed: {r.stderr.strip()}")
+            r = git_in(wt, "commit", "-F", "-", input=msg, check=False)
+            if r.returncode != 0:
+                raise RuntimeError(f"git commit failed: {r.stderr.strip()}")
+            sha = git_in(wt, "rev-parse", "--short", "HEAD").stdout.strip()
+            if not sha:
+                raise RuntimeError("commit made but cannot resolve sha")
+            if verify is not None:
+                try:
+                    verify(wt)
+                except RuntimeError as exc:
+                    raise RuntimeError(f"commit {sha} on {br}: {exc}") from None
+            ok = True
+            return sha, wt
+        finally:
+            if not ok:
+                if _keep_failed():
+                    self.quarantine(sha)
+                else:
+                    self.remove()
+                    git("branch", "-D", br, check=False)
+
+    def remove_baseline(self) -> None:
+        """Дочерние fix-ворктри (по манифесту), контейнер, ветка."""
+        self._ok("baseline")
+        container = self.path
+        if container.is_dir():
+            for child in sorted(container.iterdir()):
+                if child.is_dir():
+                    remove_worktree_at(child)
+            shutil.rmtree(container, ignore_errors=True)
+            git("worktree", "prune", check=False)
+        git("branch", "-D", self.ref, check=False)
+
+
 def _write_ident(wt: Path, tid: FixTreeId) -> None:
+    data = {k: getattr(tid, k) for k in _IDENT_FIELDS}
+    data["project"] = tid.project
     try:
-        (wt / _IDENT).write_text(json.dumps(asdict(tid)), encoding="utf-8")
-    except OSError:
-        pass
+        (wt / _IDENT).write_text(json.dumps(data), encoding="utf-8")
+    except OSError as exc:
+        handle_error(exc, f"cannot write {_IDENT}")
+
 
 def _read_ident(wt: Path) -> FixTreeId | None:
     p = wt / _IDENT
     if not p.is_file():
         return None
     try:
-        return FixTreeId(**json.loads(p.read_text(encoding="utf-8")))
-    except (OSError, json.JSONDecodeError, TypeError, KeyError):
+        d = json.loads(p.read_text(encoding="utf-8"))
+        pp = ProjectPaths.by_name(d.pop("project"))
+        return FixTreeId(pp=pp, has_git=_is_git_repo(pp.repo_path), **d)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
         return None
 
 
@@ -120,55 +334,10 @@ def _keep_failed() -> bool:
         return False
 
 
-def quarantine_fix_worktree(tid: FixTreeId, 
-                            wt: Path,
-                            branch: str, 
-                            sha: str) -> Path:
-    """Keep a failed fix worktree for inspection: harvest logs, detach
-    HEAD (failed commit stays reachable inside the quarantine), move
-    the dir aside so retries recreate the original path and reuse the
-    branch. Drop later: git worktree remove --force <path>."""
-
-    for p in harvest_fix_logs(tid, wt):
-        print(f"  LOG      {rel_display(p)}", file=sys.stderr)
-    git_in(wt, "checkout", "--detach", check=False)
-    git("branch", "-D", branch, check=False)   # label free for retry
-    if branch_exists(branch):
-        print(f"  warn: branch {branch} still holds the failed commit; "
-              f"delete manually: git branch -D {branch}", file=sys.stderr)
-        
-    dst = wt.with_name(wt.name + "-failed")
-    i = 1
-    while dst.exists():
-        dst = wt.with_name(f"{wt.name}-failed.{i}")
-        i += 1
-    r = git("worktree", "move", "--force", str(wt), str(dst), check=False)
-    if r.returncode != 0:
-        print(f"  warn: worktree move failed ({r.stderr.strip()}); "
-              f"removing instead", file=sys.stderr)
-        remove_fix_worktree(wt)
-        git("branch", "-D", branch, check=False)
-        return wt
-    print(f"  KEPT     {rel_display(dst)} @ {sha or '?'} — "
-          f"inspect: git show {sha or '?'}; "
-          f"drop: git worktree remove --force \"{dst}\"",
-          file=sys.stderr)
-    return dst
-
 def _area() -> Path:
     """mergearea ТЕКУЩЕГО проекта. instance property, не ClassVar."""
     return ProjectPaths.current().mergearea_path
 
-def baseline_branch_name(module: str, runid: int) -> str:
-    """MODULE_ROOT не может быть компонентом git-ref: git запрещает
-    компонент, начинающийся с '.'. Одиночный модуль = ОТСУТСТВИЕ
-    сегмента, а не подстановка: '-c9' с ведущим дефисом git съест
-    как флаг."""
-    seg = "" if module == MODULE_ROOT else f"{module}-"
-    return f"ai-baseline/{seg}c{runid}"
-
-def mergearea_path(module: str, runid: int) -> Path:
-    return ProjectPaths.current().baseline_container(module, runid)
 
 def git_in(cwd: Path, *args: str, input: str | None = None,
            check: bool = True) -> subprocess.CompletedProcess:
@@ -202,155 +371,7 @@ def _engine_of(module: str) -> str:
         return db.project_engine(module)
     except Exception:  # noqa: BLE001
         return ""
-
-def harvest_fix_logs(
-    wt: Path, 
-    module: str, 
-    engine: str
-) -> list[Path]:
-    """
-    Copy build/test logs from worktree to persistent location.
     
-    Args:
-        wt: worktree path
-        module: module name (for destination path)
-        engine: engine type (for destination path)
-    """
-    pp = ProjectPaths.current()
-    dst_dir = pp.fix_logs_path(module, engine)
-    try:
-        dst_dir.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        handle_error(exc, f"  warn: ccreate dir {dst_dir.name}");
-        return []
-    saved: list[Path] = []
-    log_subdir = wt / "logs"
-    if log_subdir.is_dir():
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        for log in log_subdir.glob("*.log"):
-            dst = dst_dir / f"{ts}_{log.name}"
-            try:
-                shutil.copy2(log, dst)
-                saved.append(dst)
-            except OSError as exc:
-                handle_error(exc, f"  warn: cannot save log {log.name}: {exc}")
-                return []
-    return saved
-
-
-def fix_worktree_path(tid: FixTreeId) -> Path:
-    return ProjectPaths.current().fix_worktree_path(
-        tid.module, tid.runid, tid.chunk_id, tid.local_id)
-
-
-def ensure_baseline_branch(module: str, runid: int, sha: str,
-                           *, reset: bool = False) -> str:
-    """Pin baseline branch at `sha` without checking out a worktree."""
-    branch = baseline_branch_name(module, runid)
-    if reset or not branch_exists(branch):
-        r = git("branch", "-f", branch, sha, check=False)
-        if r.returncode != 0:
-            raise RuntimeError(f"cannot pin baseline: {r.stderr.strip()}")
-    return branch
-
-
-def ensure_fix_worktree(tid: FixTreeId, 
-                        branch_name: str,
-                        base_sha: str | None = None) -> Path:
-    """Mount an isolated worktree for a single fix branch."""
-
-    wt = fix_worktree_path(tid)
-    if (wt / ".git").exists():
-        return wt
-    wt.parent.mkdir(parents=True, exist_ok=True)
-    if wt.exists():
-        shutil.rmtree(wt, ignore_errors=True)
-    git("worktree", "prune", check=False)
-
-    if branch_exists(branch_name):
-        r = git("worktree", "add", str(wt), branch_name, check=False)
-    else:
-        if not base_sha:
-            raise RuntimeError(f"branch {branch_name} missing and no base_sha given")
-        r = git("worktree", "add", "-b", branch_name, str(wt), base_sha, check=False)
-    if r.returncode != 0:
-        raise RuntimeError(f"fix worktree add failed: {r.stderr.strip()}")
-    return wt
-
-
-def remove_fix_worktree(wt: Path, tid: FixTreeId | None = None) -> list[Path]:
-    """Harvest logs, then unmount and delete one fix worktree. Returns
-    saved log paths. THE single teardown route — merge, reject and clean
-    all get log preservation for free."""
-
-    tid = tid or _read_ident(wt)
-    saved: list[Path] = []
-    if wt.exists():
-        saved = harvest_fix_logs(tid, wt) if tid else []
-        for p in saved:
-            print(f"  LOG      {rel_display(p)}", file=sys.stderr)
-    git("worktree", "remove", "--force", str(wt), check=False)
-    if wt.exists():
-        shutil.rmtree(wt, ignore_errors=True)
-    git("worktree", "prune", check=False)
-    parent = wt.parent
-    if parent.is_dir() and parent.parent == _area():
-        try:
-            next(parent.iterdir())
-        except StopIteration:
-            parent.rmdir()
-    return saved
-
-
-def remove_baseline(module: str, runid: int) -> None:
-    """Remove all child fix worktrees, container dir, and baseline branch."""
-
-    container = mergearea_path(module, runid)
-    branch = baseline_branch_name(module, runid)
-    if container.is_dir():
-        for child in tuple(container.iterdir()):
-            if child.is_dir():
-                remove_fix_worktree(child)
-        shutil.rmtree(container, ignore_errors=True)
-        git("worktree", "prune", check=False)
-    git("branch", "-D", branch, check=False)
-
-
-def ensure_baseline(module: str, 
-                    runid: int, 
-                    sha: str,
-                    reset: bool = False) -> tuple[str, Path]:
-    """Pin the reviewed state: branch at `sha` + worktree. Idempotent and
-    self-healing: reuses the branch, re-adds a missing worktree.
-    Called by ai-check (sha=HEAD) and lazily by ai-fix for adopted reports
-    (sha=report.base_sha)."""
-
-    branch = baseline_branch_name(module, runid)
-    path = mergearea_path(module, runid)
-    wt_exists = (path / ".git").exists()
-
-    if wt_exists and reset:
-        r = git_in(path, "checkout", "-f", "-B", branch, sha, check=False)
-        if r.returncode != 0:
-            raise RuntimeError(f"cannot reset baseline worktree: {r.stderr.strip()}")
-        return branch, path
-
-    if reset or not branch_exists(branch):
-        r = git("branch", "-f", branch, sha, check=False)
-        if r.returncode != 0:
-            raise RuntimeError(f"cannot pin baseline: {r.stderr.strip()}")
-    if not (path / ".git").exists():
-        _area().mkdir(parents=True, exist_ok=True)
-        if path.exists():
-            shutil.rmtree(path, ignore_errors=True)
-        git("worktree", "prune", check=False)
-        r = git("worktree", "add", str(path), branch, check=False)
-        if r.returncode != 0:
-            raise RuntimeError(f"worktree add failed: {r.stderr.strip()}")
-    elif reset:
-        git_in(path, "checkout", "-f", branch, check=False)
-    return branch, path
-
 
 def dirty_files() -> set[str]:
     r = git("status", "--porcelain", check=False)
@@ -447,37 +468,6 @@ def git_clean_check() -> tuple[str, str]:
     return branch, sha
 
 
-def make_fix_branch_name(module: str, 
-                         fix_runid: int, 
-                         seq: int,
-                         chunk_id: int, 
-                         local_id: int,
-                         check_runid: int = 0,
-                         ticket_id: int | None = None) -> str:
-    """ai-checker-<proj>-c<check>-f<fix>-<seq>/<chunk>-<local>
-
-    - c<check>        = check-run (llmruns.runid, kind='check'),
-                        which report this fix belongs to
-    - f<fix>          = fix-run (llmruns.runid, kind='fix'),
-                        which ai-fix invocation created it
-    - <seq>           = per-fix-run sequence (1, 2, ...)
-    - <chunk>-<local> = the finding key
-
-    Filtering by check-run: `git branch --list 'ai-checker-<p>-c<N>-*'`.
-    Filtering by fix-run:   `git branch --list 'ai-checker-<p>-*-f<N>-*'`.
-
-    `check_runid=0` falls back to omitting the `c<N>` part
-    (legacy reports with no llmruns entry).
-    """
-    parts = [f"ai-checker-{module}"]
-    if ticket_id:
-        parts.append(f"t{ticket_id}")
-    if check_runid:
-        parts.append(f"c{check_runid}")
-    parts.append(f"f{fix_runid}-{seq}/{chunk_id}-{local_id}")
-    return "-".join(parts)
-
-
 # ── apply + commit ───────────────────────────────────────────────────
 def _apply_edit(path: Path, old: str, new: str) -> bool:
     """Replace ALL occurrences of old with new (uniform-fix support).
@@ -493,67 +483,6 @@ def _apply_edit(path: Path, old: str, new: str) -> bool:
         return True
     except OSError:
         return False
-
-def commit_one_fix(module: str, 
-                   runid: int, 
-                   chunk_id: int, 
-                   local_id: int,
-                   base_sha: str, 
-                   branch_name: str,
-                   edits: list[tuple[Path, str, str]], 
-                   msg: str,
-                   *, 
-                   verify=None) -> tuple[str, Path]:
-    """Create an isolated worktree at `base_sha`, commit edits, then run
-    `verify(wt)` INSIDE that worktree. A patch that fails verification
-    never survives: the finally-block removes the worktree and deletes
-    the branch, so only green fix branches exist."""
-
-    wt = ensure_fix_worktree(module, 
-                             runid, 
-                             chunk_id, 
-                             local_id,
-                             branch_name, 
-                             base_sha=base_sha)
-    ok = False
-    prefix = work_prefix()
-    sha = ""
-    try:
-        targets: list[Path] = []
-        for path, old, new in edits:
-            rel = str(str(path.relative_to(ProjectPaths.current().repo_path)))
-            target = wt / prefix / rel
-            targets.append(target)
-            if not target.is_file():
-                raise RuntimeError(f"file missing in worktree: {prefix / rel}")
-            if not _apply_edit(target, old, new):
-                raise RuntimeError(
-                    f"apply_edit failed on {prefix / rel} "
-                    f"(snippet not found at {base_sha[:7]})")
-        r = git_in(wt, "add", "--", *[str(t) for t in targets], check=False)
-        if r.returncode != 0:
-            raise RuntimeError(f"git add failed: {r.stderr.strip()}")
-        r = git_in(wt, "commit", "-F", "-", input=msg, check=False)
-        if r.returncode != 0:
-            raise RuntimeError(f"git commit failed: {r.stderr.strip()}")
-        sha = git_in(wt, "rev-parse", "--short", "HEAD").stdout.strip()
-        if not sha:
-            raise RuntimeError("commit made but cannot resolve sha")
-        if verify is not None:
-            try:
-                verify(wt)          # Raises -> ok stays False -> rollback
-            except RuntimeError as exc:
-                raise RuntimeError(
-                    f"commit {sha} on {branch_name}: {exc}") from None
-        ok = True
-        return sha, wt
-    finally:
-        if not ok:
-            if _keep_failed():
-                quarantine_fix_worktree(wt, branch_name, sha)
-            else:
-                remove_fix_worktree(wt)
-                git("branch", "-D", branch_name, check=False)
 
 
 def branch_exists(name: str) -> bool:
@@ -600,7 +529,7 @@ def merge_fix(branch: str,
     if not branch_exists(branch):
         raise RuntimeError(f"no such branch: {branch}")
     if is_merged(branch):
-        remove_fix_worktree(wt)
+        remove_worktree_at(wt)
         if delete:
             git("branch", "-d", branch, check=False)
         return git("rev-parse", "--short", "HEAD").stdout.strip(), False
@@ -622,11 +551,58 @@ def merge_fix(branch: str,
         raise RuntimeError(f"merge conflict: {(r.stderr or r.stdout).strip()}")
 
     sha = git("rev-parse", "--short", "HEAD").stdout.strip()
-    remove_fix_worktree(wt)
+    remove_worktree_at(wt)
     if delete:
         git("branch", "-d", branch, check=False)
 
     return sha, True
+
+
+def project_refs(pp: ProjectPaths) -> list[str]:
+    r = git("for-each-ref", "--format=%(refname:short)",
+            f"refs/heads/{GIT_NAMESPACE}/", check=False)
+    if r.returncode != 0:
+        return []
+    pref = f"{GIT_NAMESPACE}/{pp.name}-"
+    return [b.strip() for b in r.stdout.splitlines()
+            if b.strip().startswith(pref)]
+
+
+def remove_worktree_at(wt: Path) -> list[Path]:
+    """Осиротевший каталог: идентичность из манифеста, не из имени."""
+    tid = _read_ident(wt)
+    if tid is None:
+        print(f"  warn: {wt.name}: no {_IDENT} — logs not attributable",
+              file=sys.stderr)
+        git("worktree", "remove", "--force", str(wt), check=False)
+        if wt.exists():
+            shutil.rmtree(wt, ignore_errors=True)
+        git("worktree", "prune", check=False)
+        return []
+    return tid.remove()
+
+
+def clean_project(pp: ProjectPaths, *, dry_run: bool = False) -> dict:
+    stats = {"logs": 0, "worktrees": 0, "branches": 0}
+    by_branch, _ = worktree_map()
+    for br in project_refs(pp):
+        wt = by_branch.get(br)
+        if dry_run:
+            print(f"  WOULD    {br}" + (f"  @ {wt}" if wt else ""))
+            continue
+        if wt is not None:
+            stats["logs"] += len(remove_worktree_at(wt))
+            stats["worktrees"] += 1
+        if delete_branch(br, force=True):
+            stats["branches"] += 1
+    area = pp.mergearea_path
+    if not dry_run and area.is_dir():
+        for p in sorted(area.iterdir()):
+            if p.is_dir():
+                remove_worktree_at(p)
+        git("worktree", "prune", check=False)
+    return stats
+
 
 def branches_exist(names: list[str]) -> set[str]:
     """Return the subset of `names` that exist as local branches.
@@ -664,105 +640,6 @@ def merged_branches(prefix: str = "ai-checker-") -> list[str]:
             merged.append(b)
     return merged
 
-def make_verifier(module: str, 
-                  targets: list[str],
-                  *, 
-                  log_dir: Path | None = None):
-    """Return verify(wt) running `make <target>` inside the worktree."""
-
-    sub = work_prefix()
-
-    def verify(wt: Path) -> None:
-        for tpl in targets:
-            target = verify_target(tpl, module)
-            print(f"  VERIFY   make {target}  [{wt.name}]", file=sys.stderr)
-            
-            cmd = ["make", target]
-            if target.startswith("test-docker"):
-                cmd.append(f"DOCKER_BUILD_DIR={wt / '.docker-build'}")
-            r = subprocess.run(cmd, check=False, cwd=wt / sub,
-                               text=True, capture_output=True)
-            out = (r.stdout or "") + (r.stderr or "")
-            if log_dir is not None:
-                try:
-                    log_dir.mkdir(parents=True, exist_ok=True)
-                    (log_dir / f"{wt.name}__{target}.log").write_text(
-                        out, encoding="utf-8")
-                except OSError:
-                    pass
-            if r.returncode != 0:
-                tail = "\n".join(out.splitlines()[-25:])
-                raise RuntimeError(f"{target} failed:\n{tail}")
-            ok = [ln for ln in out.splitlines()
-                  if ln.strip() and not ln.startswith("make[")]
-            if ok:
-                print(f"  VERIFY   ok {target}: {ok[-1]}", file=sys.stderr)
-    return verify
-
-
-def discard_fix(module: str, 
-                runid: int, 
-                chunk_id: int, 
-                local_id: int,
-                branch: str, 
-                *, 
-                force: bool = False) -> bool:
-    """Unmount the fix worktree FIRST — git refuses branch deletion
-    while any worktree holds the branch — then delete the branch.
-    Logs are harvested by remove_fix_worktree on the way out."""
-
-    wt = fix_worktree_path(module, runid, chunk_id, local_id)
-    remove_fix_worktree(wt)
-    return delete_branch(branch, force=force)
-
-
-_BASE_PREFIX = "ai-baseline/"
-
-def _baseline_re(module: str) -> re.Pattern:
-    """Членство + runid в ОДНОМ месте. Якорь обязателен: 'c\\d+$' не
-    должен ловить 'checker-c9', когда module == MODULE_ROOT."""
-    if module == MODULE_ROOT:
-        return re.compile(r"^ai-baseline/c(?P<rid>\d+)$")
-    return re.compile(rf"^ai-baseline/{re.escape(module)}-c(?P<rid>\d+)$")
-
-
-def _area_dir_re(module: str) -> re.Pattern[str]:
-    # Проверьте по вашему коду создания worktree: если для '.' папка называется
-    # просто '<runid>' (без префикса '.-'), используйте r"^(\d+)$"
-    if module == MODULE_ROOT:
-        return re.compile(r"^(\d+)$")
-    return re.compile(rf"^{re.escape(module)}-(\d+)$")
-
-
-def cleanup_project_baselines(module: str, 
-                              keep_runid: int) -> None:
-    # glob расширен до всего семейства: per-module glob '…/.-c*' под
-    # новым именем не находит ничего. Членство решает Python.
-    pat = _baseline_re(module)
-    r = git("for-each-ref", "--format=%(refname:short)",
-            "refs/heads/ai-baseline/*", check=False)
-    if r.returncode == 0:
-        for br in r.stdout.splitlines():
-            m = pat.match(br.strip())
-            if not m:
-                continue
-            rid = int(m.group(1))
-            if rid != keep_runid:
-                remove_baseline(module, rid)
-
-    # На случай осиротевших папок в mergearea/<project>-<N> без ветки
-    if _area().is_dir():
-        dir_pat = _area_dir_re(module)
-        for p in _area().iterdir():
-            if not p.is_dir():
-                continue
-            m = dir_pat.match(p.name)
-            if m and int(m.group(1)) != keep_runid:
-                git("worktree", "remove", "--force", str(p), check=False)
-                if p.exists():
-                    shutil.rmtree(p, ignore_errors=True)
-        git("worktree", "prune", check=False)
-
 
 def worktree_map() -> tuple[dict[str, Path], list[Path]]:
     """(branch -> путь, detached-пути). Единственный авторитет о том,
@@ -782,81 +659,6 @@ def worktree_map() -> tuple[dict[str, Path], list[Path]]:
             by_branch[ln[len("branch refs/heads/"):]] = cur
             detached.pop()
     return by_branch, detached
-
-
-def module_worktree_dirs(module: str) -> list[Path]:
-    """Контейнеры модуля — из git. Контейнер = сам baseline-worktree,
-    либо родитель fix-worktree (baseline-ветка могла быть удалена
-    раньше, а фиксы ещё смонтированы)."""
-
-    area = _area().resolve()
-    rx, fixp = _baseline_re(module), f"ai-checker-{module}-"
-    out: set[Path] = set()
-    for br, wt in worktree_map()[0].items():
-        if not (rx.match(br) or br.startswith(fixp)):
-            continue
-        out.add(wt if wt.parent.resolve() == area else wt.parent)
-    return sorted(p for p in out if p.parent.resolve() == area)
-
-
-def project_branches(module: str) -> tuple[list[str], list[str]]:
-    """(fix branches, baseline branches) of one module."""
-
-    r = git("for-each-ref", "--format=%(refname:short)",
-            "refs/heads/", check=False)
-    if r.returncode != 0:
-        return [], []
-    names = [b.strip() for b in r.stdout.splitlines() if b.strip()]
-    rx = _baseline_re(module)
-    return ([b for b in names if b.startswith(f"ai-checker-{module}-")],
-            [b for b in names if rx.match(b)])
-
-
-def clean_module(module: str, 
-                  *, 
-                  dry_run: bool = False) -> dict:
-    """Nuke EVERY git artifact of one module. Logs are harvested first;
-    reports/ and the DB are NOT touched. Branches go with -D: 'clean'
-    means clean, an unmerged fix is exactly what is being thrown away."""
-    stats = {"logs": 0, "worktrees": 0, "branches": 0, "dirs": 0}
-    fix_br, base_br = project_branches(module)
-    containers = module_worktree_dirs(module)
-    print(f"[ai-clean] {module}: {len(containers)} mergearea dir(s), "
-          f"{len(fix_br)} fix branch(es), {len(base_br)} baseline branch(es)")
-
-    # Children FIRST: a fix worktree lives inside the container, and the
-    # parent must not be torn down while a child is still mounted.
-    for container in containers:
-        for child in sorted(container.iterdir()):
-            if not child.is_dir():
-                continue
-            if dry_run:
-                print(f"  WOULD    harvest + remove {child.name}")
-            else:
-                stats["logs"] += len(remove_fix_worktree(child))
-            stats["worktrees"] += 1
-        if dry_run:
-            print(f"  WOULD    remove {container.name}/")
-        else:
-            # Legacy: the container itself may be a baseline worktree.
-            git("worktree", "remove", "--force", str(container), check=False)
-            if container.exists():
-                shutil.rmtree(container, ignore_errors=True)
-        stats["dirs"] += 1
-
-    if not dry_run:
-        git("worktree", "prune", check=False)
-
-    for b in fix_br + base_br:
-        if dry_run:
-            print(f"  WOULD    git branch -D {b}")
-            stats["branches"] += 1
-        elif delete_branch(b, force=True):
-            print(f"  deleted  {b}")
-            stats["branches"] += 1
-        else:
-            print(f"  FAILED   {b}", file=sys.stderr)
-    return stats
 
 
 def _warn_orphan_issues(module: str) -> None:
@@ -916,40 +718,43 @@ def run_branch_cleanup(args) -> int:
 def run_clean(args) -> int:
     """Nuke mergearea dirs + ALL branches (fix and baseline) per project.
     Logs are harvested first; reports/ and the DB are untouched."""
-    from common import acquire_lock, discover_projects, release_lock
-    projects = ([args.project] if args.project
-                else [p.name for p in discover_projects()])
-    rc = 0
+
+    from common import acquire_lock, release_lock
+    pps = ([ProjectPaths.by_name(args.project)] if args.project
+           else ProjectPaths.all())
     lock = acquire_lock()
     try:
-        for name in projects:
-            st = clean_module(name, dry_run=args.dry_run)
-            print(f"[ai-clean] {name}: {st['logs']} log(s) saved, "
+        for pp in pps:
+            st = clean_project(pp, dry_run=args.dry_run)
+            print(f"[ai-clean] {pp.name}: {st['logs']} log(s) saved, "
                   f"{st['worktrees']} worktree(s), "
-                  f"{st['branches']} branch(es), {st['dirs']} dir(s)")
+                  f"{st['branches']} branch(es)")
             if not args.dry_run:
-                _warn_orphan_issues(name)
+                _warn_orphan_issues(pp.name)
     finally:
         release_lock(lock)
-    return rc
+    return 0
 
 
 def run_clean_baselines(args) -> int:
     """Remove baselines whose issues no actor can act on anymore.
     Eligibility comes from transition_status via db.open_baselines()."""
+
     import db
-    from common import acquire_lock, release_lock
     live = {(b["module"], b["run_id"]) for b in db.open_baselines()}
     lock = acquire_lock()
+    pp = ProjectPaths.current()
+
     try:
         removed = 0
         for b in db.all_baselines():
             if (b["module"], b["run_id"]) in live:
                 continue
+            tid = FixTreeId(pp, b["module"], b["run_id"])
             if args.dry_run:
                 print(f"  WOULD    {b['baseline_branch']} + mergearea dir")
             else:
-                remove_baseline(b["module"], b["run_id"])
+                tid.remove_baseline()
                 print(f"  removed  {b['baseline_branch']}")
             removed += 1
         print(f"[ai-clean-baselines] {removed} baseline(s)"

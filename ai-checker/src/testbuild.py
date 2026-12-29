@@ -176,49 +176,31 @@ def _is_verify_failure(msg: str, module: str,
     return any(f"{verify_target(t, module)} failed" in first for t in targets)
 
 
-def commit_with_retries(*, 
-                        module: str, 
-                        finding: dict, 
-                        args, 
-                        ctx: dict,
-                        chunk_id: int, 
-                        local_id: int, 
-                        branch: str,
-                        edits: list[tuple[Path, dict]],
-                        subject: str, 
-                        reason: str, 
-                        explanation: str,
-                        verify) -> dict:
+def commit_with_retries(*, fix, finding, args, ctx,
+                        edits, subject, reason, explanation, verify) -> dict:
     """Commit; on verify failure re-ask the model and retry from the
     pristine baseline, up to llm.retry_rebuild_count extra attempts.
     Returns final bookkeeping; raises RuntimeError on any failure."""
-
     repo = ProjectPaths.current().repo_path
+    # идентичность — из узла, не из зоопарка параметров
+    module   = fix.module
+    chunk_id = fix.chunk_id
+    local_id = fix.local_id
+    branch   = fix.ref
 
     retries = int(db.get_param("llm", "retry_rebuild_count", 2))
     targets = ctx.get("verify_targets") or []
     files = [str(p.relative_to(repo)) for p, _ in edits]
     commit_msg = build_commit_msg(
-        finding, 
-        ", ".join(files), 
-        reason, explanation,
-        commit_subject=subject, 
-        module=module,
-        branch=branch)
+        finding, ", ".join(files), reason, explanation,
+        commit_subject=subject, module=module, branch=branch)
 
     for attempt in range(retries + 1):
-        triples = [(p, e["old_snippet"], e["new_snippet"])
-                   for p, e in edits]
+        triples = [(p, e["old_snippet"], e["new_snippet"]) for p, e in edits]
         try:
-            sha, _ = commit_one_fix(module, 
-                                    ctx["check_runid"],
-                                    chunk_id, 
-                                    local_id, 
-                                    ctx["base_sha"],
-                                    branch, 
-                                    triples, 
-                                    commit_msg,
-                                    verify=verify)
+            sha, _ = commit_one_fix(module, ctx["check_runid"],
+                                    chunk_id, local_id, ctx["base_sha"],
+                                    branch, triples, commit_msg, verify=verify)
         except RuntimeError as exc:
             msg = str(exc)
             if (attempt >= retries
@@ -229,29 +211,18 @@ def commit_with_retries(*,
                 raise
             print(f"  retry {attempt + 1}/{retries}: tests failed, "
                   f"re-asking model", file=sys.stderr)
-            fixed, subj, err = _retry_edits(finding, 
-                                            module, 
-                                            edits, 
-                                            msg,
-                                            args, 
-                                            model, 
-                                            ctx)
+            fixed, subj, err = _retry_edits(finding, module, edits, msg,
+                                            args, model, ctx)
             if err:
                 raise RuntimeError(f"{msg}\nretry {attempt + 1}: {err}")
             edits = fixed
             subject = subj or subject
-            explanation = "; ".join(
-                e.get("explanation", "") for _, e in edits
-                if e.get("explanation"))
+            explanation = "; ".join(e.get("explanation", "") for _, e in edits
+                                    if e.get("explanation"))
             files = [str(p.relative_to(repo)) for p, _ in edits]
             commit_msg = build_commit_msg(
-                finding, 
-                ", ".join(files), 
-                reason, 
-                explanation,
-                commit_subject=subject, 
-                module=module,
-                branch=branch)
+                finding, ", ".join(files), reason, explanation,
+                commit_subject=subject, module=module, branch=branch)
             print(f"  retry {attempt + 1}/{retries}: corrected patch "
                   f"({len(edits)} edit(s): {', '.join(files)})",
                   file=sys.stderr)

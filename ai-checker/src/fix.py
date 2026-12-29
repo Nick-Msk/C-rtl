@@ -49,12 +49,10 @@ from common import (
 from db import transition_state_machine
 from db.bootstrap import load_db
 from gitutil import (
+    FixTreeId,
     blob_text,
     commit_patch,
-    ensure_baseline_branch,
     head_sha,
-    make_fix_branch_name,
-    make_verifier,
     remote_web_url,
 )
 from paths import MODULE_ROOT, ProjectPaths
@@ -1015,36 +1013,26 @@ def _apply_or_report(outcome: dict,
         handle_error(exc, f"  warn: ticket id lookup failed: {exc}")
 
     ctx["seq"] += 1
-    try:
-        chunk_id, local_id = db.issue_key(finding)
-    except (ValueError, TypeError):
-        chunk_id, local_id = 0, 0
-    branch = make_fix_branch_name(
-                        module, ctx["fix_runid"], ctx["seq"],
-                        chunk_id, local_id,
-                        check_runid=ctx.get("check_runid", 0),
-                        ticket_id=ticket_id)
+    chunk_id, local_id = db.issue_key(finding)      # без fallback на 0,0
+
+    fix = ctx["baseline"].child(chunk_id, local_id,
+                                fix_runid=ctx["fix_runid"],
+                                seq=ctx["seq"],
+                                ticket_id=ticket_id)
+    branch = fix.ref
 
     verify = None
-
     if ctx.get("verify_on_commit") and ctx.get("verify_targets"):
         ctx["log_dir"].mkdir(parents=True, exist_ok=True)
-        verify = make_verifier(module, 
-                               ctx["verify_targets"],
-                               log_dir=ctx["log_dir"])
-        
+        verify = fix.verifier(ctx["verify_targets"], log_dir=ctx["log_dir"])
+
     try:
         res = commit_with_retries(
-            module=module, 
-            finding=finding, 
-            args=args, 
-            ctx=ctx,
-            chunk_id=chunk_id, 
-            local_id=local_id, 
-            branch=branch,
+            fix=fix, finding=finding, args=args, ctx=ctx,
             edits=outcome["edits"],
             subject=outcome.get("commit_subject", ""),
             reason=reason, explanation=explanation, verify=verify)
+                
     except RuntimeError as exc:
         msg = str(exc)
         print(f"  SKIP: {msg}")
@@ -1053,8 +1041,11 @@ def _apply_or_report(outcome: dict,
         detail = _verify_error_excerpt(msg)
         if detail:
             reason += "\n" + detail
-        _db_set(report_path, finding, db.conf.STATUS_FAILED,
-                actor= transition_state_machine.ACT_COMMIT, reason=reason)
+        _db_set(report_path, 
+                finding, 
+                db.conf.STATUS_FAILED,
+                actor= transition_state_machine.ACT_COMMIT, 
+                reason=reason)
         return
 
     sha = res["sha"]
@@ -1486,11 +1477,10 @@ def _process_project(label: str,
         base_sha = info.get("base_sha") or head_sha()
 
     rid = info.get("run_id") or ctx["check_runid"]
-    baseline = ensure_baseline_branch(module, 
-                                      rid, 
-                                      base_sha, 
-                                      reset=refresh)
-    
+    base = FixTreeId(pp, module, rid)      # или FixTreeId(pp, module, rid)
+    baseline = base.pin(base_sha, reset=refresh)
+    ctx["baseline"] = base
+
     ctx["base_sha"], ctx["base_branch"], ctx["check_runid"] = base_sha, baseline, rid
 
     oc, ol = wc_files(gather_files(module))
