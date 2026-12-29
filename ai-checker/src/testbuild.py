@@ -15,30 +15,9 @@ from pathlib import Path
 import db
 import llm
 from common import module_root
-from gitutil import blob_text, commit_one_fix
-from paths import ProjectPaths
+from gitutil import blob_text, commit_one_fix, verify_target
+from paths import MODULE_ROOT, ProjectPaths
 from report import add_chunk_usage, measure
-
-RETRY_SYSTEM = """
-You proposed a patch for a C/C++ finding; applying it to the pristine
-baseline broke `make test`. You receive: the finding, your previous
-patch, the compiler/test output, and the BASELINE content of every
-file you edited. Each retry starts again from the pristine baseline:
-your previous patch is NOT present in these files.
-Produce a COMPLETE replacement patch against the baseline text shown.
-old_snippet: EXACT verbatim lines from the baseline content below,
-including all tabs/spaces. new_snippet must differ.
-Fix the compile/test errors (missing return, undeclared symbol, wrong
-arity, test asserting the old API) while still addressing the finding.
-If a test asserts the old buggy behaviour the finding corrects, update
-that test too; never delete assertions just to silence errors.
-Output one JSON object, no prose, no fences:
-{"commit_subject": "English imperative <= 60 chars",
- "edits": [{"file": "...", "old_snippet": "...", "new_snippet": "...",
-            "explanation": "one line"}]}
-If unrecoverable from what you see: {"class": "needs_review",
- "reason": "..."} instead.
-"""
 
 
 def build_commit_msg(finding: dict, 
@@ -49,14 +28,20 @@ def build_commit_msg(finding: dict,
                      module: str = "",
                      branch: str = "") -> str:
     """fix(ngutils/<proj>): <english subject> (<branch>)."""
+
+    pp = ProjectPaths.current()
+    limit = int(db.get_param("fix", "subject_max_chars", 60))
+    
     subject = (commit_subject or explanation).splitlines()[0].strip()
     subject = subject.rstrip(" .,;:!?()[]")
-    if len(subject) > 60:
-        subject = subject[:57].rstrip(" .,;:!?()[]") + "..."
+    if len(subject) > limit:
+        subject = subject[:limit - 3].rstrip(" .,;:!?()[]") + "..."
     if not subject:
         subject = "auto-fix"
-    scope = f"ngutils/{module}" if module else "ngutils"
+
+    scope = pp.name if module == MODULE_ROOT else f"{pp.name}/{module}"
     header = f"fix({scope}): {subject}"
+    
     if branch:
         header += f" ({branch})"
     body = (f"Section: {finding['section']}\n"
@@ -103,24 +88,35 @@ def _retry_edits(finding: dict,
     EVERY return below is a 3-tuple — this is the only 3-valued
     function in the pipeline."""
 
+    from promptbuilder import builder
     pp = ProjectPaths.current()
     repo = pp.repo_path
+    pb, lang, subs = builder(), ctx["lang"], ctx["prompt_subs"]
 
-    parts = [f"# Finding\n{finding['text']}",
-             "# Your previous patch (broke tests)"]
-    parts += [f"--- {p.relative_to(repo)}\nOLD:\n{e['old_snippet']}\n"
-              f"NEW:\n{e['new_snippet']}" for p, e in prev]
-    parts.append("# Compiler/test output\n"
-                 + "\n".join(test_out.splitlines()[:80]))
-    parts.append("# Baseline content (pristine; the retry applies here)")
+    system = pb.build_retry(lang=lang, data={
+        "SUBJECT_MAX":    subs["SUBJECT_MAX"],
+        "CODE_LANGUAGE":  subs["CODE_LANGUAGE"],
+        "VERIFY_TARGETS": ", ".join(verify_target(t, module)
+                                    for t in ctx.get("verify_targets") or []),
+    }, strict=ctx["prompt_strict"])
+
+    blobs: list[tuple[str, str]] = []
     for p, _ in prev:
         blob = blob_text(ctx["base_sha"], p)
         if blob is None:
             return None, "", f"cannot read baseline {p.relative_to(repo)}"
-        parts.append(f"### {p.relative_to(repo)}\n```\n{blob}\n```")
-    user = "\n\n".join(parts)
+        blobs.append((str(p.relative_to(repo)), blob))
 
-    c, l = measure(RETRY_SYSTEM, user)
+    user = pb.retry_user(
+        finding=finding,
+        prev=[(str(p.relative_to(repo)), e["old_snippet"], e["new_snippet"])
+              for p, e in prev],
+        test_out=test_out, blobs=blobs, lang=lang,
+        output_lines=db.get_param("fix", "retry_output_lines", 80),
+        strict=ctx["prompt_strict"])
+
+    c, l = measure(system, user)
+
     ctx["usage"]["chars"] += c
     ctx["usage"]["lines"] += l
     try:
@@ -131,7 +127,7 @@ def _retry_edits(finding: dict,
     chunk_usage: dict = {}
     try:
         raw = llm.chat_once(args.base_url, model,
-                            [{"role": "system", "content": RETRY_SYSTEM},
+                            [{"role": "system", "content": system},
                              {"role": "user",   "content": user}],
                             temperature=ctx["fix_temp"],
                             usage_out=chunk_usage)
@@ -175,9 +171,9 @@ def _is_verify_failure(msg: str, module: str,
     errors are not (they need a refetch, not a rebuild).
     Substring, not prefix: commit_one_fix wraps verify errors as
     'commit <sha> on <branch>: <target> failed:'."""
+    
     first = msg.splitlines()[0] if msg else ""
-    return any(f"{t.format(module=module)} failed" in first
-               for t in targets)
+    return any(f"{verify_target(t, module)} failed" in first for t in targets)
 
 
 def commit_with_retries(*, 
