@@ -111,7 +111,33 @@ class PromptBuilder:
             "finding": finding["text"],
         }, lang=lang)
 
+    def build_retry(self, *, lang: str, data: dict,
+                    strict: bool | None = None) -> str:
+        return self.render("fix/build_retry", data, lang=lang, strict=strict)
 
+    def retry_user(self, *, finding: dict,
+                   prev: list[tuple[str, str, str]],
+                   test_out: str,
+                   blobs: list[tuple[str, str]],
+                   lang: str,
+                   output_lines: int = 80,
+                   strict: bool | None = None) -> str:
+        """prev: [(relpath, old, new)]; blobs: [(relpath, baseline_text)]."""
+        patches = "\n\n".join(
+            self.render("fix/retry_patch",
+                        {"relpath": r, "old": o, "new": n}, lang=lang)
+            for r, o, n in prev)
+        baseline = "\n\n".join(
+            self.render("fix/file_block", {"relpath": r, "text": t}, lang=lang)
+            for r, t in blobs)
+        return self.render("fix/retry_user", {
+            "finding": finding["text"],
+            "patches": patches,
+            "output": "\n".join(test_out.splitlines()[:output_lines]),
+            "blobs": baseline,
+        }, lang=lang, strict=strict)
+
+# TODO: rework to attach it to pp
 _builder: PromptBuilder | None = None
 
 
@@ -121,5 +147,6 @@ def builder() -> PromptBuilder:
         from paths import ProjectPaths
         _builder = PromptBuilder(ProjectPaths.global_prompt_path)
     return _builder
+
 
 
