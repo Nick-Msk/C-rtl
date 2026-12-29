@@ -602,12 +602,7 @@ def sync_statuses(module: str) -> int:
         return 0
     dry = mode == "dry" or be.force_dry()
 
-    # Load mapping
-    with db.connect() as con:
-        rows = con.execute(
-            "SELECT status, remote_status FROM tracker_mapping "
-            "WHERE backend = ?", (name,)).fetchall()
-    mapping = {r["status"]: r["remote_status"] for r in rows}
+    mapping = db.tracker_mapping_dict(name)
 
     # Load issues + remote links
     issues = db.list_issues(module=module, latest_only=True)

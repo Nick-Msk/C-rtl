@@ -2254,3 +2254,13 @@ def outside_includers(module: str) -> dict[str, int]:
         "JOIN projfiles s ON s.name = l.file "
         "WHERE t.module = ? AND s.module != ? AND s.del = 0 "
         "GROUP BY l.linkedfile", (module, module))}
+
+
+def tracker_mapping_dict(backend: str) -> dict[str, str]:
+    """{status: remote_status} для одного бекенда."""
+    # TODO: rework that to 1 uniform connection
+    with connect() as con:
+        rows = con.execute(
+            "SELECT status, remote_status FROM tracker_mapping "
+            "WHERE backend = ?", (backend,)).fetchall()
+    return {r["status"]: r["remote_status"] for r in rows}
