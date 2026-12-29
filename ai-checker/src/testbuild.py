@@ -14,7 +14,7 @@ from pathlib import Path
 
 import db
 import llm
-from common import ROOT
+from common import ROOT, module_root
 from gitutil import blob_text, commit_one_fix
 from paths import ProjectPaths
 from report import add_chunk_usage, measure
@@ -156,10 +156,9 @@ def _retry_edits(finding: dict,
             return None, "", f"missing/identical snippet in {rel}"
         p = (ROOT / rel).resolve()
         try:
-            pp = ProjectPaths.current()
-            module_root = pp.module_root(module).resolve()
+            mr = module_root(module).resolve()
             #TODO: rework.  p.relative_to(project.resolve())
-            p.relative_to(module_root) 
+            p.relative_to(mr) 
         except ValueError:
             return None, "", f"outside module: {rel}"
         blob = blob_text(ctx["base_sha"], p)

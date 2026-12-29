@@ -527,6 +527,15 @@ def module_relpaths() -> dict[str, str]:
     return {m["name"]: m["relativepath"] for m in db.proj_modules()}
 
 
+def module_root(module: str) -> Path:
+    """Корень модуля по ИМЕНИ из projmodules. Относительный путь —
+    данные (projmodules.relativepath), не имя."""
+    rel = module_relpaths().get(module)
+    if rel is None:
+        raise RuntimeError(f"unknown module {module!r}; make ai-proj-refresh")
+    return ProjectPaths.current().module_root_rel(rel)
+
+
 def handle_error(exc: Exception, context: str, *, fatal: bool = False) -> None:
     """Централизованная обработка ошибок. fatal=True — всегда бросать
     (критичные операции типа commit). Иначе — по параметру raise_on_warning."""
@@ -556,7 +565,7 @@ def gather_files(module: str,
     # TESTING: инвентаря нет вовсе
     exts = {e for e, t in db.file_type_by_ext().items()
             if file_type is None or t == file_type}
-    root = pp.module_root(module)
+    root = module_root(module)
     return sorted(f for f in root.rglob("*")
                   if f.is_file() and f.suffix.lower() in exts)
 

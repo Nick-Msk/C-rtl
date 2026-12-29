@@ -368,10 +368,6 @@ class ProjectPaths:
             raise ValueError(f"report outside reports root: {p} "
                             f"(root={cls.global_reports_path})")
 
-    def module_root(self, module: str) -> Path:
-        r = self.repo_path
-        return r if module == MODULE_ROOT else r / module
-
     def module_root_rel(self, relpath: str) -> Path:
         r = self.repo_path
         return r if relpath == MODULE_ROOT else r / relpath

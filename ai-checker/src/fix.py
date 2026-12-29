@@ -40,6 +40,7 @@ from common import (
     gather_files,
     handle_error,
     iter_findings,
+    module_root,
     rel_display,
     release_lock,
     rotate_reports,
@@ -175,7 +176,7 @@ def validate_edits_propose(edits: list[dict],
     pairing, diff-size, duplicate-file are NOT checked here."""
 
     pp = ProjectPaths.current()
-    module_root = pp.module_root(module).resolve()
+    mr = module_root(module).resolve()
 
     if not edits:
         return None, "no edits"
@@ -188,7 +189,7 @@ def validate_edits_propose(edits: list[dict],
             return None, "missing file/old_snippet/new_snippet"
         p = (pp.repo_path / rel).resolve()
         try:
-            p.relative_to(module_root)
+            p.relative_to(mr)
         except ValueError:
             return None, f"outside module: {rel}"
         if not p.is_file():
@@ -216,7 +217,7 @@ def validate_edits(edits: list[dict],
 
     pp = ProjectPaths.current()
     
-    module_root = pp.module_root(module).resolve()
+    mr = module_root(module).resolve()
     max_files = db.get_param("fix", "rule_strict_maxfiles", 2)
 
     if not edits:
@@ -237,7 +238,7 @@ def validate_edits(edits: list[dict],
             return None, f"forbidden path: {rel}"
         p = (pp.repo_path / rel).resolve()
         try:
-            p.relative_to(module_root)
+            p.relative_to(mr)
         except ValueError:
             return None, f"outside module: {rel}"
         if not p.is_file():
@@ -511,7 +512,7 @@ def _resolve_cached_edits(edits: list[dict],
     """
 
     pp = ProjectPaths.current()
-    module_root = pp.module_root(module).resolve()
+    mr = module_root(module).resolve()
 
     parsed: list[tuple[Path, dict]] = []
     for e in edits:
@@ -520,7 +521,7 @@ def _resolve_cached_edits(edits: list[dict],
             return None, "missing file"
         p = (pp.repo_path / rel).resolve()
         try:
-            p.relative_to(module_root)
+            p.relative_to(mr)
         except ValueError:
             return None, f"outside module: {rel}"
         if not p.is_file():
