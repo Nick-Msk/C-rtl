@@ -244,7 +244,6 @@ class ProjectPaths:
             ("mergearea_path",           lambda: self.mergearea_path),
             ("astcheckout_path",         lambda: self.astcheckout_path),
             ("migration_backup_path",    lambda: self.migration_backup_path),
-            ("module_root",              lambda: self.module_root(module)),
             ("module_root_rel",          lambda: self.module_root_rel(module)),
             ("checkout_module_root",     lambda: self.checkout_module_root(module)),
             ("module_report_path",       lambda: self.module_report_path(module)),
