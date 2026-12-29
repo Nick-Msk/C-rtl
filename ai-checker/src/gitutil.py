@@ -253,10 +253,14 @@ class FixTreeId:
                 print(f"  VERIFY   ok {target}: {ok[-1]}", file=sys.stderr)
         return verify
 
-    def commit(self, edits: list[tuple[Path, str, str]], msg: str,
-               *, verify=None) -> tuple[str, Path]:
+    def commit(self, 
+               edits: list[tuple[Path, str, str]], 
+               msg: str,
+               *, 
+               base_sha: str,
+               verify=None) -> tuple[str, Path]:
         br = self._ok("fix")
-        wt = self.mount()
+        wt = self.mount(base_sha)
         ok, prefix, sha = False, work_prefix(), ""
         try:
             targets: list[Path] = []

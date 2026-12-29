@@ -15,7 +15,7 @@ from pathlib import Path
 import db
 import llm
 from common import module_root
-from gitutil import blob_text, commit_one_fix, verify_target
+from gitutil import blob_text, verify_target
 from paths import MODULE_ROOT, ProjectPaths
 from report import add_chunk_usage, measure
 
@@ -176,31 +176,34 @@ def _is_verify_failure(msg: str, module: str,
     return any(f"{verify_target(t, module)} failed" in first for t in targets)
 
 
-def commit_with_retries(*, fix, finding, args, ctx,
-                        edits, subject, reason, explanation, verify) -> dict:
+def commit_with_retries(*, 
+                        fix, 
+                        finding, 
+                        args, 
+                        ctx,
+                        edits, 
+                        subject, 
+                        reason, 
+                        explanation,
+                        verify) -> dict:
     """Commit; on verify failure re-ask the model and retry from the
     pristine baseline, up to llm.retry_rebuild_count extra attempts.
     Returns final bookkeeping; raises RuntimeError on any failure."""
     repo = ProjectPaths.current().repo_path
-    # идентичность — из узла, не из зоопарка параметров
-    module   = fix.module
-    chunk_id = fix.chunk_id
-    local_id = fix.local_id
-    branch   = fix.ref
-
+    module = fix.module
     retries = int(db.get_param("llm", "retry_rebuild_count", 2))
     targets = ctx.get("verify_targets") or []
+
     files = [str(p.relative_to(repo)) for p, _ in edits]
     commit_msg = build_commit_msg(
         finding, ", ".join(files), reason, explanation,
-        commit_subject=subject, module=module, branch=branch)
+        commit_subject=subject, module=module, branch=fix.ref)
 
     for attempt in range(retries + 1):
         triples = [(p, e["old_snippet"], e["new_snippet"]) for p, e in edits]
         try:
-            sha, _ = commit_one_fix(module, ctx["check_runid"],
-                                    chunk_id, local_id, ctx["base_sha"],
-                                    branch, triples, commit_msg, verify=verify)
+            sha, _ = fix.commit(triples, commit_msg,
+                                base_sha=ctx["base_sha"], verify=verify)
         except RuntimeError as exc:
             msg = str(exc)
             if (attempt >= retries
@@ -222,7 +225,7 @@ def commit_with_retries(*, fix, finding, args, ctx,
             files = [str(p.relative_to(repo)) for p, _ in edits]
             commit_msg = build_commit_msg(
                 finding, ", ".join(files), reason, explanation,
-                commit_subject=subject, module=module, branch=branch)
+                commit_subject=subject, module=module, branch=fix.ref)
             print(f"  retry {attempt + 1}/{retries}: corrected patch "
                   f"({len(edits)} edit(s): {', '.join(files)})",
                   file=sys.stderr)
@@ -232,3 +235,4 @@ def commit_with_retries(*, fix, finding, args, ctx,
                 "commit_msg": commit_msg,
                 "subject_line": commit_msg.split("\n\n", 1)[0]}
     raise RuntimeError("commit_with_retries: unreachable")
+

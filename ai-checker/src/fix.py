@@ -313,7 +313,7 @@ def _ensure_baseline(report_path: Path, module: Path) -> None:
                          module=module, 
                          kind=kind)
     except Exception as exc:  # noqa: BLE001
-        handle_error(exc, f"  warn: cannot adopt report into db: {exc}", file=sys.stderr)
+        handle_error(exc, "cannot adopt report into db")
 
 
 def _module_of_report(rp: Path, fallback: str) -> str:
@@ -426,7 +426,7 @@ def _db_set(report_path: Path,
                 tracker_common.comment_status(iid, status,
                     f"{reason_txt}\n\nNext: {props}" if props else reason_txt)
     except Exception as exc:  # noqa: BLE001
-        handle_error(exc, f"  warn: tracker comment failed: {exc}")
+        handle_error(exc, "tracker comment failed")
 
 def _clear_proposal(report_path: Path, finding: dict) -> None:
     """Best-effort proposal cleanup. Currently unused in _handle_finding
@@ -436,11 +436,11 @@ def _clear_proposal(report_path: Path, finding: dict) -> None:
     try:
         db.clear_proposal(key, finding)
     except Exception as exc:  # noqa: BLE001
-        handle_error(exc, f"  warn: proposal clear failed: {exc}")
+        handle_error(exc, "proposal clear failed")
 
 def _print_finding_header(finding: dict, idx: int, total: int,
                           runid: int) -> str:
-    """Return (full_key, chunk_key). full_key = '<runid>/<chunk>/<local>',
+    """Return full_key. full_key = '<runid>/<chunk>/<local>',
     chunk_key = '<chunk>/<local>' — both shown for FIXLIST convenience."""
     try:
         c, l = db.issue_key(finding)
@@ -533,7 +533,7 @@ def _load_pending(report_path: Path, finding: dict) -> dict | None:
     try:
         return db.load_proposal(key, finding)
     except Exception as exc:  # noqa: BLE001
-        handle_error(exc, f"  warn: proposal load failed: {exc}")
+        handle_error(exc, "proposal load failed")
         return None
 
 # ── Cached-proposal validity ────────────────────────────────────────
@@ -845,12 +845,11 @@ def _ask_classifier(finding: dict,
 
     chunk_usage: dict = {}
 
-    subs = {**ctx["prompt_subs"], "FILE_LINKS": _file_links(module)}
+    subs = {**ctx["prompt_subs"]}
 
     # can't send MAX_DIFF, FILE_LINKS in propose mode!
     if ctx.get("propose"):
         subs.pop("MAX_DIFF", None)
-        subs.pop("FILE_LINKS", None)
         subs.pop("MAX_FILES", None)
     else:
         subs["FILE_LINKS"] = _file_links(module)
@@ -884,7 +883,7 @@ def _ask_classifier(finding: dict,
     try:
         db.llmrun_add_volume(ctx["fix_runid"], 0, 0, c, l)
     except Exception as exc:  # noqa: BLE001
-        handle_error(exc, f"  warn: volume stats write failed: {exc}")
+        handle_error(exc, "volume stats write failed")
 
     messages = [{"role": "system", "content": system},
                 {"role": "user",   "content": user_content}]
@@ -950,8 +949,106 @@ def _save_proposal(report_path: Path,
                          fix_runid=fix_runid,
                          commit_subject=commit_subject)
     except Exception as exc:  # noqa: BLE001
-        handle_error(exc, f"  warn: proposal save failed: {exc}")
+        handle_error(exc, "proposal save failed")
         return False
+
+
+def _edits_diff(edits: list[tuple[Path, dict]]) -> str:
+    return make_diff([(p, e["old_snippet"], e["new_snippet"],
+                       int(e.get("count", 1))) for p, e in edits])
+
+
+def _ticket_id(key: str, finding: dict) -> int | None:
+    """Тикет трекера для имени ветки. Best-effort: нет ссылки — None."""
+    try:
+        iid = db.issue_id_by_key(key, finding)
+        if iid is None:
+            return None
+        link = db.remote_link(iid)
+        if link and not link["dry"] and link["remote_id"]:
+            return int(link["remote_id"])
+    except Exception as exc:  # noqa: BLE001
+        handle_error(exc, "ticket id lookup")
+    return None
+
+
+def _commit_finding(outcome: dict, finding: dict, full_key: str,
+                    report_path: Path, key: str, reason: str,
+                    args, ctx: dict,
+                    applied: list[dict], skipped: list[str]) -> None:
+    """--apply: фикс-узел, коммит с верификацией, запись статуса.
+    Провал коммита — статус failed, прогон не падает."""
+    pp = ProjectPaths.current()
+    ticket_id = _ticket_id(key, finding)
+
+    ctx["seq"] += 1
+    chunk_id, local_id = db.issue_key(finding)
+    fix = ctx["baseline"].child(chunk_id, local_id,
+                                fix_runid=ctx["fix_runid"],
+                                seq=ctx["seq"], ticket_id=ticket_id)
+    branch = fix.ref
+
+    verify = None
+    if ctx.get("verify_on_commit") and ctx.get("verify_targets"):
+        ctx["log_dir"].mkdir(parents=True, exist_ok=True)
+        verify = fix.verifier(ctx["verify_targets"], log_dir=ctx["log_dir"])
+
+    try:
+        res = commit_with_retries(fix=fix, 
+                                  finding=finding, 
+                                  args=args, 
+                                  ctx=ctx,
+                                  edits=outcome["edits"],
+                                  subject=outcome.get("commit_subject", ""),
+                                  reason=reason,
+                                  explanation=outcome["explanation"],
+                                  verify=verify)
+        
+    except RuntimeError as exc:
+        msg = str(exc)
+        print(f"  SKIP: {msg}")
+        skipped.append(f"{full_key}: {msg}")
+        fail_reason = f"commit/verify failed: {msg.splitlines()[0]}"
+        detail = _verify_error_excerpt(msg)
+        if detail:
+            fail_reason += "\n" + detail
+        _db_set(report_path, finding, db.conf.STATUS_FAILED,
+                actor=transition_state_machine.ACT_COMMIT, reason=fail_reason)
+        return
+
+    explanation = res["explanation"]
+    files = res["files"]
+    print(f"  COMMITTED {res['sha']}  {branch}  {', '.join(files)}")
+    applied.append({
+        "id": finding.get("id", "?"),
+        "section": finding["section"],
+        "sha": res["sha"],
+        "branch": branch,
+        "file": ", ".join(files),
+        "summary": finding["text"].splitlines()[0][:70],
+        "edits": [{"file": str(p.relative_to(pp.repo_path)),
+                   "explanation": e.get("explanation", ""),
+                   "count": int(e.get("count", 1))} for p, e in res["edits"]],
+    })
+    _db_set(report_path, 
+            finding, 
+            db.conf.STATUS_FIXED,
+            actor=transition_state_machine.ACT_COMMIT, 
+            reason=reason,
+            fix_branch=branch, 
+            fix_commit=res["sha"],
+            fix_subject=res["subject_line"], 
+            fix_runid=ctx["fix_runid"])
+    _notify_tracker_commit(report_path, 
+                           finding, 
+                           full_key, 
+                           res["sha"], 
+                           branch,
+                           files, 
+                           reason, 
+                           explanation, 
+                           _edits_diff(res["edits"]))
+
 
 def _apply_or_report(outcome: dict, 
                      finding: dict, 
@@ -967,128 +1064,29 @@ def _apply_or_report(outcome: dict,
     so cached and LLM outcomes cannot diverge.
     """
 
-    pp = ProjectPaths.current()
     key = ProjectPaths.report_key(report_path)
-    
-    parsed = outcome["edits"]
-    reason = outcome["reason"]
     explanation = outcome["explanation"]
+    diff = _edits_diff(outcome["edits"])
 
     header = (f"  LOCAL (cached {outcome['dt']}): {explanation}"
-              if outcome["source"] == "cached"
-              else f"  LOCAL: {explanation}")
-
-    diff = make_diff([
-        (p, e["old_snippet"], e["new_snippet"], int(e.get("count", 1)))
-        for p, e in parsed
-    ])
+              if outcome["source"] == "cached" else f"  LOCAL: {explanation}")
     print(header)
     for line in diff.splitlines():
         print(f"    {line}")
 
     if not args.apply:
-        if outcome["source"] == "cached":
-            print(f"  [dry-run] cached proposal from {outcome['dt']}")
-        else:
-            print("  [dry-run] not applied (saved as proposal)")
-        _notify_tracker_proposal(report_path, 
-                                 finding, 
-                                 full_key,
-                                 explanation, 
-                                 diff)
+        suffix = (f"cached proposal from {outcome['dt']}"
+                  if outcome["source"] == "cached"
+                  else "not applied (saved as proposal)")
+        print(f"  [dry-run] {suffix}")
+        _notify_tracker_proposal(report_path, finding, full_key, explanation, diff)
         ctx["ready"] += 1
         ctx["proposed"].append(full_key)
         return
 
-    # Resolve ticket id (if any) for the branch name.
-    # Best-effort: if db query fails or no link exists, ticket_id stays None.
-    ticket_id = None
-    try:
-        iid = db.issue_id_by_key(key, finding)
-        if iid is not None:
-            link = db.remote_link(iid)
-            if link and not link["dry"] and link["remote_id"]:
-                ticket_id = int(link["remote_id"])
-    except Exception as exc:  # noqa: BLE001
-        handle_error(exc, f"  warn: ticket id lookup failed: {exc}")
-
-    ctx["seq"] += 1
-    chunk_id, local_id = db.issue_key(finding)      # без fallback на 0,0
-
-    fix = ctx["baseline"].child(chunk_id, local_id,
-                                fix_runid=ctx["fix_runid"],
-                                seq=ctx["seq"],
-                                ticket_id=ticket_id)
-    branch = fix.ref
-
-    verify = None
-    if ctx.get("verify_on_commit") and ctx.get("verify_targets"):
-        ctx["log_dir"].mkdir(parents=True, exist_ok=True)
-        verify = fix.verifier(ctx["verify_targets"], log_dir=ctx["log_dir"])
-
-    try:
-        res = commit_with_retries(
-            fix=fix, finding=finding, args=args, ctx=ctx,
-            edits=outcome["edits"],
-            subject=outcome.get("commit_subject", ""),
-            reason=reason, explanation=explanation, verify=verify)
-                
-    except RuntimeError as exc:
-        msg = str(exc)
-        print(f"  SKIP: {msg}")
-        skipped.append(f"{full_key}: {msg}")
-        reason = f"commit/verify failed: {msg.splitlines()[0]}"
-        detail = _verify_error_excerpt(msg)
-        if detail:
-            reason += "\n" + detail
-        _db_set(report_path, 
-                finding, 
-                db.conf.STATUS_FAILED,
-                actor= transition_state_machine.ACT_COMMIT, 
-                reason=reason)
-        return
-
-    sha = res["sha"]
-    edits = res["edits"]
-    files = res["files"]
-    explanation = res["explanation"]
-    subject_line = res["subject_line"]
-    diff = make_diff([(p, e["old_snippet"], e["new_snippet"],
-                       int(e.get("count", 1))) for p, e in edits])
-
-    print(f"  COMMITTED {sha}  {branch}  {', '.join(files)}")
-    applied.append({
-        "id": finding.get("id", "?"),
-        "section": finding["section"],
-        "sha": sha,
-        "branch": branch,
-        "file": ", ".join(files),
-        "summary": finding["text"].splitlines()[0][:70],
-        "edits": [{
-            "file": str(p.relative_to(pp.repo_path)),
-            "explanation": e.get("explanation", ""),
-            "count": int(e.get("count", 1)),
-        } for p, e in edits],
-    })
-    _db_set(report_path, 
-            finding, 
-            db.conf.STATUS_FIXED,
-            actor= transition_state_machine.ACT_COMMIT, 
-            reason=reason,
-            fix_branch=branch, 
-            fix_commit=sha,
-            fix_subject=subject_line, 
-            fix_runid=ctx["fix_runid"])
+    _commit_finding(outcome, finding, full_key, report_path, key,
+                    outcome["reason"], args, ctx, applied, skipped)
     
-    _notify_tracker_commit(report_path, 
-                           finding, 
-                           full_key, 
-                           sha, 
-                           branch,
-                           files, 
-                           reason, 
-                           explanation, 
-                           diff)
 
 def _verify_error_excerpt(msg: str, limit: int = 12) -> str:
     """Diagnostic lines only: the first line of a verify failure is
@@ -1237,7 +1235,7 @@ def _prepare_run() -> dict:
             json.dumps(sysinfo, indent=2, ensure_ascii=False),
                 encoding="utf-8")
     except OSError as exc:
-         handle_error(exc, f"[ai-fixer] warn: cannot write _machine.json: {exc}")
+         handle_error(exc, "[ai-fixer] warn: cannot write _machine.json")
 
     return {
         "base_branch": base_branch,
@@ -1338,7 +1336,6 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
     skipped: list[str] = []
     skipped_keys: dict[str, list[str]] = {}
 
-    rid = 0;
     try:
         rid = db.report_runid(key) or 0
     except Exception as exc:  # noqa: BLE001
@@ -1477,7 +1474,7 @@ def _process_project(label: str,
         base_sha = info.get("base_sha") or head_sha()
 
     rid = info.get("run_id") or ctx["check_runid"]
-    base = FixTreeId(pp, module, rid)      # или FixTreeId(pp, module, rid)
+    base = FixTreeId(pp, module, rid)
     baseline = base.pin(base_sha, reset=refresh)
     ctx["baseline"] = base
 
@@ -1490,7 +1487,7 @@ def _process_project(label: str,
     try:
         db.llmrun_add_volume(ctx["fix_runid"], oc, ol, 0, 0)
     except Exception as exc:  # noqa: BLE001
-        handle_error(exc, f"[ai-fixer] warn: volume stats write failed: {exc}")
+        handle_error(exc, "[ai-fixer]: volume stats write failed")
 
     for idx, finding in enumerate(findings, 1):
         t_finding = time.perf_counter()
@@ -1681,7 +1678,7 @@ def _run_job(args, jobs: list[tuple[str, Path, str]]) -> tuple[int, dict]:
         try:
             report_runid = db.report_runid(key) or 0
         except Exception as exc:  # noqa: BLE001
-            handle_error(exc, f"  warn: cannot resolve report.run_id: {exc}")
+            handle_error(exc, "cannot resolve report.run_id")
             report_runid = 0
 
         runid = db.llmrun_start(
@@ -1757,7 +1754,7 @@ def _notify_tracker_commit(report_path,
             f"```diff\n{patch}\n```\n")
         tracker_common.comment_ticket(iid, body, new_status=db.conf.STATUS_FIXED)
     except Exception as exc:  # noqa: BLE001
-        handle_error(exc, f"  warn: tracker comment failed: {exc}")
+        handle_error(exc, "tracker comment failed")
 
 def _notify_tracker_proposal(report_path, 
                              finding, 
@@ -1779,7 +1776,7 @@ def _notify_tracker_proposal(report_path,
         tracker_common.comment_ticket(iid, body,
                                       new_status=db.STATUS_PROPOSED)
     except Exception as exc:  # noqa: BLE001
-        handle_error(exc, f"  warn: tracker comment failed: {exc}")
+        handle_error(exc, "tracker comment failed")
 
 
 def _run(args) -> int:
