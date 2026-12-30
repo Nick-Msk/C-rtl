@@ -9,7 +9,6 @@ import os
 import re
 import sys
 from datetime import datetime
-from functools import lru_cache
 from pathlib import Path
 
 from paths import ProjectPaths
@@ -178,16 +177,19 @@ def _strip_file_prefix(text: str) -> str:
     return f"{title}\n\n{head}\n{tail}".strip() if tail else f"{title}\n\n{head}".strip()
 
 
-@lru_cache(maxsize=1)
-def allowed_top_dirs() -> frozenset[str]:
-    """Top-level dirs the fixer may touch = discovered projects.
-
-    Derived, not hardcoded: a project created by 'make cloneproj NAME=x'
-    is fixable immediately. skeleton/build/bkp stay out via table projexclude.
-    Cached per process — runs are short-lived.
-    """
-
-    return frozenset(p.name for p in discover_projects())
+# common.py
+def inventory_file(rel: str, module: str) -> dict | None:
+    """Строка инвентаря для repo-relative пути В ЭТОМ модуле, или None.
+    Членство — данные (projfiles.module), не геометрия каталогов."""
+    import db
+    pp = ProjectPaths.current()
+    p = (pp.repo_path / rel).resolve()
+    try:
+        key = str(p.relative_to(pp.repo_path))
+    except ValueError:
+        return None
+    return next((r for r in db.get_project_files(module=module)
+                 if r["name"] == key), None)
 
 
 # TODO: remove that to bootstrap, common must NOT know

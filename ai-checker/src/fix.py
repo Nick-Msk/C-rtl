@@ -34,11 +34,11 @@ from common import (
     MAX_DIFF_LINES,
     MAX_SOURCE_CHARS,
     acquire_lock,
-    allowed_top_dirs,
     discover_modules,
     gather_context_files,
     gather_files,
     handle_error,
+    inventory_file,
     iter_findings,
     module_root,
     rel_display,
@@ -141,16 +141,12 @@ def extract_function_header(line: str) -> str | None:
     return f"{name}({m.group(2)})"
 
 
-def is_forbidden(rel: str) -> bool:
-    parts = Path(rel).parts
-    if not parts:
-        return True
-    if parts[0] not in allowed_top_dirs():
-        return True
-    _dirs, excl_files = db.proj_excludes()
-    if Path(rel).name in excl_files:
-        return True
-    return Path(rel).suffix.lower() not in db.file_exts("source", "include")
+def is_forbidden(rel: str, module: str) -> bool:
+    """Править можно только живой не-исключённый файл инвентаря ЭТОГО
+    модуля типа source/include. Исключения и del уже отфильтрованы
+    запросом; тип — из данных, не из расширения."""
+    row = inventory_file(rel, module)
+    return row is None or row["type"] not in ("source", "include")
 
 
 def diff_line_counts(old: str, new: str) -> tuple[int, int]:
@@ -214,8 +210,6 @@ def validate_edits(edits: list[dict],
     """
 
     pp = ProjectPaths.current()
-    
-    mr = module_root(module).resolve()
     max_files = db.get_param("fix", "rule_strict_maxfiles", 2)
 
     if not edits:
@@ -232,15 +226,12 @@ def validate_edits(edits: list[dict],
         new = e.get("new_snippet", "")
         if not rel or not old or not new:
             return None, "missing file/old_snippet/new_snippet"
-        if is_forbidden(rel):
+        if is_forbidden(rel, module):
             return None, f"forbidden path: {rel}"
         p = (pp.repo_path / rel).resolve()
-        try:
-            p.relative_to(mr)
-        except ValueError:
-            return None, f"outside module: {rel}"
         if not p.is_file():
             return None, f"file not found: {rel}"
+        
         if p in seen:
             return None, f"file appears twice: {rel}"
         seen.add(p)
