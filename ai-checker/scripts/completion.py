@@ -89,15 +89,15 @@ def knobs_for(target: str) -> list[str]:
 
 def list_modules() -> int:
     sys.path.insert(0, str(ROOT / "src"))
+    import common
     import db
     from db.bootstrap import load_db
     from paths import ProjectPaths
 
     pp = ProjectPaths.current()
     load_db(pp.db_path)
-    for m in db.proj_modules():
-        if not m["excl"]:
-            print(m["name"])
+    for m in common.discover_modules():
+        print(m)
     return 0
 
 
