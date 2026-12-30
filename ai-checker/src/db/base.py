@@ -491,16 +491,18 @@ def has_any_report() -> bool:
         return False
 
 
-def projcategories_sync() -> int:
-    """Слепок категорий для всех живых модулей ТЕКУЩЕГО проекта."""
-
-    projname = get_current_project()
+def projcategories_sync(projname: str | None = None) -> int:
+    """Слепок категорий для всех живых модулей проекта.
+    '*' (AST_SYSTEM_SCOPE) — служебная строка под системные include:
+    не модуль, категорий не имеет."""
+    projname = projname or get_current_project()
     if not projname:
         return 0
     with connect() as con:
         rows = con.execute(
-            "SELECT name FROM projmodules WHERE projname = ? AND del = 0",
-            (projname,)).fetchall()
+            "SELECT name FROM projmodules "
+            "WHERE projname = ? AND del = 0 AND name != ?",
+            (projname, AST_SYSTEM_SCOPE)).fetchall()
         return sum(projcategories_con(con, projname, r["name"]) for r in rows)
     
 
@@ -1846,16 +1848,25 @@ def set_project_paths(paths: list[str], name: str = "") -> None:
 
 
 def proj_modules(projname: str | None = None,
-                 include_deleted: bool = False) -> list[dict]:
-    """All modules for a project (or current project if projname is None)."""
+                 include_deleted: bool = False,
+                 *, with_files: bool = False) -> list[dict]:
+    """Реестр модулей. with_files=True — рабочий набор: только те,
+    у кого ЕСТЬ файлы. Понятия «пустой модуль» нет: '.' исчезает сам,
+    когда всё разобрано именованными, и возвращается с остатком.
+    '*' файлов не владеет никогда. Инвентарь в БД один, поэтому
+    подзапрос без projname. excl не входит: исключение — политика
+    скана, а не существование."""
     if projname is None:
         projname = get_current_project()
     if not projname:
         return []
-    q = "SELECT name, relativepath, descr, del, excl FROM projmodules WHERE projname = ?"
+    q = ("SELECT name, relativepath, descr, del, excl FROM projmodules "
+         "WHERE projname = ?")
     params: list = [projname]
     if not include_deleted:
         q += " AND del = 0"
+    if with_files:
+        q += " AND name IN (SELECT module FROM projfiles WHERE del = 0)"
     with connect() as con:
         return [dict(r) for r in con.execute(q + " ORDER BY name", params)]
 
@@ -1932,7 +1943,7 @@ def projmodules_sync(scanned: dict[str, str],
                 c["restored"] += 1
         for name, del_flag in cur.items():
             if name == MODULE_ROOT:
-                continue                  # structural, always alive
+                continue                  # видимость '.' решает active_modules(), не del
             if name == AST_SYSTEM_SCOPE:
                 continue                  # служебный модуль системных include
             if name not in want and del_flag == 0:
