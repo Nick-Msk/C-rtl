@@ -12,18 +12,21 @@ import db
 import gitutil
 from db import conf as db_conf
 from db import transition_state_machine as db_status
+from db.bootstrap import load_db
+from paths import ProjectPaths
 
 
 def _discard_git(r: dict) -> None:
-    """A rejected fix must not leave a branch + worktree behind: git
-    refuses `branch -D` while a worktree holds the branch."""
-    
-    if gitutil.discard_fix(r["module"], 
-                           r["check_runid"],
-                           r["chunk_id"], 
-                           r["local_id"],
-                           r["fix_branch"], 
-                           force=True):
+    """A rejected fix must not leave a branch + worktree behind."""
+    pp = ProjectPaths.current()
+    try:
+        chunk, local = int(r["chunk_id"]), int(r["local_id"])
+    except (ValueError, TypeError):
+        chunk, local = 0, 0
+    fix = gitutil.FixTreeId(pp, r["module"], r["check_runid"],
+                            chunk, local,
+                            fix_runid=r.get("fix_runid", 0))
+    if fix.discard(force=True):
         print(f"         discarded {r['fix_branch']} + worktree")
     else:
         print(f"  warn: cannot delete branch {r['fix_branch']}",
@@ -106,6 +109,15 @@ def run(args) -> int:
     return rc
 
 
+def _run(args) -> int:
+    pp = ProjectPaths.current_or_none()
+    if pp is None:
+        sys.exit("ERROR: no current project; "
+                 "make ai-global-attach PROJPATH=<dir> PROJNAME=<name>")
+    load_db(pp.db_path)
+    return run(args)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
 
@@ -126,7 +138,7 @@ def main() -> int:
         args.only = ",".join(args.keys)     # backward compat: decide.py 93/1/2
     if not args.only:
         ap.error("need FIXLIST (--only) or positional keys")
-    return run(args)
+    return _run(args)
 
 
 if __name__ == "__main__":
