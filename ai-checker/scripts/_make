@@ -5,7 +5,7 @@
 _ai_fixlist_candidates() {
     local project="${1:-}"
     (cd "${AI_CHECKER_DIR:-.}" 2>/dev/null && \
-     uv run src/fixlist_candidates.py "$project" 2>/dev/null)
+     uv run --quiet src/fixlist_candidates.py "$project" 2>/dev/null)
 }
 
 _ngutils_make() {
