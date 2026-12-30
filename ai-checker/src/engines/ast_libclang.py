@@ -20,6 +20,7 @@ from paths import ProjectPaths
 
 from . import base
 
+# TODO: move to ast config
 META = {"descr": "libclang AST: per-function units with a precise "
                  "declaration slice",
         "langs": ("c", "cpp")}
