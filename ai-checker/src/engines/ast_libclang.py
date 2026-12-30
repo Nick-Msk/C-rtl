@@ -477,6 +477,7 @@ class Engine(base.Engine):
     def _origin(self, c) -> str:
         """'repo' for anything inside the checkout, 'external' for
         libc / brew headers, 'builtin' when clang has no file for it."""
+
         f = c.location.file
         if not f:
             return "builtin"
