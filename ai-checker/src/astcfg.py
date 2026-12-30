@@ -16,7 +16,7 @@ from pathlib import Path
 import db
 from db.bootstrap import load_db
 from db.seeds.ast_params import AST_DESCR, seed_module_params
-from paths import ProjectPaths
+from paths import MODULE_ROOT, ProjectPaths
 
 _CC_BASE = re.compile(r"(?:^|/)[\w.+-]*(?:gcc|g\+\+|clang\+\+|clang|cc|c\+\+)$")
 _TWO = {"-isystem", "-iquote", "-idirafter", "-include"}
@@ -228,8 +228,19 @@ def _run(args) -> int:
         load_db(pp.db_path)
         pn = args.projname or pp.name
 
+    module = args.module or MODULE_ROOT
+    alive = [m["name"] for m in db.proj_modules() if not m["excl"]]
+    if not args.module:
+        if len(alive) == 1:
+            module = alive[0]
+        else:
+            sys.exit(f"ERROR: MODULE=<name> is required for multi-module project {pn}; "
+                    f"available: {', '.join(sorted(alive))}")
+    else:
+        module = args.module
+
     if args.cmd == "show":
-        show_params(pn, args.module)
+        show_params(pn, module)
         return 0
 
     # init
@@ -245,7 +256,7 @@ def _run(args) -> int:
     if not root.is_dir():
         sys.exit(f"ERROR: repo path does not exist: {root}")
 
-    init_module(pn, args.module, args.build_cmd, root)
+    init_module(pn, module, args.build_cmd, root)
     return 0
 
 
