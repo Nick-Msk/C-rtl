@@ -27,8 +27,7 @@ PROJNAME ?=
 CONFIG   ?=
 
 .PHONY: ai-global-init ai-global-attach ai-global-list ai-global-delete \
-        ai-global-recreatedb ai-global-use ai-global-detach ai-global-apply \
-        ai-proj-use ai-proj-detach ai-proj-reset ai-projapply
+        ai-global-recreatedb ai-global-use ai-global-detach ai-global-apply
 
 ai-global-init:       ## create project: dirs + DB + empty lock (PROJNAME=)
 	@$(AI_RUN) src/proj.py init "$(PROJNAME)"
@@ -51,7 +50,7 @@ LLM_API_URL ?=
 
 ai-global-models:  ## list models loaded by the LLM server
 	@cd "$(AI_CHECKER_DIR)" && LLM_API_URL="$(LLM_API_URL)" \
-	  uv run python src/check.py --models
+	@$(AI_RUN) python src/check.py --models
 
 # РАСШИРЯЕТСЯ В ПАРСЕ: строка $(require_actor) в mk/config.mk не рецепт,
 # поэтому define обязан стоять ВЫШЕ include.
@@ -85,38 +84,77 @@ include $(AI_CHECKER_DIR)/mk/db.mk
 include $(AI_CHECKER_DIR)/mk/test.mk
 include $(AI_CHECKER_DIR)/mk/misc.mk
 
-.PHONY: ai-help _ai_targets _ai_knobs_for
+.PHONY: ai-help ai-help-all _ai_targets _ai_knobs_for
 
-ai-help:  ## full AI help (knobs, examples, env vars)
+ai-help:  ## compact help: core targets + categories (use 'make ai-<cat>-help')
 	@echo "ai-checker — AI review / fix / status pipeline"
 	@echo ""
+	@echo "Core & global targets:"
+	@grep -hE '^(ai-global-|ai-help|ai-install|ai-arch|install-completion)[a-zA-Z0-9_-]*:.*##' \
+	    "$(_AI_MK)" "$(AI_CHECKER_DIR)/mk/misc.mk" | \
+	    sed 's/:.*## /\t/' | sort -u | \
+	    awk -F'\t' '{printf "  make %-26s %s\n",$$1,$$2}'
+	@echo ""
+	@echo "Categories (run 'make ai-<category>-help' for targets & knobs):"
+	@for f in "$(AI_CHECKER_DIR)"/mk/*.mk; do \
+	    cat=$$(basename "$$f" .mk); \
+	    [ "$$cat" = "misc" ] && continue; \
+	    desc=$$(head -n 1 "$$f" | sed -E 's/^#[[:space:]]*mk\/[a-z]+\.mk[[:space:]]*—[[:space:]]*//; s/^#[[:space:]]*//'); \
+	    printf "  make ai-%-18s %s\n" "$$cat-help" "$$desc"; \
+	done
+	@echo ""
+	@echo "Full flat list: make ai-help-all"
+
+ai-help-all:  ## full flat list of all targets
 	@grep -hE '^ai-[a-zA-Z0-9_-]+:.*##' $(MAKEFILE_LIST) | \
 	    sed 's/:.*## /\t/' | sort -u | \
 	    awk -F'\t' '{gsub(/%/,"<n>",$$1); printf "  make %-28s %s\n",$$1,$$2}'
-	@echo ""
-	@echo "Knobs:"
-	@echo "  FIXLIST=\"1/1, 1/7\"       only these findings"
-	@echo "  AI_FIX_LIMIT=N           cap (default 50)"
-	@echo "  AI_FIX_REFETCH=1         ignore cached proposal"
-	@echo "  AI_FIX_REPROCESS=1       revisit terminal statuses"
-	@echo "  AI_STATUS_ARGS='--status fixed --list'"
-	@echo "  AI_CONFIG_ARGS=--long"
-	@echo "  FORCE=1 DRY_RUN=1        (ai-del-branches)"
-	@echo "  LLM_API_URL=...          env-override для params llm.url"
-	@echo "  PROJNAME=<name>          ai-global-init/attach/use/delete"
-	@echo "  FORCE=1                  ai-global-use: switch despite DB/repo drift"
-	@echo "  example: make ai-global-use PROJNAME=prj1"
+
+ai-%-help:  ## detailed help for category (e.g. make ai-check-help, ai-fix-help)
+	@mkfile="$(AI_CHECKER_DIR)/mk/$*.mk"; \
+	if [ ! -f "$$mkfile" ]; then \
+	    echo "Unknown category '$*'. Available:"; \
+	    ls "$(AI_CHECKER_DIR)/mk/" | sed 's/\.mk$$/  (make ai-&-help)/'; \
+	    exit 1; \
+	fi; \
+	echo "Category: $*"; \
+	head -n 3 "$$mkfile" | grep '^#' | sed 's/^#[[:space:]]*/  /'; \
+	echo ""; \
+	echo "Targets:"; \
+	grep -hE '^ai-[a-zA-Z0-9_%-]+:.*##' "$$mkfile" | \
+	    sed 's/:.*## /\t/' | \
+	    awk -F'\t' '{gsub(/%/,"<module>",$$1); printf "  make %-28s %s\n",$$1,$$2}'; \
+	echo ""; \
+	echo "Knobs:"; \
+	tgts=$$(grep -hE '^ai-[a-zA-Z0-9_-]+:' "$$mkfile" | sed 's/:.*//'); \
+	for t in $$tgts; do $(AI_RUN) scripts/completion.py "$$t"; done | sort -u | sed 's/^/  /'
+
+
+# 	@echo "Knobs:"
+# 	@echo "  FIXLIST=\"1/1, 1/7\"       only these findings"
+# 	@echo "  AI_FIX_LIMIT=N           cap (default 50)"
+# 	@echo "  AI_FIX_REFETCH=1         ignore cached proposal"
+# 	@echo "  AI_FIX_REPROCESS=1       revisit terminal statuses"
+# 	@echo "  AI_STATUS_ARGS='--status fixed --list'"
+# 	@echo "  AI_CONFIG_ARGS=--long"
+# 	@echo "  FORCE=1 DRY_RUN=1        (ai-del-branches)"
+# 	@echo "  LLM_API_URL=...          env-override для params llm.url"
+# 	@echo "  PROJNAME=<name>          ai-global-init/attach/use/delete"
+# 	@echo "  FORCE=1                  ai-global-use: switch despite DB/repo drift"
+# 	@echo "  example: make ai-global-use PROJNAME=prj1"
 
 # Machine-readable target list for shell completion.
 # Concrete ai-* targets + per-project expansion. 
 _ai_targets:
+	_ai_targets:
 	@grep -hE '^ai-[a-zA-Z0-9_-]+:' $(MAKEFILE_LIST) | sed 's/:.*//' | sort -u
 	@stems=$$(grep -hE '^ai-[a-zA-Z0-9_-]+-%:' $(MAKEFILE_LIST) \
 	          | sed 's/-%:.*//' | sort -u | grep -v '^ai-proj-split$$'); \
-	 mods=$$(cd "$(AI_CHECKER_DIR)" && PYTHONPATH=src uv run python -c \
-	   "import db; print(' '.join(m['name'] for m in db.proj_modules() \
-	                              if m['name'] != '.'))" 2>/dev/null); \
+	 mods=$$(cd "$(AI_CHECKER_DIR)" && PYTHONPATH=src uv run --quiet python src/proj.py list-modules 2>/dev/null); \
 	 for m in $$mods; do for t in $$stems; do echo "$$t-$$m"; done; done
+
 	 
 _ai_knobs_for:
 	@$(AI_RUN) scripts/completion.py "$(TARGET)"
+
+install: ai-install
