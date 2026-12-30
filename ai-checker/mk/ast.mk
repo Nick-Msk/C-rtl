@@ -4,10 +4,14 @@
 # ещё config.mk (ai-config-set MODULE= NAME= VALUE=).
 AST_CMD ?= make test
 
-ai-ast-init:   ## capture compile flags from a build command (AST_CMD="make test", MODULE=".")
-	@$(AI_RUN) src/astcfg.py init --cmd "$(AST_CMD)" \
-		$(if $(MODULE),--module $(MODULE),)
+ai-ast-init:  ## init AST params: MODULE= AST_CMD="make lib-checker"
+	@$(AI_RUN) src/astcfg.py init --module "$(MODULE)" --build-cmd "$(AST_CMD)"
 
-ai-ast-show:   ## show captured per-project AST params (MODULE=".")
-	@$(AI_RUN) src/astcfg.py show $(if $(MODULE),--module $(MODULE),)
+ai-ast-show:  ## show AST params for MODULE= (default: '.')
+	@$(AI_RUN) src/astcfg.py show --module "$(MODULE)"
 
+ai-ast-init-global:  ## init template check.db (not supported)
+	@echo "ERROR: --global not supported for init (needs a repo)" && exit 1
+
+ai-ast-show-global:  ## show AST params from template check.db
+	@$(AI_RUN) src/astcfg.py --global show --projname "$(PROJNAME)" --module "$(MODULE)"
