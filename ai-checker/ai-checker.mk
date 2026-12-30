@@ -85,7 +85,7 @@ include $(AI_CHECKER_DIR)/mk/db.mk
 include $(AI_CHECKER_DIR)/mk/test.mk
 include $(AI_CHECKER_DIR)/mk/misc.mk
 
-.PHONY: ai-help _ai_targets
+.PHONY: ai-help _ai_targets _ai_knobs_for
 
 ai-help:  ## full AI help (knobs, examples, env vars)
 	@echo "ai-checker — AI review / fix / status pipeline"
@@ -121,3 +121,7 @@ _ai_targets:
 _ai_knobs:
 	@grep -hE '^[A-Z][A-Z0-9_]*[[:space:]]*\?=' $(MAKEFILE_LIST) \
 	  | sed 's/[[:space:]]*\?=.*//' | sort -u | awk '{print $$1 "="}'
+
+_ai_knobs_for:
+	@$(AI_RUN) src/completion.py "$(TARGET)"
+	
