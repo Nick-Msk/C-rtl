@@ -19,6 +19,7 @@ AI_ROOT   = ProjectPaths.global_home_path      # алиас, не второй �
 RUNS_ROOT = ProjectPaths.global_runs_path
 OUT_ROOT  = ProjectPaths.global_reports_path
 LOCK_PATH = ProjectPaths.global_lock_path
+LOCK_DIR  = ProjectPaths.global_lock_dir
 
 _TESTING = os.environ.get("TESTING", "").strip().lower() in ("1", "true", "yes", "on")
 if _TESTING:
@@ -32,11 +33,9 @@ else:
     ROOT = (_pp.targetrepo_path if (_pp and _pp.targetrepo_path) else Path.cwd())
     OUT_ROOT = (_pp.global_reports_path if _pp
                 else ProjectPaths.global_home_path / "reports")
-LOCK_PATH = ProjectPaths.global_lock_path      # реестр, ClassVar — ок
 
 FIX_DIR = OUT_ROOT / "fixes"
 
-LOCK_DIR = ProjectPaths.global_lock_dir
 
 def attachments() -> list[Path]:
     return sorted(p for p in LOCK_DIR.glob(
@@ -59,7 +58,6 @@ TABLE_LOCAL_BASE = 1000
 MAX_DIFF_LINES = 20
 
 # ── Extensions ───────────────────────────────────────────────────────
-SRC_EXTS = {".h", ".hpp", ".c", ".cc", ".cpp", ".cxx"}
 HEADER_EXTS = {".h", ".hpp"}
 CPP_EXTS = {".hpp", ".cc", ".cpp", ".cxx"}
 
@@ -192,21 +190,15 @@ def allowed_top_dirs() -> frozenset[str]:
     return frozenset(p.name for p in discover_projects())
 
 
-def _context() -> ProjectPaths:
-    """pp ЭТОГО процесса. Нет лока -> песочница: объект из транспорта.
-    Единственное место, где про это знают."""
-    pp = ProjectPaths.current_or_none()
-    if pp is not None:
-        return pp
-    r = os.environ.get("AI_CHECKER_ROOT", "").strip()
-    if not r:
-        raise RuntimeError("no current project; "
-                           "make ai-global-attach PROJPATH=<dir> PROJNAME=<name>")
-    return ProjectPaths(name="sandbox", targetrepo_path=Path(r).resolve())
-
 # TODO: remove that to bootstrap, common must NOT know
 def _alive_modules(pp: ProjectPaths) -> list[dict]:
+    """Рабочий набор модулей ТЕКУЩЕГО прикрепления: живые, не excl,
+    с файлами. Расположение знает только paths, не common."""
 
+    pp = ProjectPaths.current_or_none()
+    if pp is None:
+        raise RuntimeError("no current project; "
+                           "make ai-global-attach PROJPATH=<dir> PROJNAME=<name>")
     import db
     mods = [m for m in db.proj_modules(with_files=True) if not m["excl"]]
     if not mods:
@@ -216,13 +208,13 @@ def _alive_modules(pp: ProjectPaths) -> list[dict]:
 
 def discover_projects() -> list[Path]:
     """Геометрия: корни модулей на диске."""
-    pp = _context()
+    pp = ProjectPaths.current()
     return [pp.module_root_rel(m["relativepath"]) for m in _alive_modules(pp)]
 
 
 def discover_modules() -> list[str]:
     """Имена: ключи в projmodules ('.', 'log')."""
-    return [m["name"] for m in _alive_modules(_context())]
+    return [m["name"] for m in _alive_modules()]
 
 
 def rel_display(p: Path) -> str:
@@ -541,28 +533,14 @@ def handle_error(exc: Exception, context: str, *, fatal: bool = False) -> None:
     print(f"  warn: {context}: {exc}", file=sys.stderr)
 
 
-def gather_files(module: str, 
-                 *, 
-                 file_type: str | None = None) -> list[Path]:
-    """Files of ONE module. Membership is DATA (projfiles.module), not
-    path geometry: a split strategy or a manual pin may put a file in a
-    module outside its directory. Inventory names are repo-relative, so
-    the only anchor is targetrepo_path — no projpaths lookup, no guessing."""
-    
+def gather_files(module: str, *, file_type: str | None = None) -> list[Path]:
+    """Files of ONE module. Membership is DATA (projfiles.module).
+    Пустой инвентарь — ответ, а не повод сканировать ФС."""
     import db
     pp = ProjectPaths.current()
     rows = db.get_project_files(file_type=file_type, module=module)
-    if rows:
-        return sorted(p for r in rows
-                      if (p := (pp.targetrepo_path / r["name"]).resolve()).is_file())
-    if not _TESTING:
-        return []            # инвентарь есть, модуль пуст — это ответ, а не повод сканировать
-    # TESTING: инвентаря нет вовсе
-    exts = {e for e, t in db.file_type_by_ext().items()
-            if file_type is None or t == file_type}
-    root = module_root(module)
-    return sorted(f for f in root.rglob("*")
-                  if f.is_file() and f.suffix.lower() in exts)
+    return sorted(p for r in rows
+                  if (p := (pp.repo_path / r["name"]).resolve()).is_file())
 
 
 def excluded_tag(dirs: list[str]) -> str:
