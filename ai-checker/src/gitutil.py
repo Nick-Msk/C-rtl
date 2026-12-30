@@ -231,26 +231,26 @@ class FixTreeId:
                 target = verify_target(tpl, module)
                 print(f"  VERIFY   make {target}  [{wt.name}]", file=sys.stderr)
             
-            cmd = ["make", target]
-            if target.startswith("test-docker"):
-                cmd.append(f"DOCKER_BUILD_DIR={wt / '.docker-build'}")
-            r = subprocess.run(cmd, check=False, cwd=wt / sub,
-                               text=True, capture_output=True)
-            out = (r.stdout or "") + (r.stderr or "")
-            if log_dir is not None:
-                try:
-                    log_dir.mkdir(parents=True, exist_ok=True)
-                    (log_dir / f"{wt.name}__{target}.log").write_text(
-                        out, encoding="utf-8")
-                except OSError:
-                    pass
-            if r.returncode != 0:
-                tail = "\n".join(out.splitlines()[-25:])
-                raise RuntimeError(f"{target} failed:\n{tail}")
-            ok = [ln for ln in out.splitlines()
-                  if ln.strip() and not ln.startswith("make[")]
-            if ok:
-                print(f"  VERIFY   ok {target}: {ok[-1]}", file=sys.stderr)
+                cmd = ["make", target]
+                if target.startswith("test-docker"):
+                    cmd.append(f"DOCKER_BUILD_DIR={wt / '.docker-build'}")
+                r = subprocess.run(cmd, check=False, cwd=wt / sub,
+                                text=True, capture_output=True)
+                out = (r.stdout or "") + (r.stderr or "")
+                if log_dir is not None:
+                    try:
+                        log_dir.mkdir(parents=True, exist_ok=True)
+                        (log_dir / f"{wt.name}__{target}.log").write_text(
+                            out, encoding="utf-8")
+                    except OSError:
+                        pass
+                if r.returncode != 0:
+                    tail = "\n".join(out.splitlines()[-25:])
+                    raise RuntimeError(f"{target} failed:\n{tail}")
+                ok = [ln for ln in out.splitlines()
+                    if ln.strip() and not ln.startswith("make[")]
+                if ok:
+                    print(f"  VERIFY   ok {target}: {ok[-1]}", file=sys.stderr)
         return verify
 
     def commit(self, 
@@ -1047,7 +1047,7 @@ def verify_target(tpl: str, module: str) -> str:
 
 def _run(args) -> int:
     from db.bootstrap import load_db
-    
+
     pp = ProjectPaths.current_or_none()
     if pp is None:
         sys.exit("ERROR: no current project; git artifacts live in the "
