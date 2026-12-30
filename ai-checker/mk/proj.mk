@@ -6,6 +6,9 @@ ai-proj-refresh:   ## re-scan project paths -> projfiles
 ai-proj-list:      ## current project + per-type file counts
 	@$(AI_RUN) src/proj.py list
 
+ai-proj-modulelist:  ## modules of the current project (working set)
+	@$(AI_RUN) src/proj.py list-modules
+
 ai-proj-splitbydir:  ## simplest split: one module per top-level directory
 	@$(AI_RUN) src/proj.py split bydir
 
