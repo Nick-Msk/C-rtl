@@ -19,35 +19,46 @@ import db
 import engines
 import llm
 from common import (
-    AI_ROOT,
-    OUT_ROOT,
-    ROOT,
     acquire_lock,
-    discover_projects,
+    discover_modules,
     gather_files,
     release_lock,
 )
-from gitutil import cleanup_doxy_branches
+from db.bootstrap import load_db
+from gitutil import cleanup_doxy_branches, verify_target
+from paths import ProjectPaths
 from report import add_chunk_usage, fmt_dur, measure, new_usage, usage_line
 
 _DOXY_BLOCK_RE = re.compile(r"/\*\*[!]?.*?\*/", re.DOTALL)   # /** и /*!
+_FORMAT_NUDGE = ("Return ONLY one /** ... */ Doxygen block for this "
+                 "declaration. No prose, no code fence.")
 
 def _load_prompt(lang: str) -> str:
-    p = AI_ROOT / "prompts" / "doxy" / f"prompt.{lang}"
+    p = ProjectPaths.global_prompt_path / "doxy" / f"prompt.{lang}"
     if not p.is_file():
         sys.exit(f"ERROR: doxy prompt missing: {p}")
     return p.read_text(encoding="utf-8")
 
 
-_FORMAT_NUDGE = ("Return ONLY one /** ... */ Doxygen block for this "
-                 "declaration. No prose, no code fence.")
+def _load_file_prompt(lang: str) -> str:
+    p = ProjectPaths.global_prompt_path / "doxy" / f"file.{lang}"
+    if not p.is_file():
+        sys.exit(f"ERROR: doxy file prompt missing: {p}")
+    return p.read_text(encoding="utf-8")
 
 
-def _ask_doxy(label: str, system: str, user: str,
-              model: str, base_url: str,
-              usage: dict | None = None, *, retries: int = 1) -> str | None:
+def _ask_doxy(label: str, 
+              system: str, 
+              user: str,
+              model: str, 
+              base_url: str,
+              usage: dict | None = None, 
+              *, 
+              retries: int = 1,
+              timeout: int) -> str | None:
     """Единственное место, где doxy говорит с LLM: объём, токены,
     сеть, извлечение блока, одна повторная попытка по формату."""
+
     messages = [{"role": "system", "content": system},
                 {"role": "user", "content": user}]
     for attempt in range(retries + 1):
@@ -56,7 +67,6 @@ def _ask_doxy(label: str, system: str, user: str,
             usage["chars"] += c
             usage["lines"] += l
         chunk_usage: dict = {}
-        timeout = db.get_param("doxy", "timeout", 120)
         try:
             raw = llm.chat_once(base_url, 
                                 model, 
@@ -88,17 +98,38 @@ def _has_doxy(o) -> bool:
     return rc.startswith(("/**", "//!"))
 
 
-def _gen_comment(o, model, base_url, system, usage=None) -> str | None:
-    return _ask_doxy(o.cursor.spelling or "<anon>", system, o.text,
-                     model, base_url, usage)
+def _gen_comment(o, 
+                 model, 
+                 base_url, 
+                 system, 
+                 usage=None,
+                 timeout: int = 0) -> str | None:
+    return _ask_doxy(o.cursor.spelling or "<anon>", 
+                     system, 
+                     o.text,
+                     model, 
+                     base_url, 
+                     usage,
+                     timeout=timeout)
 
 
-def _gen_file_comment(file, doxy_list, model, base_url, system,
-                      usage=None) -> str | None:
+def _gen_file_comment(file, 
+                      doxy_list, 
+                      model, 
+                      base_url, 
+                      system,
+                      usage=None,
+                      timeout: int = 0) -> str | None:
     if not doxy_list:
         return None
     user = f"File: {file.name}\n\n" + "\n\n".join(doxy_list)
-    return _ask_doxy(file.name, system, user, model, base_url, usage)
+    return _ask_doxy(file.name, 
+                     system, 
+                     user, 
+                     model, 
+                     base_url, 
+                     usage,
+                     timeout=timeout)
 
 
 def _extract_doxy(raw: str) -> str | None:
@@ -168,16 +199,13 @@ def _insert(file: Path, o, comment: str) -> None:
 
 
 def _verify(module: str, workdir: Path) -> bool:
-    targets = [t.strip().replace("{module}", module)
+    targets = [verify_target(t.strip(), module)
                for t in str(db.get_param("doxy", "verify_targets",
                                          "test-{module}")).split(",")
                if t.strip()]
     for t in targets:
-        r = subprocess.run(["make", t],
-                           cwd=workdir,
-                           check=False,
-                           capture_output=True,
-                           text=True)
+        r = subprocess.run(["make", t], cwd=workdir, check=False,
+                           capture_output=True, text=True)
         if r.returncode != 0:
             print(f"[doxy] VERIFY FAILED: make {t}\n"
                   f"{r.stdout[-2000:]}\n{r.stderr[-1000:]}", file=sys.stderr)
@@ -188,13 +216,6 @@ def _verify(module: str, workdir: Path) -> bool:
 def _git(*args, workdir: Path) -> None:
     subprocess.run(["git", *args], cwd=workdir, check=True,
                    capture_output=True, text=True)
-
-
-def _load_file_prompt(lang: str) -> str:
-    p = AI_ROOT / "prompts" / "doxy" / f"file.{lang}"
-    if not p.is_file():
-        sys.exit(f"ERROR: doxy file prompt missing: {p}")
-    return p.read_text(encoding="utf-8")
 
 
 def _file_comment_span(lines: list[str]) -> tuple[int, int] | None:
@@ -264,17 +285,28 @@ def process(module: str,
             base_url: str,
             lang: str, 
             state: dict) -> None:
-    files = gather_files(ROOT / module)
+
+    pp = ProjectPaths.current()
+    engine_name = str(db.get_param("doxy", "engine", "ast_libclang"))
+    files = gather_files(module)
     if not files:
         print(f"[doxy] {module}: no files", file=sys.stderr)
         return
-    rctx = engines.RunContext(module=module, lang=lang, root=ROOT,
-                              out_root=OUT_ROOT, budget=0, tag_chars=0,
-                              runid=0, engine="ast_libclang")
-    eng = engines.create(db.get_param("doxy", "engine", "ast_libclang"), rctx)
+    rctx = engines.RunContext(module=module, 
+                              lang=lang, 
+                              root=pp.repo_path,
+                              out_root=pp.report_path, 
+                              budget=0, 
+                              tag_chars=0,
+                              runid=0, 
+                              engine="ast_libclang")
+    
+    eng = engines.create(engine_name, rctx)
     system = _load_prompt(lang)
     file_system = _load_file_prompt(lang)
     macro_min_lines = db.get_param("doxy", "macro_min_lines", 2)
+    timeout = int(db.get_param("doxy", "timeout", 120))
+
     workdir = eng.checkout
     processed = created = recreated = changed = 0
     usage = state["usage"]
@@ -315,7 +347,12 @@ def process(module: str,
             had = _has_doxy(o)
             print(f"[doxy]   {f.name}: {o.kind} {o.cursor.spelling} ",
                   end="", file=sys.stderr, flush=True)
-            comment = _gen_comment(o, model, base_url, system, usage=usage)
+            comment = _gen_comment(o, 
+                                   model, 
+                                   base_url, 
+                                   system, 
+                                   usage=usage,
+                                   timeout=timeout)
             if not comment:
                 print("[doxy] SKIP (no doxygen block)", file=sys.stderr, flush=True)
                 continue
@@ -333,8 +370,13 @@ def process(module: str,
                 print(f"[doxy]   {f.name}: @file skipped (no doxygens)",
                       file=sys.stderr, flush=True)
                 continue
-            fc = _gen_file_comment(f, doxy_by_file.get(f, []),
-                                   model, base_url, file_system, usage=usage)
+            fc = _gen_file_comment(f, 
+                                   doxy_by_file.get(f, []),
+                                   model, 
+                                   base_url, 
+                                   file_system, 
+                                   usage=usage,
+                                   timeout=timeout)
             if fc:
                 _insert_file_header(f, fc)
                 changed += 1
@@ -368,6 +410,50 @@ def process(module: str,
                     total_dur=total_dur, branch=branch)
         
 
+def _run(args) -> int:
+    pp = ProjectPaths.current_or_none()
+    if pp is None:
+        sys.exit("ERROR: no current project; doxy needs an attachment "
+                 "(make ai-global-attach …)")
+    load_db(pp.db_path)
+
+    modules = discover_modules()
+    if args.module:
+        if args.module not in modules:
+            sys.exit(f"ERROR: unknown module {args.module!r}; "
+                     f"available: {', '.join(modules)}")
+        modules = [args.module]
+
+    # --cleanup: только ветки, ни сеть ни модель не нужны
+    if args.cleanup:
+        projname = db.projpath_name_for(pp.repo_path)
+        for m in modules:
+            n = cleanup_doxy_branches(projname, m)
+            print(f"[doxy] {m}: removed {n} branch(es)", file=sys.stderr)
+        return 0
+
+    args.base_url = llm.resolve_url(args.base_url)
+    llm.check_health(args.base_url)
+    model = llm.resolve_model(args.base_url, args.model)
+    print(f"[doxy] endpoint={args.base_url} model={model} "
+          f"force={args.force}", file=sys.stderr)
+
+    lang = args.lang or str(db.get_param("doxy", "lang", "en"))
+    lock = acquire_lock()
+    try:
+        state = {"runid": None, "usage": new_usage()}
+        for m in modules:
+            process(m, args.force, model, args.base_url, lang, state)
+        if state["runid"] is not None:
+            db.llmrun_finish(state["runid"], status="ok",
+                             in_tokens=state["usage"]["prompt_tokens"],
+                             out_tokens=state["usage"]["completion_tokens"],
+                             requests=state["usage"]["requests"])
+    finally:
+        release_lock(lock)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Generate Doxygen comments.")
     ap.add_argument("--module")
@@ -377,49 +463,8 @@ def main() -> int:
     ap.add_argument("--base-url", default="")
     ap.add_argument("--cleanup", action="store_true",
                     help="delete ai-doxy-<module>-d* branches and exit")
-    
     ap.add_argument("--lang", default="")
-    args = ap.parse_args()
-
-    import db
-    db.seed_defaults()
-    args.base_url = llm.resolve_url(args.base_url)
-    llm.check_health(args.base_url)
-    model = llm.resolve_model(args.base_url, args.model)
-    print(f"[doxy] endpoint={args.base_url} model={model} force={args.force}",
-          file=sys.stderr)
-
-    
-    projects = [p.name for p in discover_projects()]
-    if args.module:
-        if args.module not in projects:
-            sys.exit(f"ERROR: unknown module '{args.module}'")
-        projects = [args.module]
-
-    if args.cleanup:
-        
-        projname = db.projpath_name_for(ROOT)
-        for p in projects:
-            n = cleanup_doxy_branches(projname, p)
-            print(f"[doxy] {p}: removed {n} branch(es)", file=sys.stderr)
-        return 0
-    
-    lang = args.lang or str(db.get_param("doxy", "lang", "en"))
-
-    lock = acquire_lock()
-    try:
-        state = {"runid": None, "usage": new_usage()}
-        for p in projects:
-            process(p, args.force, model, args.base_url, lang, state)
-        if state["runid"] is not None:
-            db.llmrun_finish(state["runid"], status="ok",
-                            in_tokens=state["usage"]["prompt_tokens"],
-                            out_tokens=state["usage"]["completion_tokens"],
-                            requests=state["usage"]["requests"])
-    finally:
-        release_lock(lock)
-    return 0
-
+    return _run(ap.parse_args())
 
 if __name__ == "__main__":
     raise SystemExit(main())
