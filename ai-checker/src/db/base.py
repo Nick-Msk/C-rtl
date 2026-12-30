@@ -1644,7 +1644,7 @@ def tracker_milestones(tracker: str) -> list[str]:
             (tracker,)).fetchall()]
 
 
-def known_projects() -> list[str]:
+def known_modules() -> list[str]:
     with connect() as con:
         return [r["module"] for r in con.execute(
             "SELECT DISTINCT module FROM report ORDER BY module")]

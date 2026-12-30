@@ -47,7 +47,7 @@ def _print_merge_hints(queue: list[dict]) -> None:
 
 def _tokens_data(module: str | None) -> dict:
     """gather: токены по каждому модулю (пустые отбрасываются)."""
-    projs = [module] if module else db.known_projects()
+    projs = [module] if module else db.known_modules()
     return {p: t for p in projs if (t := db.project_tokens(p))}
 
 
@@ -115,7 +115,7 @@ def _runs_row(r: dict) -> None:
 def _stats_data(module: str | None) -> dict:
     """gather: токены по базлайнам для каждого модуля."""
     limit = int(db.get_param("stats", "count", 5))
-    projs = [module] if module else sorted(db.known_projects())
+    projs = [module] if module else sorted(db.known_modules())
     return {p: db.project_tokens_by_baseline(p, limit) for p in projs}
 
 

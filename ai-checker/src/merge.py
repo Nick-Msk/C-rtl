@@ -14,6 +14,8 @@ import sys
 import db
 import gitutil
 from common import acquire_lock, release_lock
+from db.bootstrap import load_db
+from paths import ProjectPaths
 
 
 def _key(r: dict) -> str:
@@ -35,12 +37,13 @@ def _notify_merged(r: dict, sha: str, base: str,
 
 
 def _cleanup_fix(r: dict, br: str, args) -> None:
-    """Unmount worktree, then delete branch. Silent when the branch is
-    already gone (merge_fix(delete=True) removes it itself)."""
-    if args.keep:
+    """Unmount worktree, then delete branch. Silent when already gone."""
+    if args.keep or not br:
         return
-    gitutil.remove_fix_worktree(gitutil.fix_worktree_path(
-        r["module"], r["runid"], r["chunk_id"], r["local_id"]))
+    by_branch, _ = gitutil.worktree_map()
+    wt = by_branch.get(br)
+    if wt is not None:
+        gitutil.remove_worktree_at(wt)
     if gitutil.branch_exists(br) and not gitutil.delete_branch(br):
         print(f"  warn: cannot delete branch {br}", file=sys.stderr)
 
@@ -173,6 +176,24 @@ def run(args) -> int:
     return 1 if failed else 0
 
 
+def _run(args) -> int:
+    pp = ProjectPaths.current_or_none()
+    if pp is None:
+        sys.exit("ERROR: no current project; "
+                 "make ai-global-attach PROJPATH=<dir> PROJNAME=<name>")
+    load_db(pp.db_path)
+    if args.module:
+        known = db.known_modules()
+        if args.module not in known:
+            sys.exit(f"ERROR: unknown module {args.module!r}; "
+                     f"known: {', '.join(known)}")
+    lock = acquire_lock()
+    try:
+        return run(args)
+    finally:
+        release_lock(lock)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     g = ap.add_mutually_exclusive_group(required=True)
@@ -187,19 +208,8 @@ def main() -> int:
                     help="keep the fix branch after merge (default: delete)")
     ap.add_argument("--all-baselines", action="store_true",
                     help="include fixes from ALL baselines (default: latest only)")
-    args = ap.parse_args()
 
-    if args.module:
-        known = db.known_modules()
-        if args.module not in known:
-            sys.exit(f"ERROR: unknown module {args.module!r}; "
-                     f"known: {', '.join(known)}")
-
-    lock = acquire_lock()
-    try:
-        return run(args)
-    finally:
-        release_lock(lock)
+    return _run(ap.parse_args())
 
 
 if __name__ == "__main__":

@@ -1786,7 +1786,7 @@ def _run(args) -> int:
     lock_fd = acquire_lock()
     try:
         rc, _usage = _run_job(args, jobs)
-        for proj_name in db.known_projects():
+        for proj_name in db.known_modules():
             try:
                 import tracker_common
                 tracker_common.sync_statuses(proj_name)
