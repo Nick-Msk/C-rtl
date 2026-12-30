@@ -90,7 +90,6 @@ def knobs_for(target: str) -> list[str]:
 def list_modules() -> int:
     sys.path.insert(0, str(ROOT / "src"))
     import common
-    import db
     from db.bootstrap import load_db
     from paths import ProjectPaths
 

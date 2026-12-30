@@ -31,7 +31,7 @@ _ngutils_make() {
         MODULE=*)
             local out rc
             out="$(cd "${AI_CHECKER_DIR:-.}" 2>/dev/null && \
-                   uv run scripts/completion.py modules 2>&1)"
+                   uv run --quiet scripts/completion.py modules 2>&1)"
             rc=$?
             if (( rc != 0 )); then
                 zle -M "$out"
@@ -54,27 +54,39 @@ _ngutils_make() {
             return ;;
     esac
 
-    # 2. Если слева уже введена цель — показываем только её кнобы
+    # 2. Если слева уже введена цель — показываем только её неиспользованные кнобы
     local target="" w
-    for w in "${words[2,CURRENT-1]}"; do
-        if [[ "$w" != *=* && "$w" != -* ]]; then
+    local -a used_knobs
+    local -i i
+    for (( i = 2; i < CURRENT; i++ )); do
+        w="${words[i]}"
+        [[ -z "$w" ]] && continue
+        if [[ "$w" == *=* ]]; then
+            used_knobs+=("${w%%=*}=")
+        elif [[ "$w" != -* && -z "$target" ]]; then
             target="$w"
-            break
         fi
     done
 
     if [[ -n "$target" ]]; then
-        local -a knobs
+        local -a knobs filtered
         knobs=(${(f)"$(cd "${AI_CHECKER_DIR:-.}" 2>/dev/null && \
-                       make -f ai-checker.mk _ai_knobs_for TARGET="$target" 2>/dev/null)"})
-        _describe "knobs for $target" knobs -S ''
+                       uv run --quiet scripts/completion.py "$target" 2>/dev/null)"})
+        # Исключаем уже введённые слева кнобы
+        local k
+        for k in "${knobs[@]}"; do
+            if (( ${used_knobs[(Ie)$k]} == 0 )); then
+                filtered+=("$k")
+            fi
+        done
+        (( ${#filtered} )) && _describe "knobs for $target" filtered -S ''
         return
     fi
 
     # 3. Цель ещё не выбрана — показываем список целей
     local -a targets
     targets=(${(f)"$(cd "${AI_CHECKER_DIR:-.}" 2>/dev/null && \
-                     make _targets 2>/dev/null)"})
+                     make -f ai-checker.mk _ai_targets 2>/dev/null)"})
     _describe 'make targets' targets
 }
 
