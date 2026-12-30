@@ -18,19 +18,18 @@ from paths import ProjectPaths
 
 def _discard_git(r: dict) -> None:
     """A rejected fix must not leave a branch + worktree behind."""
-    pp = ProjectPaths.current()
-    try:
-        chunk, local = int(r["chunk_id"]), int(r["local_id"])
-    except (ValueError, TypeError):
-        chunk, local = 0, 0
-    fix = gitutil.FixTreeId(pp, r["module"], r["check_runid"],
-                            chunk, local,
-                            fix_runid=r.get("fix_runid", 0))
-    if fix.discard(force=True):
-        print(f"         discarded {r['fix_branch']} + worktree")
+    branch = r["fix_branch"]
+    if not branch:
+        return
+    _pp = ProjectPaths.current()
+    by_branch, _ = gitutil.worktree_map()
+    wt = by_branch.get(branch)
+    if wt is not None:
+        gitutil.remove_worktree_at(wt)   # логи + unmount, манифест не обязателен
+    if gitutil.delete_branch(branch, force=True):
+        print(f"         discarded {branch}" + (" + worktree" if wt else ""))
     else:
-        print(f"  warn: cannot delete branch {r['fix_branch']}",
-              file=sys.stderr)
+        print(f"  warn: cannot delete branch {branch}", file=sys.stderr)
 
 def run(args) -> int:
     # Full keys are globally unique: an operation must see ALL runs.
