@@ -20,7 +20,6 @@ from pathlib import Path
 
 import db
 from common import acquire_lock, handle_error, rel_display, release_lock
-from db.bootstrap import load_db
 from paths import MODULE_ROOT, ProjectPaths
 
 GIT_NAMESPACE = "ai-baseline"
@@ -1047,6 +1046,8 @@ def verify_target(tpl: str, module: str) -> str:
 
 
 def _run(args) -> int:
+    from db.bootstrap import load_db
+    
     pp = ProjectPaths.current_or_none()
     if pp is None:
         sys.exit("ERROR: no current project; git artifacts live in the "
