@@ -29,6 +29,7 @@ CONFIG   ?=
 .PHONY: ai-global-init ai-global-attach ai-global-list ai-global-delete \
         ai-global-recreatedb ai-global-use ai-global-detach ai-global-apply \
         ai-proj-use ai-proj-detach ai-proj-reset ai-projapply
+
 ai-global-init:       ## create project: dirs + DB + empty lock (PROJNAME=)
 	@$(AI_RUN) src/proj.py init "$(PROJNAME)"
 ai-global-attach:     ## init + point lock at PROJPATH + current + scan
@@ -117,9 +118,5 @@ _ai_targets:
 	                              if m['name'] != '.'))" 2>/dev/null); \
 	 for m in $$mods; do for t in $$stems; do echo "$$t-$$m"; done; done
 	 
-_ai_knobs:
-	@grep -hE '^[A-Z][A-Z0-9_]*[[:space:]]*\?=' $(MAKEFILE_LIST) \
-	  | sed 's/[[:space:]]*\?=.*//' | sort -u | awk '{print $$1 "="}'
-
 _ai_knobs_for:
-	@$(AI_RUN) src/completion.py "$(TARGET)"
+	@$(AI_RUN) scripts/completion.py "$(TARGET)"
