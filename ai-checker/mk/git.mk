@@ -1,11 +1,11 @@
 # mk/git.mk — git-артефакты целевого репо: ветки фиксов, базлайны,
 # mergearea (src/gitutil.py). Категория проектная: gitutil.git()
 # привязан к ROOT = репозиторий текущего проекта.
-# Knob категории: DEL_BRANCHES_ARGS. DRY_RUN остаётся в корне:
+# Knob категории: AI_GIT_EXTRA. DRY_RUN остаётся в корне:
 # его потребляют ещё merge.mk и tracker.mk.
-DEL_BRANCHES_ARGS ?=
+AI_GIT_EXTRA ?=  extra CLI flags passed to src/gitutil.py
 
-AI_GIT_ARGS = $(DEL_BRANCHES_ARGS) \
+AI_GIT_ARGS = $(AI_GIT_EXTRA) \
               $(if $(call ai-true,$(FORCE)),--force,) \
               $(if $(call ai-true,$(DRY_RUN)),--dry-run,)
 

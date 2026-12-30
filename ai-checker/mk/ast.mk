@@ -2,7 +2,8 @@
 # Категория проектная: ast_projparams живёт в check-<projname>.db.
 # Knob категории: AST_CMD. MODULE остаётся в корне — его потребляет
 # ещё config.mk (ai-config-set MODULE= NAME= VALUE=).
-AST_CMD ?= make test
+
+AST_CMD ?= make test	## build command to capture compiler flags from
 
 ai-ast-init:  ## init AST params: MODULE= AST_CMD="make lib-checker"
 	@$(AI_RUN) src/astcfg.py init --module "$(MODULE)" --build-cmd "$(AST_CMD)"

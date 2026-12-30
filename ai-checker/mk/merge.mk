@@ -1,13 +1,14 @@
 # mk/merge.mk — вливание fix-веток (src/merge.py): merge / reconcile.
-# Knobs категории: KEEP, KEY. DRY_RUN остаётся в корне: его потребляют
+# Knobs категории: KEEP. DRY_RUN остаётся в корне: его потребляют
 # ещё git.mk (ai-clean) и tracker.mk (ai-push) — правило «≥2 категорий».
 # ПОРЯДОК ПРАВИЛ НЕ МЕНЯТЬ: ai-merge-sync-% обязан оставаться специфичнее
 # ai-merge-%, иначе 'ai-merge-sync-common' уйдёт в '--module sync-common'.
-KEEP ?=
-KEY  ?=
-AI_MERGE_ARGS = $(if $(call ai-true,$(DRY_RUN)),--dry-run,) $(if $(KEEP),--keep,) \
-                $(if $(KEY),--key "$(KEY)",) \
-		$(if $(FIXLIST),--only "$(FIXLIST)",)
+
+KEEP ?= ## keep the fix branch after merge (default: delete)
+
+AI_MERGE_ARGS = $(if $(call ai-true,$(DRY_RUN)),--dry-run,) \
+                $(if $(call ai-true,$(KEEP)),--keep,) \
+                $(if $(FIXLIST),--only "$(FIXLIST)",)
 
 ai-merge:  ## merge fixed branches, all modules
 	@$(AI_RUN) src/merge.py --all $(AI_MERGE_ARGS)

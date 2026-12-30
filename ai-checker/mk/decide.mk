@@ -2,14 +2,14 @@
 # reject / no-action / reopen. Knobs категории: REASON, ALL_PROJECTS,
 # AI_COMMENT (потребляется только AI_DECIDE_ARGS), сам AI_DECIDE_ARGS.
 # FIXLIST приходит из корня: его также потребляют fix.mk и status.mk.
-REASON       ?=
-ALL_PROJECTS ?=
-AI_COMMENT   ?=
+REASON       ?=	 decision reason text
+ALL_MODULES  ?=  apply decision across all modules
+AI_COMMENT   ?=	 additional comment stored in history
 
 AI_DECIDE_ARGS = $(if $(FIXLIST),--only "$(FIXLIST)",) \
                  $(if $(REASON),--reason "$(REASON)",) \
-                 $(if $(AI_COMMENT),--comment "$(AI_COMMENT)",) \
-                 $(if $(ALL_PROJECTS),--all-modules,)
+                 $(if $(or $(COMMENT),$(AI_COMMENT)),--comment "$(or $(COMMENT),$(AI_COMMENT))",) \
+                 $(if $(call ai-true,$($(ALL_MODULES))),--all-modules,)
 
 ai-reject:  ## reject issues: FIXLIST=93/1/2 [REASON=...]
 	@$(AI_RUN) src/decide.py --status rejected $(AI_DECIDE_ARGS)

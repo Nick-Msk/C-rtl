@@ -2,8 +2,7 @@
 # Категория проектная: работает в AST-checkout текущего проекта.
 # Knobs категории: DOXYLANG, MODEL. FORCE остаётся в корне — его
 # потребляет ещё tracker.mk (ai-push).
-DOXYLANG ?=
-MODEL    ?=
+DOXYLANG ?=  Doxygen comment language: ru/en
 
 ai-doxy-update:  ## generate Doxygen comments, all modules (FORCE=true regenerates)
 	@$(AI_RUN) src/doxy.py $(if $(call ai-true,$(FORCE)),--force,) \

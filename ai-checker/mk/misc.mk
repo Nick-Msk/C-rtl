@@ -1,8 +1,9 @@
 # mk/misc.mk — всё, что не влезло в стадии пайплайна.
 # ai-arch — проектный (архив отчётов), install-completion — инфра
 # инструмента; имя без ai- префикса сохранено намеренно.
-REPORTS_TAR ?=
-SHELL_KIND  ?=
+
+REPORTS_TAR ?= 	## output archive path (default: <proj>-reports.tar.zst)
+SHELL_KIND ?= 	## target shell for completion: zsh | bash
 
 .PHONY: ai-install ai-arch install-completion
 

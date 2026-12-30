@@ -4,16 +4,16 @@
 # ПОРЯДОК ПРАВИЛ НЕ МЕНЯТЬ: ai-fix-commit-% / ai-fix-propose-% обязаны
 # оставаться специфичнее ai-fix-%, иначе 'ai-fix-commit-common' уйдёт
 # в '--module commit-common'.
-AI_FIX_LIMIT     ?=
-AI_FIX_REFETCH   ?=
-AI_FIX_REPROCESS ?=
-AI_FIX_CONFIRM   ?=
+AI_FIX_LIMIT     ?=	 max findings per run (default: params fix.default_limit)
+AI_FIX_REFETCH   ?=	 ignore cached proposal and re-query LLM (1)
+AI_FIX_REPROCESS ?=	 revisit already processed findings (1)
+AI_FIX_CONFIRM   ?=	 pause for [Y/n] confirmation before LLM call (1)
 
 AI_FIX_BASE   = $(if $(FIXLIST),--only "$(FIXLIST)",) \
                 $(if $(AI_FIX_LIMIT),--limit $(AI_FIX_LIMIT),) \
-                $(if $(AI_FIX_REFETCH),--refetch,) \
-                $(if $(AI_FIX_REPROCESS),--reprocess,) \
-                $(if $(AI_FIX_CONFIRM),--confirm,)
+                $(if $(call ai-true,$(AI_FIX_REFETCH)),--refetch,) \
+                $(if $(call ai-true,$(AI_FIX_REPROCESS)),--reprocess,) \
+                $(if $(call ai-true,$(AI_FIX_CONFIRM)),--confirm,)
 AI_FIX_ARGS   = $(AI_FIX_BASE)
 AI_FIX_COMMIT = $(AI_FIX_BASE) --apply
 

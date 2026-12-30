@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Return Make knobs (KEY=) relevant to a given ai-* target."""
+"""Shell completion & help helper for ai-checker Make targets and knobs."""
 from __future__ import annotations
 
+import argparse
 import re
 import sys
 from pathlib import Path
@@ -9,16 +10,24 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MK_FILES = [ROOT / "ai-checker.mk", *sorted((ROOT / "mk").glob("*.mk"))]
 
-_INTERNAL = {"AI_CHECKER_DIR", "AI_CHECKER_ROOT", "AI_CHECKER_PROJECTS", "AI_RUN", "AI_TRUE_WORDS"}
+_INTERNAL = {"AI_CHECKER_DIR", "AI_CHECKER_ROOT", 
+             "AI_CHECKER_PROJECTS", "AI_RUN", "AI_TRUE_WORDS",
+             "AI_RUNS_DIR", "EMBED_PG_DIR"}
+
 _KNOB_RE = re.compile(r"^([A-Z][A-Z0-9_]*)[ \t]*\?=", re.MULTILINE)
+_KNOB_DOC_RE = re.compile(
+    r"^([A-Z][A-Z0-9_]*)[ \t]*\?=[ \t]*[^#\n]*(?:##[ \t]*(.+))?$",
+    re.MULTILINE,
+)
 _ASSIGN_RE = re.compile(r"^([A-Z][A-Z0-9_]*)[ \t]*[:+?]?=[ \t]*((?:[^\n\\]|\\\n)*)", re.MULTILINE)
 _DEFINE_RE = re.compile(r"^define[ \t]+([a-zA-Z0-9_-]+)\n(.*?)^endef", re.MULTILINE | re.DOTALL)
 _RULE_RE = re.compile(r"^([a-zA-Z0-9_%-]+):([^\n]*)(?:\n\t[^\n]*)*", re.MULTILINE)
 _VAR_RE = re.compile(r"\$\(([a-zA-Z0-9_-]+)\)")
 
 
-def _parse_all() -> tuple[set[str], dict[str, str], dict[str, tuple[list[str], str]]]:
+def _parse_all() -> tuple[set[str], dict[str, str], dict[str, str], dict[str, tuple[list[str], str]]]:
     knobs: set[str] = set()
+    docs: dict[str, str] = {}
     macros: dict[str, str] = {}
     rules: dict[str, tuple[list[str], str]] = {}
 
@@ -27,6 +36,9 @@ def _parse_all() -> tuple[set[str], dict[str, str], dict[str, tuple[list[str], s
             continue
         text = path.read_text(encoding="utf-8")
         knobs.update(k for k in _KNOB_RE.findall(text) if k not in _INTERNAL)
+        for name, doc in _KNOB_DOC_RE.findall(text):
+            if name not in _INTERNAL and doc.strip():
+                docs[name] = doc.strip()
         for m in _ASSIGN_RE.finditer(text):
             macros[m.group(1)] = macros.get(m.group(1), "") + " " + m.group(2)
         for m in _DEFINE_RE.finditer(text):
@@ -35,13 +47,12 @@ def _parse_all() -> tuple[set[str], dict[str, str], dict[str, tuple[list[str], s
             tgt = m.group(1)
             deps = [d for d in m.group(2).split() if not d.startswith("#")]
             rules[tgt] = (deps, m.group(0))
-    return knobs, macros, rules
+    return knobs, docs, macros, rules
 
 
 def _match_rule(target: str, rules: dict[str, tuple[list[str], str]]) -> str | None:
     if target in rules:
         return target
-    # Сначала проверяем более длинные шаблоны (ai-fix-propose-% раньше ai-fix-%)
     for pat in sorted(rules, key=len, reverse=True):
         if pat.endswith("-%") and target.startswith(pat[:-1]):
             return pat
@@ -49,7 +60,7 @@ def _match_rule(target: str, rules: dict[str, tuple[list[str], str]]) -> str | N
 
 
 def knobs_for(target: str) -> list[str]:
-    knobs, macros, rules = _parse_all()
+    knobs, _, macros, rules = _parse_all()
     if not target:
         return sorted(f"{k}=" for k in knobs)
 
@@ -87,26 +98,57 @@ def knobs_for(target: str) -> list[str]:
     return sorted(f"{v}=" for v in used)
 
 
-def list_modules() -> int:
+def cmd_knobs(args: argparse.Namespace) -> int:
+    for line in knobs_for(args.target):
+        print(line)
+    return 0
+
+
+def cmd_describe(args: argparse.Namespace) -> int:
+    _, docs, _, _ = _parse_all()
+    used: set[str] = set()
+    for t in args.targets:
+        used.update(k.rstrip("=") for k in knobs_for(t))
+    for k in sorted(used):
+        desc = docs.get(k, "")
+        print(f"  {k + '=':<22} {desc}".rstrip())
+    return 0
+
+
+def cmd_modules(_args: argparse.Namespace) -> int:
     sys.path.insert(0, str(ROOT / "src"))
-    import common
+    import db
     from db.bootstrap import load_db
-    from paths import ProjectPaths
+    from paths import MODULE_ROOT, ProjectPaths
 
     pp = ProjectPaths.current()
     load_db(pp.db_path)
-    for m in common.discover_modules():
-        print(m)
+    for m in db.proj_modules(pp.name):
+        if m["del"] or m["excl"]:
+            continue
+        if m["name"] in (db.AST_SYSTEM_SCOPE, MODULE_ROOT):
+            continue
+        print(m["name"])
     return 0
 
 
 def main() -> int:
-    target = sys.argv[1].strip() if len(sys.argv) > 1 else ""
-    if target == "modules":
-        return list_modules()
-    for line in knobs_for(target):
-        print(line)
-    return 0
+    ap = argparse.ArgumentParser(description="ai-checker completion & help helper")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p_knobs = sub.add_parser("knobs", help="print KEY= knobs for a target")
+    p_knobs.add_argument("target", nargs="?", default="")
+    p_knobs.set_defaults(func=cmd_knobs)
+
+    p_desc = sub.add_parser("describe", help="print KEY= with ## descriptions for targets")
+    p_desc.add_argument("targets", nargs="*")
+    p_desc.set_defaults(func=cmd_describe)
+
+    p_mods = sub.add_parser("modules", help="print active modules of current project")
+    p_mods.set_defaults(func=cmd_modules)
+
+    args = ap.parse_args()
+    return args.func(args)
 
 
 if __name__ == "__main__":

@@ -1,29 +1,15 @@
 # mk/config.mk — конфигурация ТЕКУЩЕГО проекта (src/params.py):
 # реестр params, политика переходов, дампы. Данные живут в
 # check-<projname>.db, поэтому категория проектная, не global.
-ACTOR      ?=
-STATUS     ?=
-NEW_STATUS ?=
-ENABLED    ?=
-VALUE      ?=
-FILENAME   ?=
 
-AI_CONFIG_ARGS ?=
+VALUE 			?= ## parameter value (for ai-config-set)
+FILENAME 		?= ## SQL config dump file path
+AI_CONFIG_ARGS 	?= ## extra flags passed to src/params.py
+
 AI_TRANS_ARGS = $(if $(ACTOR),--actor "$(ACTOR)",) \
                 $(if $(STATUS),--status "$(STATUS)",) \
                 $(if $(NEW_STATUS),--new-status "$(NEW_STATUS)",) \
                 $(if $(ENABLED),--enabled-only,)
-
-# раскрывается В ПАРСЕ в строках-пререквизитах disable/enable,
-# поэтому define обязан стоять выше них в ЭТОМ файле
-define require_actor
-@test -n "$(ACTOR)" || { \
-  echo "ERROR: ACTOR is required for $@"; \
-  echo "usage: make $@ ACTOR=<name> [STATUS=<src> NEW_STATUS=<dst>]"; \
-  echo "       actors/transitions: make ai-config-transitions"; \
-  exit 1; \
-}
-endef
 
 ai-config:  ## list params (GLOBAL=1 — template check.db)
 	@$(AI_RUN) src/params.py $(if $(GLOBAL),--global,) $(AI_CONFIG_ARGS)
@@ -38,7 +24,7 @@ ai-global-config:  ## list params of the template runsdata/check.db
 	@$(AI_RUN) src/params.py --global $(AI_CONFIG_ARGS)
 
 ai-global-config-reload:  ## reseed template runsdata/check.db (FORCE=1 resets values)
-	@$(AI_RUN) src/params.py --global --reload $(if $(FORCE),--force,)
+	@$(AI_RUN) src/params.py --global --reload $(if $(call ai-true,$(FORCE)),--force,)
 
 ai-config-transitions:  ## show status machine (ACTOR=, STATUS=, ENABLED=1)
 	@$(AI_RUN) src/params.py --transitions $(AI_TRANS_ARGS)

@@ -1,12 +1,12 @@
 # mk/db.mk — встроенный PostgreSQL (embed-pg): сборка, кластер, сервер, клиенты.
 # Инфраструктура инструмента: один сервер, DB= выбирает базу внутри него.
 # Все knobs категории свои — их больше никто не потребляет.
-EMBED_PG_DIR ?= $(AI_RUNS_DIR)/embed-pg
-PG_VAR       ?= $(AI_RUNS_DIR)/embed-pg/var
-PG_SOCK       = $(PG_VAR)/pgsock
-PG_LIB        = $(EMBED_PG_DIR)/dist/lib
-PG_PORT      ?= 55432
-DB           ?=
+EMBED_PG_DIR ?= $(AI_RUNS_DIR)/embed-pg		## PostgreSQL: embed-pg harness directory
+PG_VAR       ?= $(AI_RUNS_DIR)/embed-pg/var	## PostgreSQL data & socket directory
+PG_SOCK       = $(PG_VAR)/pgsock			## PostgreSQL unix sock
+PG_LIB        = $(EMBED_PG_DIR)/dist/lib	## PostgreSQL shared libs
+PG_PORT      ?= 55432			##  PostgreSQL TCP port (not used, just for shm)
+DB           ?=	postgres		##  target database name (default: postgres)
 
 EMBED_PG_RUN = $(MAKE) -C "$(EMBED_PG_DIR)" PG_VAR="$(PG_VAR)" PG_PORT="$(PG_PORT)"
 

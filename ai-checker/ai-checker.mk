@@ -8,23 +8,27 @@ AI_RUN = cd "$(AI_CHECKER_DIR)" && \
 	PYTHONPATH="$(AI_CHECKER_DIR)/src" \
 	uv run python
 
+AI_RUNS_DIR  ?= $(AI_CHECKER_DIR)/runsdata
+
 # knobs, используемые ДВУМЯ и более категориями — поэтому global:
-FIXLIST ?=  
-DRY_RUN ?=  
-FORCE ?=  
-ENGINE ?=  
-MODEL ?=
-MODULE ?=   
-NAME ?=     
-ACTOR ?=  
-STATUS ?=  
-NEW_STATUS ?=  
-ENABLED ?=
+FIXLIST    ?=  ## finding keys, e.g. '1/1, 1/3-5', '1/*' or '*'
+DRY_RUN    ?=  ## preview actions without applying changes (1)
+FORCE      ?=  ## force action / override safety & drift checks (1)
+ENGINE     ?=  ## review engine: chunk (default) | ast_libclang
+MODEL      ?=  ## override LLM model name
+MODULE     ?=  ## target module name (default: '.' or all)
+NAME       ?=  ## parameter or entity name
+ACTOR      ?=  ## workflow actor (reviewer, fixer, dev, etc.)
+STATUS     ?=  ## current finding status filter
+NEW_STATUS ?=  ## destination status for transition
+ENABLED    ?=  ## enable (1/y) or disable (0/n) rule/transition
 
 # ── GLOBAL: реестр прикреплений (lock.*) и шаблон check.db ────────
-PROJPATH ?=
-PROJNAME ?=
-CONFIG   ?=
+PROJPATH   ?=  ## path to target repository (for ai-global-attach)
+PROJNAME   ?=  ## project attachment name (e.g. prj1, ngutils)
+CONFIG     ?=  ## path to SQL config dump (for ai-global-recreatedb)
+LLM_API_URL ?= ## override LLM endpoint URL (e.g. http://127.0.0.1:8000)
+GLOBAL 	   ?=  ## target template check.db instead of current project (1)
 
 .PHONY: ai-global-init ai-global-attach ai-global-list ai-global-delete \
         ai-global-recreatedb ai-global-use ai-global-detach ai-global-apply
@@ -127,21 +131,7 @@ ai-%-help:  ## detailed help for category (e.g. make ai-check-help, ai-fix-help)
 	echo ""; \
 	echo "Knobs:"; \
 	tgts=$$(grep -hE '^ai-[a-zA-Z0-9_-]+:' "$$mkfile" | sed 's/:.*//'); \
-	for t in $$tgts; do $(AI_RUN) scripts/completion.py "$$t"; done | sort -u | sed 's/^/  /'
-
-
-# 	@echo "Knobs:"
-# 	@echo "  FIXLIST=\"1/1, 1/7\"       only these findings"
-# 	@echo "  AI_FIX_LIMIT=N           cap (default 50)"
-# 	@echo "  AI_FIX_REFETCH=1         ignore cached proposal"
-# 	@echo "  AI_FIX_REPROCESS=1       revisit terminal statuses"
-# 	@echo "  AI_STATUS_ARGS='--status fixed --list'"
-# 	@echo "  AI_CONFIG_ARGS=--long"
-# 	@echo "  FORCE=1 DRY_RUN=1        (ai-del-branches)"
-# 	@echo "  LLM_API_URL=...          env-override для params llm.url"
-# 	@echo "  PROJNAME=<name>          ai-global-init/attach/use/delete"
-# 	@echo "  FORCE=1                  ai-global-use: switch despite DB/repo drift"
-# 	@echo "  example: make ai-global-use PROJNAME=prj1"
+	$(AI_RUN) scripts/completion.py describe $$tgts
 
 # Machine-readable target list for shell completion.
 # Concrete ai-* targets + per-project expansion. 
@@ -153,8 +143,7 @@ _ai_targets:
 	 mods=$$(cd "$(AI_CHECKER_DIR)" && PYTHONPATH=src uv run --quiet python src/proj.py list-modules 2>/dev/null); \
 	 for m in $$mods; do for t in $$stems; do echo "$$t-$$m"; done; done
 
-	 
 _ai_knobs_for:
-	@$(AI_RUN) scripts/completion.py "$(TARGET)"
+	@$(AI_RUN) scripts/completion.py knobs "$(TARGET)"
 
 install: ai-install

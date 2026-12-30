@@ -1,9 +1,10 @@
 # mk/status.mk — инспекция: статусы находок, статистика, прогоны, токены, show.
-# Knob категории: AI_STATUS_ARGS. FIXLIST приходит из корня (его также
+# Knob категории: FIXLIST. FIXLIST приходит из корня (его также
 # потребляют fix.mk и decide.mk).
 # ПОРЯДОК ПРАВИЛ НЕ МЕНЯТЬ: ai-status-unmerged-% специфичнее ai-status-%,
 # а ai-status-% специфичнее ai-stat-% — иначе 'ai-status-common' уйдёт
 # в ветку stat ('--module us-common'… нет, просто не туда).
+
 AI_STATUS_ARGS = $(if $(FIXLIST),--only "$(FIXLIST)")
 
 ai-status-unmerged:  ## fixed findings awaiting merge, every module

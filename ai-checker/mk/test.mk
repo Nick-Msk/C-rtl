@@ -3,9 +3,11 @@
 # параметров test.*), и не реестр прикреплений (поэтому не
 # ai-global-*). Префикс ai-test- = третий скоуп инструмента.
 # Knob категории: CASE.
-CASE ?=
+
+CASE ?=  ## specific self-test case name (default: run all)
 
 .PHONY: ai-test-init ai-test-run ai-init-selftest ai-selftest
+
 ai-test-init:  ## create/reset the self-test sandbox (repo + test DB + seeds)
 	@$(AI_RUN) tests/runner.py --init
 
