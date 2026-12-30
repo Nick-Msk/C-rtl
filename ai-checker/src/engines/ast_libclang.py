@@ -365,7 +365,7 @@ class Engine(base.Engine):
 
         pp = ProjectPaths.current()
         br = gitutil.FixTreeId(pp, ctx.module, ctx.runid).ref
-        if not gitutil.branch_exists(br):
+        if not br or not gitutil.branch_exists(br):
             return None
         r = gitutil.git("rev-parse", br, check=False)
         return r.stdout.strip() or None
