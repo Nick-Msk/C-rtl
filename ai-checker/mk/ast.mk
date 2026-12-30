@@ -10,8 +10,8 @@ ai-ast-init:  ## init AST params: MODULE= AST_CMD="make lib-checker"
 ai-ast-show:  ## show AST params for MODULE= (default: '.')
 	@$(AI_RUN) src/astcfg.py show --module "$(MODULE)"
 
-ai-ast-init-global:  ## init template check.db (not supported)
-	@echo "ERROR: --global not supported for init (needs a repo)" && exit 1
+# ai-ast-init-global:  ## init template check.db (not supported)
+# 	@echo "ERROR: --global not supported for init (needs a repo)" && exit 1
 
 ai-ast-show-global:  ## show AST params from template check.db
 	@$(AI_RUN) src/astcfg.py --global show --projname "$(PROJNAME)" --module "$(MODULE)"
