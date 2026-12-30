@@ -1,6 +1,6 @@
 #compdef make
 # Zsh completion for ngutils/ai-checker.
-# Requires AI_CHECKER_DIR and AI_DISPATCHER_DIR (set by install-completion.sh).
+# Requires AI_CHECKER_DIR (set by install-completion.sh).
 
 _ai_fixlist_candidates() {
     local project="${1:-}"
@@ -28,15 +28,27 @@ _ngutils_make() {
     fi
 
     case "$cur" in
+        MODULE=*)
+            local out rc
+            out="$(cd "${AI_CHECKER_DIR:-.}" 2>/dev/null && \
+                   uv run scripts/completion.py modules 2>&1)"
+            rc=$?
+            if (( rc != 0 )); then
+                zle -M "$out"
+                return 1
+            fi
+            local -a mods=(${(f)out})
+            compadd -U -P "MODULE=" -- ${(q)mods[@]}
+            return ;;
         ENGINE=*)
-            compadd -P "ENGINE=" -- chunk ast_libclang
+            compadd -U -P "ENGINE=" -- chunk ast_libclang
             return ;;
         FORCE=*|DRY_RUN=*|REFRESH=*|ENABLED=*|VERBOSE=*)
             local prefix="${cur%%=*}="
-            compadd -P "$prefix" -- 1 0 true false
+            compadd -U -P "$prefix" -- 1 0 true false
             return ;;
         DOXYLANG=*)
-            compadd -P "DOXYLANG=" -- ru en
+            compadd -U -P "DOXYLANG=" -- ru en
             return ;;
         *=*)
             return ;;

@@ -5,11 +5,6 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 AI_CHECKER_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-# Dispatcher sits next to ai-checker (kr_book/ngutils); override if not.
-DISPATCHER_DIR="${AI_DISPATCHER_DIR_OVERRIDE:-}"
-if [ -z "$DISPATCHER_DIR" ]; then
-    DISPATCHER_DIR="$(cd "$AI_CHECKER_DIR/../ngutils" 2>/dev/null && pwd || echo "")"
-fi
 
 usage() {
     echo "usage: install-completion.sh [--shell=bash|zsh|auto]" >&2
@@ -41,7 +36,6 @@ detect() {
 KIND="$(detect)"
 echo "[install-completion] shell:        $KIND"
 echo "[install-completion] ai-checker:   $AI_CHECKER_DIR"
-[ -n "$DISPATCHER_DIR" ] && echo "[install-completion] dispatcher:   $DISPATCHER_DIR"
 
 install_zsh() {
     local dest_dir="$HOME/.zsh/completions"
@@ -54,7 +48,6 @@ install_zsh() {
 
 # --- ai-checker completion (added by scripts/install-completion.sh) ---
 export AI_CHECKER_DIR="$AI_CHECKER_DIR"
-export AI_DISPATCHER_DIR="$DISPATCHER_DIR"
 fpath=("$dest_dir" \$fpath)
 autoload -Uz compinit && compinit
 EOF
@@ -74,7 +67,6 @@ install_bash() {
 
 # --- ai-checker completion (added by scripts/install-completion.sh) ---
 export AI_CHECKER_DIR="$AI_CHECKER_DIR"
-export AI_DISPATCHER_DIR="$DISPATCHER_DIR"
 [ -f "$dest" ] && source "$dest"
 EOF
     fi

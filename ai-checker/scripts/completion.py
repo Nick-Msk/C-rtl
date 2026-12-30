@@ -87,8 +87,24 @@ def knobs_for(target: str) -> list[str]:
     return sorted(f"{v}=" for v in used)
 
 
+def list_modules() -> int:
+    sys.path.insert(0, str(ROOT / "src"))
+    import db
+    from db.bootstrap import load_db
+    from paths import ProjectPaths
+
+    pp = ProjectPaths.current()
+    load_db(pp.db_path)
+    for m in db.proj_modules():
+        if not m["excl"]:
+            print(m["name"])
+    return 0
+
+
 def main() -> int:
     target = sys.argv[1].strip() if len(sys.argv) > 1 else ""
+    if target == "modules":
+        return list_modules()
     for line in knobs_for(target):
         print(line)
     return 0
