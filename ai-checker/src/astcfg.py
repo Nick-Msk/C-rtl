@@ -209,9 +209,8 @@ def show_params(projname: str, module: str) -> None:
 
 
 def _run(args) -> int:
-    pp = ProjectPaths.current_or_none()
-    
-    # --global: работаем с шаблоном (только для show)
+    """--global: work with template (show only).
+    Otherwise: current project required."""
     if args.global_db:
         if args.cmd == "init":
             sys.exit("ERROR: --global not supported for init "
@@ -221,39 +220,40 @@ def _run(args) -> int:
         if not pn:
             sys.exit("ERROR: --global requires --projname")
     else:
-        # Без прикрепления — отказ
+        pp = ProjectPaths.current_or_none()
         if pp is None:
             sys.exit("ERROR: no current project; "
                      "make ai-global-attach PROJPATH=<dir> PROJNAME=<name> "
                      "or use --global for template")
         load_db(pp.db_path)
         pn = args.projname or pp.name
-    
+
     if args.cmd == "show":
         show_params(pn, args.module)
         return 0
+
+    # init
+    if not args.build_cmd.strip():  # было args.cmd.strip()
+        sys.exit("ERROR: --build-cmd is required for init "
+                 "(e.g. AST_CMD=\"make lib-checker\")")
     
-    # init: требует прикрепление с repo_path
-    if pp is None or pp.targetrepo_path is None:
-        sys.exit("ERROR: init requires an attached project with a repo; "
-                 "make ai-global-attach PROJPATH=<dir> PROJNAME=<name>")
+    pp = ProjectPaths.current()
+    if pp.targetrepo_path is None:
+        sys.exit("ERROR: init requires an attached project with a repo")
     
     root = pp.repo_path
     if not root.is_dir():
         sys.exit(f"ERROR: repo path does not exist: {root}")
-    
-    if not args.cmd.strip():
-        sys.exit("ERROR: --cmd is required for init "
-                 "(e.g. AST_CMD=\"make lib-checker\")")
-    
-    init_module(pn, args.module, args.cmd, root)
+
+    init_module(pn, args.module, args.build_cmd, root)
     return 0
+
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["init", "show"])
-    ap.add_argument("--cmd", default="",
+    ap.add_argument("--build-cmd", default="",
                     help="build command, e.g. 'make lib-checker'")
     ap.add_argument("--projname", default="")
     ap.add_argument("--module", default=".",
