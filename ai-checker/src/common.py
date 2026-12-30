@@ -193,7 +193,7 @@ def inventory_file(rel: str, module: str) -> dict | None:
 
 
 # TODO: remove that to bootstrap, common must NOT know
-def _alive_modules(pp: ProjectPaths) -> list[dict]:
+def _alive_modules() -> list[dict]:
     """Рабочий набор модулей ТЕКУЩЕГО прикрепления: живые, не excl,
     с файлами. Расположение знает только paths, не common."""
 
