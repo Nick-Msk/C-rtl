@@ -20,6 +20,7 @@ from pathlib import Path
 
 import db
 from common import acquire_lock, handle_error, rel_display, release_lock
+from db.bootstrap import load_db
 from paths import MODULE_ROOT, ProjectPaths
 
 GIT_NAMESPACE = "ai-baseline"
@@ -1045,6 +1046,20 @@ def verify_target(tpl: str, module: str) -> str:
     return tpl.format(module=name, project=pp.name)
 
 
+def _run(args) -> int:
+    pp = ProjectPaths.current_or_none()
+    if pp is None:
+        sys.exit("ERROR: no current project; git artifacts live in the "
+                 "attached repo (make ai-global-attach …)")
+    load_db(pp.db_path)
+    if args.clean:
+        return run_clean(args)
+    if args.clean_baselines:
+        return run_clean_baselines(args)
+    return run_branch_cleanup(args)
+
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="ai-checker git artifacts: branch cleanup and worktree teardown")
@@ -1063,13 +1078,8 @@ def main() -> int:
                       help="nuke mergearea + ALL branches (logs harvested first)")
     mode.add_argument("--clean-baselines", action="store_true",
                       help="remove baselines with no pending work")
-    args = ap.parse_args()
-
-    if args.clean:
-        return run_clean(args)
-    if args.clean_baselines:
-        return run_clean_baselines(args)
-    return run_branch_cleanup(args)
+    
+    return _run(ap.parse_args())
 
 
 if __name__ == "__main__":
