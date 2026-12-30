@@ -496,7 +496,6 @@ def _process_project(name,
         _ingest_and_write(ctx, state, args, runid, total_dur)
         
         state["summaries"].append(_project_summary_line(ctx, total_dur))
-        _push_tracker(ctx["name"], state)
         merge_usage(state["all_usage"], ctx["usage"])
     finally:
         eng.close()
