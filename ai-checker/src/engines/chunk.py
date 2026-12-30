@@ -13,14 +13,12 @@ from pathlib import Path
 
 import bytag
 from common import CPP_EXTS, HEADER_EXTS, lang_of
+from fileutils import _FORWARD_DECL_RE
 
 from . import base
 
 META = {"name": "chunk",
         "descr": "pack files into budget-sized chunks with a shared types digest"}
-
-_FORWARD_DECL_RE = re.compile(r"^\s*(?:struct|union|enum)\s+\w+\s*;\s*$")
-
 
 def _strip_preprocessor(text: str) -> str:
     """Drop preprocessor directives, including multi-line continuations."""
