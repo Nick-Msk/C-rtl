@@ -126,8 +126,9 @@ def seed(con: sqlite3.Connection) -> None:
     for (mod, name) in have:
         con.execute("UPDATE params SET is_del=1 WHERE module=? AND name=?",
                     (mod, name))
-        print(f"[ai-checker] seed: params {mod}.{name} no longer in "
-              f"PARAMS — marked is_del=1 (value kept)", file=sys.stderr)
+        # TODO: need logging system by level
+        #print(f"[ai-checker] seed: params {mod}.{name} no longer in "
+        #      f"PARAMS — marked is_del=1 (value kept)", file=sys.stderr)
 
 
 def report_drift(con: sqlite3.Connection) -> None:

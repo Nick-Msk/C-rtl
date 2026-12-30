@@ -2232,6 +2232,14 @@ def file_exts(*types: str) -> frozenset[str]:
     return current().file_exts(*types)
 
 
+def file_type_by_ext() -> dict[str, str]:
+    return current().file_type_by_ext()
+
+
+def file_type_by_name() -> dict[str, str]:
+    return current().file_type_by_name()
+
+
 def projfilelinks_sync(links: list[tuple[str, str]]) -> dict[str, int]:
     """Дифференциально: лишние удалить, новые вставить, dt существующих
     не сбрасывать."""

@@ -16,7 +16,7 @@ import db
 import db.propagation
 import gitutil
 import parsedepends
-from common import brief_list
+from common import brief_list, discover_modules
 from db.bootstrap import load_db
 from paths import MODULE_ROOT, ProjectPaths
 
@@ -81,6 +81,8 @@ def init(projname: str) -> ProjectPaths:
         load_db(pp.db_path)
         db.propagation.carry_ddls(tpl)
         carried = db.propagation.carry_config_from(tpl)
+        db.report_params_drift()
+
         print(f"[proj] {projname}: cloned {tpl.name} -> {pp.db_path.name}"
               + (f", carried {carried}" if carried else ""),
               file=sys.stderr)
@@ -215,6 +217,8 @@ def use(projname: str,
                      f"       FORCE=1 to switch anyway, then make ai-proj-refresh")
         print(f"[proj] {pp.name}: FORCE=1 — switching despite drift", file=sys.stderr)
     _make_current(pp)
+    db.report_params_drift()
+
     db.projcategories_sync(pp.name)
 
     print(f"[proj] current: {pp.name}")
@@ -277,12 +281,21 @@ def delete(projname: str) -> None:
 
 
 def list_modules() -> None:
+    """Рабочий набор модулей ТЕКУЩЕГО прикрепления — тот же список,
+    что видят check/fix/doxy. Реестр (с excl/del) — не отсюда."""
     pp = ProjectPaths.current_or_none()
     if pp is None:
+        print("[proj] no current project — make ai-global-use PROJNAME=<proj>",
+              file=sys.stderr)
         return
-    load_db(pp.db_path)
-    for m in db.proj_modules(pp.name):
-        print(m["name"])
+    load_db(pp.db_path)          # ДО discover_modules: он читает projmodules
+    try:
+        names = discover_modules()
+    except RuntimeError as exc:  # «has no modules» — сообщением, не трейсбеком
+        sys.exit(f"ERROR: {exc}")
+    for name in names:
+        print(name)
+        
 
 def recreatedb(config_file: str = "") -> None:
     """Пересобрать ШАБЛОН check.db из config/check.sql + сид, затем
@@ -303,6 +316,8 @@ def recreatedb(config_file: str = "") -> None:
             if p.exists():
                 p.unlink()
     load_db(tpl)
+    db.report_params_drift()
+
     print(f"[proj] template rebuilt: {tpl.name} "
           f"(schema v{db.SCHEMA_VERSION})", file=sys.stderr)
     

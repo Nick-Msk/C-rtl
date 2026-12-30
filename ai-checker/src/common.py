@@ -212,7 +212,7 @@ def _alive_modules(pp: ProjectPaths) -> list[dict]:
     if not mods:
         raise RuntimeError(f"{pp.name}: no modules with files; "
                            f"make ai-proj-refresh")
-
+    return mods
 
 def discover_projects() -> list[Path]:
     """Геометрия: корни модулей на диске."""
