@@ -421,6 +421,7 @@ sig_str_desc(int signal)
 
 // ------------------ ETC. -------------------------
 
+/** @brief Decrement the error environment cycle depth, wrapping to the previous cycle when it underflows below zero. */
 static inline int
 err_prevcnt(void) {
 	if (--errenv.depth < 0) {
@@ -430,6 +431,7 @@ err_prevcnt(void) {
 	return errenv.depth;
 }
 
+/** @brief Increment the error environment nesting depth and return the new depth, resetting to zero and incrementing the overall cycle count when the depth reaches @c ERR_CYCLE_CNT. */
 static inline int
 err_nextcnt(void) {
 	if (++errenv.depth >= ERR_CYCLE_CNT) {
@@ -439,6 +441,9 @@ err_nextcnt(void) {
 	return errenv.depth;
 }
 
+/** @brief Returns a pointer to the current (topmost) signal jump buffer in the error environment stack.
+ *  @return Pointer to the current @c sigjmp_buf entry, i.e. the element at the current depth of the error environment.
+ */
 static inline sigjmp_buf *
 err_getcurrsigbuf () {
     return errenv.env + errenv.depth;
@@ -592,6 +597,17 @@ err_getcurrsigbuf () {
 // SYSTEM block
 // system, with action and signal (common)
 
+/**
+ * @brief Raise a system-level error with the specified action, delegating to the general raise mechanism.
+ *
+ * Expands to a call to @c _generalraiseact with the error domain set to @c ERR_SYS
+ * and the sub-code fixed at 0.
+ *
+ * @param retcode  The return code to associate with the raised error.
+ * @param ACTION   The action to perform (e.g., fatal, warning, or user-defined).
+ * @param msg     A format string describing the error message.
+ * @param ...     Additional arguments corresponding to format specifiers in @p msg.
+ */
 #define _sysraiseact(retcode, ACTION, msg, ...) \
     _generalraiseact(retcode, ERR_SYS, ACTION, 0, msg, ##__VA_ARGS__)
 
