@@ -24,7 +24,6 @@ ENABLED ?=
 # ── GLOBAL: реестр прикреплений (lock.*) и шаблон check.db ────────
 PROJPATH ?=
 PROJNAME ?=
-PROJECT  ?=
 CONFIG   ?=
 
 .PHONY: ai-global-init ai-global-attach ai-global-list ai-global-delete \
@@ -124,4 +123,3 @@ _ai_knobs:
 
 _ai_knobs_for:
 	@$(AI_RUN) src/completion.py "$(TARGET)"
-	
