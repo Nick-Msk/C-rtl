@@ -206,17 +206,12 @@ def _context() -> ProjectPaths:
 
 # TODO: remove that to bootstrap, common must NOT know
 def _alive_modules(pp: ProjectPaths) -> list[dict]:
-    """Живые модули: один запрос, один отказ. Песочница — из каталогов."""
-    if ProjectPaths.current_or_none() is None:
-        root = pp.repo_path
-        return [{"name": p.name, "relativepath": p.name}
-                for p in sorted(root.iterdir())
-                if p.is_dir() and (p / "src").is_dir()]
+
     import db
-    mods = [m for m in db.proj_modules() if not m["excl"]]
+    mods = [m for m in db.proj_modules(with_files=True) if not m["excl"]]
     if not mods:
-        raise RuntimeError(f"{pp.name} has no modules; make ai-proj-refresh")
-    return mods
+        raise RuntimeError(f"{pp.name}: no modules with files; "
+                           f"make ai-proj-refresh")
 
 
 def discover_projects() -> list[Path]:
