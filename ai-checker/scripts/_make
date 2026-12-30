@@ -11,24 +11,22 @@ _ai_fixlist_candidates() {
 _ngutils_make() {
     local cur="${words[CURRENT]}"
 
-    # 1. Подстановка значений для уже набранного KNOB=...
-    if [[ "$cur" == FIXLIST=* ]]; then
-        local project="" w
-        for w in "${words[@]}"; do
-            case "$w" in
-                ai-fix-propose-*) project="${w#ai-fix-propose-}" ;;
-                ai-fix-commit-*)  project="${w#ai-fix-commit-}"  ;;
-                ai-fix-*)          project="${w#ai-fix-}"          ;;
-            esac
-        done
-        local -a keys
-        keys=(${(f)"$(_ai_fixlist_candidates "$project")"})
-        compadd -P "FIXLIST=" -- ${(q)keys[@]}
-        return
-    fi
-
     case "$cur" in
+        FIXLIST=*)
+            compset -P '*='
+            local project="" w
+            for w in "${words[@]}"; do
+                case "$w" in
+                    ai-fix-propose-*) project="${w#ai-fix-propose-}" ;;
+                    ai-fix-commit-*)  project="${w#ai-fix-commit-}"  ;;
+                    ai-fix-*)          project="${w#ai-fix-}"          ;;
+                esac
+            done
+            local -a keys=(${(f)"$(_ai_fixlist_candidates "$project")"})
+            compadd -S ' ' -- ${(q)keys[@]}
+            return ;;
         MODULE=*)
+            compset -P '*='
             local out rc
             out="$(cd "${AI_CHECKER_DIR:-.}" 2>/dev/null && \
                    uv run --quiet scripts/completion.py modules 2>&1)"
@@ -38,17 +36,19 @@ _ngutils_make() {
                 return 1
             fi
             local -a mods=(${(f)out})
-            compadd -U -P "MODULE=" -- ${(q)mods[@]}
+            compadd -S ' ' -- ${(q)mods[@]}
             return ;;
         ENGINE=*)
-            compadd -U -P "ENGINE=" -- chunk ast_libclang
+            compset -P '*='
+            compadd -S ' ' -- chunk ast_libclang
             return ;;
         FORCE=*|DRY_RUN=*|REFRESH=*|ENABLED=*|VERBOSE=*)
-            local prefix="${cur%%=*}="
-            compadd -U -P "$prefix" -- 1 0 true false
+            compset -P '*='
+            compadd -S ' ' -- 1 0 true false
             return ;;
         DOXYLANG=*)
-            compadd -U -P "DOXYLANG=" -- ru en
+            compset -P '*='
+            compadd -S ' ' -- ru en
             return ;;
         *=*)
             return ;;
