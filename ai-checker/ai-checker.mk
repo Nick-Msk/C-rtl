@@ -48,13 +48,9 @@ ai-global-use:  ## switch current attachment (PROJNAME=; verifies DB↔repo, FOR
 ai-global-detach:     ## drop attachment (PROJNAME=, empty = current); DB kept
 	@$(AI_RUN) src/proj.py detach "$(PROJNAME)"
 ai-global-apply:      ## carry template into project DBs (PROJECT=, empty=all)
-	@$(AI_RUN) src/projapply.py $(if $(PROJECT),--project $(PROJECT),)
-
-LLM_API_URL ?=
-
+	@$(AI_RUN) src/projapply.py $(if $(PROJNAME),--project $(PROJNAME),)
 ai-global-models:  ## list models loaded by the LLM server
-	@cd "$(AI_CHECKER_DIR)" && LLM_API_URL="$(LLM_API_URL)" \
-	@$(AI_RUN) python src/check.py --models
+	@LLM_API_URL="$(LLM_API_URL)" $(AI_RUN) src/check.py --models
 
 # РАСШИРЯЕТСЯ В ПАРСЕ: строка $(require_actor) в mk/config.mk не рецепт,
 # поэтому define обязан стоять ВЫШЕ include.
@@ -114,7 +110,11 @@ ai-help-all:  ## full flat list of all targets
 	    sed 's/:.*## /\t/' | sort -u | \
 	    awk -F'\t' '{gsub(/%/,"<n>",$$1); printf "  make %-28s %s\n",$$1,$$2}'
 
-ai-%-help:  ## detailed help for category (e.g. make ai-check-help, ai-fix-help)
+AI_CATEGORIES   := $(basename $(notdir $(wildcard $(AI_CHECKER_DIR)/mk/*.mk)))
+AI_HELP_TARGETS := $(addprefix ai-,$(addsuffix -help,$(AI_CATEGORIES)))
+.PHONY: $(AI_HELP_TARGETS)
+
+$(AI_HELP_TARGETS): ai-%-help:  ## detailed help for category (e.g. make ai-check-help, ai-fix-help)
 	@mkfile="$(AI_CHECKER_DIR)/mk/$*.mk"; \
 	if [ ! -f "$$mkfile" ]; then \
 	    echo "Unknown category '$*'. Available:"; \
@@ -136,7 +136,6 @@ ai-%-help:  ## detailed help for category (e.g. make ai-check-help, ai-fix-help)
 # Machine-readable target list for shell completion.
 # Concrete ai-* targets + per-project expansion. 
 _ai_targets:
-	_ai_targets:
 	@grep -hE '^ai-[a-zA-Z0-9_-]+:' $(MAKEFILE_LIST) | sed 's/:.*//' | sort -u
 	@stems=$$(grep -hE '^ai-[a-zA-Z0-9_-]+-%:' $(MAKEFILE_LIST) \
 	          | sed 's/-%:.*//' | sort -u | grep -v '^ai-proj-split$$'); \

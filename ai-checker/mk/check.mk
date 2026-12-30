@@ -1,6 +1,6 @@
 # mk/check.mk — запуск ревью (src/check.py)
-REFRESH        ?=	 ignore earlier rejected/no-action decisions (1)
-AI_CHECK_EXTRA ?=	 extra CLI flags passed to src/check.py
+REFRESH        ?= ## ignore earlier rejected/no-action decisions (1)
+AI_CHECK_EXTRA ?= ## extra CLI flags passed to src/check.py
 AI_CHECK_REFRESH = $(if $(call ai-true,$(REFRESH)),--no-carry,)
 
 ai-check:  ## review ALL modules of the CURRENT project

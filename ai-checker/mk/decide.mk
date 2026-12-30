@@ -2,9 +2,9 @@
 # reject / no-action / reopen. Knobs категории: REASON, ALL_PROJECTS,
 # AI_COMMENT (потребляется только AI_DECIDE_ARGS), сам AI_DECIDE_ARGS.
 # FIXLIST приходит из корня: его также потребляют fix.mk и status.mk.
-REASON       ?=	 decision reason text
-ALL_MODULES  ?=  apply decision across all modules
-AI_COMMENT   ?=	 additional comment stored in history
+REASON       ?=	## decision reason text
+ALL_MODULES  ?= ## apply decision across all modules
+AI_COMMENT   ?=	## additional comment stored in history
 
 AI_DECIDE_ARGS = $(if $(FIXLIST),--only "$(FIXLIST)",) \
                  $(if $(REASON),--reason "$(REASON)",) \
