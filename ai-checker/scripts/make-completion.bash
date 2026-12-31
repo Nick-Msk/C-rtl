@@ -1,10 +1,10 @@
-# Bash completion for ngutils/ai-checker make targets.
+# Bash completion for ai-checker make targets.
 # Requires AI_CHECKER_DIR (set by install-completion.sh).
 
 _ai_fixlist_candidates() {
     # $1 = project name (may be empty for all projects)
     (cd "${AI_CHECKER_DIR:-.}" 2>/dev/null && \
-     uv run --quiet src/fixlist_candidates.py "$1" 2>/dev/null) || true
+     PYTHONPATH=src uv run --quiet src/fixlist_candidates.py "$1" 2>/dev/null) || true
 }
 
 _ngutils_make() {
@@ -36,7 +36,7 @@ _ngutils_make() {
         MODULE=*)
             local out rc val="${cur#MODULE=}"
             out=$(cd "${AI_CHECKER_DIR:-.}" 2>/dev/null && \
-                  uv run --quiet scripts/completion.py modules 2>&1)
+                  PYTHONPATH=src uv run --quiet scripts/completion.py modules 2>&1)
             rc=$?
             if (( rc != 0 )); then
                 printf '\n%s\n' "$out" >&2
@@ -82,7 +82,7 @@ _ngutils_make() {
     if [[ -n "$target" ]]; then
         local knobs filtered="" k
         knobs=$(cd "${AI_CHECKER_DIR:-.}" 2>/dev/null && \
-                uv run --quiet scripts/completion.py knobs "$target" 2>/dev/null)
+                PYTHONPATH=src uv run --quiet scripts/completion.py knobs "$target" 2>/dev/null)
         for k in $knobs; do
             [[ -z "${used_knobs[$k]+_}" ]] && filtered+=" $k"
         done
