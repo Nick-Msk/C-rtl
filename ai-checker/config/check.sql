@@ -510,5 +510,23 @@ CREATE TABLE IF NOT EXISTS fix_patterns (
     UNIQUE(name, enginetype)
 );
 
-PRAGMA user_version = 24;
+CREATE TABLE fixlist_mapping (
+        id          INTEGER PRIMARY KEY REFERENCES issue(id) ON DELETE CASCADE,
+        module      TEXT    NOT NULL,
+        runid       INTEGER NOT NULL REFERENCES llmruns(runid),
+        finding_id  TEXT    NOT NULL,
+        chunk_id    INTEGER NOT NULL,
+        local_id    INTEGER NOT NULL,
+        graph_name  TEXT,
+        dt          TEXT    NOT NULL
+    );
+
+CREATE UNIQUE INDEX fixlist_addr_uk
+        ON fixlist_mapping(module, runid, chunk_id, local_id);
+
+CREATE UNIQUE INDEX fixlist_graph_uk
+        ON fixlist_mapping(module, runid, graph_name, local_id)
+        WHERE graph_name IS NOT NULL
+
+PRAGMA user_version = 26;
 
