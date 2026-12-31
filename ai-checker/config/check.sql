@@ -526,7 +526,7 @@ CREATE UNIQUE INDEX fixlist_addr_uk
 
 CREATE UNIQUE INDEX fixlist_graph_uk
         ON fixlist_mapping(module, runid, graph_name, local_id)
-        WHERE graph_name IS NOT NULL
+        WHERE graph_name IS NOT NULL;
 
 PRAGMA user_version = 26;
 
