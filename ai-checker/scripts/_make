@@ -71,7 +71,7 @@ _ngutils_make() {
     if [[ -n "$target" ]]; then
         local -a knobs filtered
         knobs=(${(f)"$(cd "${AI_CHECKER_DIR:-.}" 2>/dev/null && \
-                       uv run --quiet scripts/completion.py "$target" 2>/dev/null)"})
+                       uv run --quiet scripts/completion.py knobs "$target" 2>/dev/null)"})
         # Исключаем уже введённые слева кнобы
         local k
         for k in "${knobs[@]}"; do

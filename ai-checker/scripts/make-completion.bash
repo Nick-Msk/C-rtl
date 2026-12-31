@@ -82,7 +82,7 @@ _ngutils_make() {
     if [[ -n "$target" ]]; then
         local knobs filtered="" k
         knobs=$(cd "${AI_CHECKER_DIR:-.}" 2>/dev/null && \
-                uv run --quiet scripts/completion.py "$target" 2>/dev/null)
+                uv run --quiet scripts/completion.py knobs "$target" 2>/dev/null)
         for k in $knobs; do
             [[ -z "${used_knobs[$k]+_}" ]] && filtered+=" $k"
         done
