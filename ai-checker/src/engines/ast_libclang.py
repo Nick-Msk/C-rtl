@@ -776,6 +776,11 @@ class Engine(base.Engine):
         Shared by units() (review) and the doxy generator, so the
         parse pipeline lives in ONE place."""
         paths = self._select(files)
+        if not [p for p in paths if p.suffix.lower() not in HEADER_EXTS]:
+            sys.exit(f"ERROR: {self.module}: nothing to compile — selected "
+                     f"{len(paths)} file(s), all headers. "
+                     f"ast_projparams.sources={sorted(self._built())} must be "
+                     f"REPO-relative (inventory anchor); re-run ai-ast-init")
         by_file, failed = self._parse_sources(paths, self._flags())
         by_file = {f: o for f, o in by_file.items() if f in set(paths)}
         return by_file, failed, paths

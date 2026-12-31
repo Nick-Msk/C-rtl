@@ -628,11 +628,22 @@ def _heal_empty_report(report_id: int, runid: int | None,
               f"+{added} issue(s) (runid={runid})", file=sys.stderr)
 
 
-def _insert_issues(con, report_id: int, 
+def _insert_issues(con, 
+                   report_id: int, 
                    runid: int,
                    findings: list[dict], 
                    now: str,
                    engine: str = "chunk") -> int:
+    from . import fixlist_mapping
+
+    row = con.execute("SELECT module FROM report WHERE id = ?",
+                      (report_id,)).fetchone()
+    module = row["module"] if row else ""
+    if findings and not (module and runid):
+        print(f"[ai-checker] db: report {report_id}: module={module!r} "
+              f"runid={runid!r} — fixlist_mapping skipped (legacy row)",
+              file=sys.stderr)
+
     inserted = skipped = 0
     for f in findings:
         fid = f.get("id", "")
@@ -644,7 +655,7 @@ def _insert_issues(con, report_id: int,
             continue
         title = f["text"].splitlines()[0][:120]
         try:
-            con.execute(
+            cur = con.execute(
                 "INSERT INTO issue "
                 "(report_id, runid, finding_id, chunk_id, local_id, "
                 " section, title, text, status, engine, symbol, graph_name, dt) "
@@ -655,17 +666,28 @@ def _insert_issues(con, report_id: int,
             inserted += 1
         except sqlite3.IntegrityError:
             skipped += 1
+        if module and runid:
+            fixlist_mapping.add_con(
+                con, cur.lastrowid, 
+                module=module, 
+                runid=runid,
+                finding_id=fid, 
+                chunk_id=chunk_id, 
+                local_id=local_id,
+                graph_name=f.get("graph_name") or None, now=now)
     if skipped:
         print(f"  ERROR: {skipped} duplicate finding(s) skipped",
               file=sys.stderr)
     return inserted
 
 
-def ingest_report(*, module: str, 
+def ingest_report(*, 
+                  module: str, 
                   report_key: str, 
                   model: str,
-                  kind: str, started: 
-                  datetime, duration_s: float,
+                  kind: str, 
+                  started: datetime, 
+                  duration_s: float,
                   findings: list[dict],
                   runid: int | None = None,
                   baseline_branch: str | None = None,
