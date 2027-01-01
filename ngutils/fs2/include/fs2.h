@@ -254,7 +254,7 @@ fs2_cstr(const fs2 *s) { return s->v;   }
 static inline bool          
 fs2_is_static   (const fs2 *s) { return (s->flags & FS2_STATIC)    != 0; }
 
-/** @brief Check if the buffer is a caller-owned fixed-size buffer (FS2LOCAL). */
+/** @brief Check if the buffer is a caller-owned fixed-size buffer (FS2_LOCAL). */
 static inline bool          
 fs2_is_local    (const fs2 *s) { return (s->flags & FS2_LOCAL)     != 0; }
 
