@@ -640,9 +640,8 @@ def _insert_issues(con,
                       (report_id,)).fetchone()
     module = row["module"] if row else ""
     if findings and not (module and runid):
-        print(f"[ai-checker] db: report {report_id}: module={module!r} "
-              f"runid={runid!r} — fixlist_mapping skipped (legacy row)",
-              file=sys.stderr)
+        raise RuntimeError(f"report {report_id}: module={module!r} "
+                           f"runid={runid!r} — cannot address findings")
 
     inserted = skipped = 0
     for f in findings:
@@ -666,6 +665,7 @@ def _insert_issues(con,
             inserted += 1
         except sqlite3.IntegrityError:
             skipped += 1
+            continue
         if module and runid:
             fixlist_mapping.add_con(
                 con, 
@@ -909,7 +909,7 @@ def save_proposal(report_path,
              _now_iso()))
         return True
 
-def latest_runid_by_project() -> dict[str, int]:
+def latest_runid_by_module() -> dict[str, int]:
     """Most recent check-runid per module (from report.run_id).
 
     Used by 'make ai-status' to label each row as 'module(N)' so the
@@ -1620,10 +1620,11 @@ def remote_tickets_to_close(module: str, keep_runid: int) -> list[dict]:
     with connect() as con:
         rows = con.execute(
             "SELECT rm.issue_id, rm.backend, rm.remote_id, rm.remote_url, "
-            "       i.runid, i.chunk_id, i.local_id, i.status "
+            "       m.runid, m.chunk_id, m.local_id, i.status "
             "FROM issue_remote rm "
             "JOIN issue i ON i.id = rm.issue_id "
             "JOIN report r ON r.id = i.report_id "
+            "JOIN fixlist_mapping m ON m.id = rm.issue_id "
             "WHERE r.module = ? AND r.run_id != ? "
             "  AND rm.closed = 0 AND rm.dry = 0 AND rm.remote_id != ''",
             (module, keep_runid)).fetchall()
@@ -1703,37 +1704,6 @@ def mark_remote_status(issue_id: int, backend: str, remote_status: str) -> None:
             "UPDATE issue_remote SET remote_status = ?, dt = ? "
             "WHERE issue_id = ? AND backend = ?",
             (remote_status, _now_iso(), issue_id, backend))
-
-
-def keys_by_remote(ref: str, project: str | None = None
-                   ) -> list[tuple[int, int, int]]:
-    """Resolve a tracker ticket ref ('30', 'gitea:30', 'PROJ-42') to
-    issue keys. Only LIVE links count: dry=0 and remote_id != ''."""
-
-    backend, _, rid = ref.partition(":")
-    if not rid:
-        backend, rid = "", backend
-    q = ("SELECT i.runid, i.chunk_id, i.local_id "
-         "FROM issue_remote rm JOIN issue i ON i.id = rm.issue_id "
-         "JOIN report r ON r.id = i.report_id "
-         "WHERE rm.remote_id = ? AND rm.dry = 0 AND rm.remote_id != '' ")
-    params: list = [rid]
-    if backend:
-        q += "AND rm.backend = ? "
-        params.append(backend)
-    if project:
-        q += "AND r.module = ? "
-        params.append(project)
-    with connect() as con:
-        rows = con.execute(q, params).fetchall()
-    return [(r["runid"], r["chunk_id"], r["local_id"]) for r in rows]
-
-
-def fixlist_matcher(raw: str, module: str | None = None):
-    """parse_fixlist with tracker-ticket resolution wired in."""
-    from common import parse_fixlist
-    return parse_fixlist(
-        raw, ticket_resolver=lambda ref: keys_by_remote(ref, module))
 
 
 def llmrun_set_baseline(runid: int, baseline_runid: int | None) -> None:
@@ -2310,6 +2280,39 @@ def tracker_mapping_dict(backend: str) -> dict[str, str]:
 
 
 def fixlist_select(module: str | None, expr: str, *,
-                   latest: bool = False) -> list[int] | None:
+                   latest: bool = False,
+                   report_key: str | None = None) -> list[int] | None:
     from . import fixlist_mapping
-    return fixlist_mapping.select(module, expr, latest=latest)
+    ids = fixlist_mapping.select(module, expr, latest=latest)
+    if ids is None or report_key is None or not ids:
+        return ids
+    ph = ",".join("?" * len(ids))
+    with connect() as con:
+        rows = con.execute(
+            "SELECT id FROM issue WHERE report_id = "
+            f"(SELECT id FROM report WHERE path = ?) AND id IN ({ph})",
+            (report_key, *ids)).fetchall()
+    return [r["id"] for r in rows]
+
+
+def reports_of_runs(runids: list[int]) -> list[dict]:
+    if not runids:
+        return []
+    ph = ",".join("?" * len(runids))
+    with connect() as con:
+        return [dict(r) for r in con.execute(
+            "SELECT DISTINCT module, engine, run_id, path FROM report "
+            f"WHERE run_id IN ({ph}) ORDER BY run_id", runids)]
+
+
+def issue_id_con(con, report_key: str, finding) -> int | None:
+    """(report, chunk, local) -> issue.id через mapping.
+    Единственный резолвер одиночной находки; остальные — по id."""
+    _fid, chunk_id, local_id = _key_for(finding)
+    row = con.execute(
+        "SELECT m.id FROM fixlist_mapping m "
+        "JOIN issue i ON i.id = m.id "
+        "JOIN report r ON r.id = i.report_id "
+        "WHERE r.path = ? AND m.chunk_id = ? AND m.local_id = ?",
+        (report_key, chunk_id, local_id)).fetchone()
+    return row["id"] if row else None

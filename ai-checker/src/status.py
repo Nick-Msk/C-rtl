@@ -38,7 +38,7 @@ def _print_merge_hints(queue: list[dict]) -> None:
     print()
     for proj, ks in sorted(by_proj.items()):
         print(f"merge:   make ai-merge-{proj}  FIXLIST=\"{','.join(ks)}\"")
-    latest = db.latest_runid_by_project()
+    latest = db.latest_runid_by_module()
     stale = [r["key"] for r in queue
              if latest.get(r["module"]) != r["check_runid"]]
     if stale:
@@ -166,16 +166,17 @@ def _print_rows(rows: list[dict]) -> None:
 
 
 def _select_issues(module, status, all_runs, only) -> list[dict] | None:
-    """None = FIXLIST не совпал ни с чем (предупреждение уже выведено)."""
+    """None = FIXLIST не совпал ни с чем (предупреждение уже выведено).
+    Скоуп задаётся строками: latest_only-вью против всех прогонов."""
+
+    from db import fixlist_mapping as fm
     rows = db.list_issues(module=module, status=status,
                           latest_only=not all_runs)
-    if not only:
+    ids = fm.select(module, only)
+    if ids is None:                      # фильтра нет
         return rows
-    matcher = db.fixlist_matcher(only, module=module)
-    if matcher is None:
-        sys.exit(f"ERROR: cannot parse FIXLIST {only!r}")
-    rows = [r for r in rows
-            if matcher((r["check_runid"], r["chunk_id"], r["local_id"]))]
+    keep = set(ids)
+    rows = [r for r in rows if r["id"] in keep]
     if not rows:
         print(f"warn: FIXLIST matched nothing: {only!r}", file=sys.stderr)
         return None
@@ -224,7 +225,7 @@ def _print_header(module: str) -> None:
     if pp is not None:
         print(f"project: {pp.name}")
 
-    rid = db.latest_runid_by_project().get(module)
+    rid = db.latest_runid_by_module().get(module)
     if rid:
         print(f"runid: {rid}")
 
@@ -301,7 +302,7 @@ def cmd_stats(module: str | None, as_json: bool) -> int:
 def cmd_summary(as_json: bool) -> int:
     by, cols = _summary_data()
     if as_json:
-        runids = db.latest_runid_by_project()
+        runids = db.latest_runid_by_module()
         out = {}
         for proj, counts in by.items():
             counts["_runid"] = runids.get(proj)
@@ -461,8 +462,15 @@ def cmd_list(module, status, as_json, keys_only, all_runs, only="") -> int:
 def _run(args) -> int:
     # БД процесса: текущий проект, без него — шаблон.
     # Статус-доска может вызываться и без прикреплённого проекта.
-    pp = ProjectPaths.current_or_none()
-    load_db(pp.db_path if pp else ProjectPaths.global_initdb_path)
+    if args.global_db:
+        load_db(ProjectPaths.global_initdb_path)
+    else:
+        pp = ProjectPaths.current_or_none()
+        if pp is None:
+            sys.exit("ERROR: no current project; "
+                     "make ai-global-attach PROJPATH=<dir> PROJNAME=<name> "
+                     "or --global for the template board")
+        load_db(pp.db_path)
 
     if args.list_statuses:
         return cmd_list_statuses(args.json)
@@ -514,6 +522,9 @@ def main() -> int:
     ap.add_argument("--stats", action="store_true",
                     help="per-baseline volume/token stats, newest first "
                          "(stats.count baselines)")
+    ap.add_argument("--global", dest="global_db", action="store_true",
+                    help="template check.db board (no attachment needed)")
+    
     return _run(ap.parse_args())
 
 

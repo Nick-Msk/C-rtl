@@ -17,19 +17,13 @@ from paths import ProjectPaths
 
 
 def _discard_git(r: dict) -> None:
-    """A rejected fix must not leave a branch + worktree behind."""
-    branch = r["fix_branch"]
-    if not branch:
-        return
-    _pp = ProjectPaths.current()
-    by_branch, _ = gitutil.worktree_map()
-    wt = by_branch.get(branch)
-    if wt is not None:
-        gitutil.remove_worktree_at(wt)   # логи + unmount, манифест не обязателен
-    if gitutil.delete_branch(branch, force=True):
-        print(f"         discarded {branch}" + (" + worktree" if wt else ""))
+    """A rejected/abandoned fix must not leave a branch + worktree behind."""
+    if gitutil.FixTreeId.discard_recorded(r["fix_branch"]):
+        print(f"         discarded {r['fix_branch']}")
     else:
-        print(f"  warn: cannot delete branch {branch}", file=sys.stderr)
+        print(f"  warn: cannot delete branch {r['fix_branch']}",
+              file=sys.stderr)
+        
 
 def run(args) -> int:
     # Full keys are globally unique: an operation must see ALL runs.
@@ -57,28 +51,19 @@ def run(args) -> int:
 
     rc = 0
     for r in rows:
-        # A hand-merged fix must be RECORDED, not rejected: marking it
-        # rejected would lie about history, and -D would drop the label.
-        if (args.status == db_conf.STATUS_REJECTED 
+        # A hand-merged fix must be RECORDED, not rejected. Отказ —
+        # ни БД, ни трекер не трогаем.
+        if (args.status == db_conf.STATUS_REJECTED
                 and r["fix_commit"]
                 and gitutil.commit_exists(r["fix_commit"])
                 and gitutil.is_ancestor(r["fix_commit"])):
             print(f"{r['module']:<8} {r['key']:<14} already in HEAD — "
                   f"run ai-merge to record it", file=sys.stderr)
-            try:
-                import tracker_common
-                if args.status == db_conf.STATUS_ADDED:
-                    tracker_common.reopen_ticket(r["id"], args.reason)
-                else:
-                    tracker_common.close_decision_ticket(
-                        r["id"], args.status, args.reason, args.comment)
-            except Exception as exc:  # noqa: BLE001
-                print(f"  warn: tracker notify failed: {exc}", file=sys.stderr)
             rc = 1
             continue
+
         with db.connect() as con:
-            ok, msg = db_status.decide(con, r["check_runid"], r["chunk_id"],
-                                       r["local_id"], args.status, args.reason)
+            ok, msg = db_status.decide(con, r["id"], args.status, args.reason)
         if not ok:
             print(f"{r['module']:<8} {r['key']:<14} {msg}", file=sys.stderr)
             rc = 1
@@ -103,7 +88,10 @@ def run(args) -> int:
         except Exception as exc:  # noqa: BLE001
             print(f"  warn: tracker notify failed: {exc}", file=sys.stderr)
 
-        if args.status == db_conf.STATUS_REJECTED and r["fix_branch"]:
+        # ОДИН демонтаж: rejected, или уходим с 'fixed' (фикс заброшен).
+        # r["status"]/r["fix_branch"] — снимок ДО апдейта, то что нужно.
+        if r["fix_branch"] and (args.status == db_conf.STATUS_REJECTED
+                                or r["status"] == db_conf.STATUS_FIXED):
             _discard_git(r)
     return rc
 

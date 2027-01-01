@@ -223,6 +223,28 @@ class FixTreeId:
         self.remove()                    # git не удалит ветку под ворктри
         return delete_branch(br, force=force)
 
+    @classmethod
+    def discard_recorded(cls, branch: str, *, force: bool = True) -> bool:
+        """Демонтаж по ЗАПИСАННОМУ имени ветки (строка issue из БД).
+        Идентичность не пересобирается: ворктри — по факту (worktree_map),
+        логи — через манифест. Нет манифеста — голый демонтаж (legacy)."""
+        by_branch, _ = worktree_map()
+        wt = by_branch.get(branch)
+        if wt is not None:
+            node = _read_ident(wt)
+            if node is not None:
+                node.remove()
+            else:
+                print(f"  warn: {wt.name}: no {_IDENT} — unmount, no harvest",
+                      file=sys.stderr)
+                git("worktree", "remove", "--force", str(wt), check=False)
+                if wt.exists():
+                    shutil.rmtree(wt, ignore_errors=True)
+                git("worktree", "prune", check=False)
+        if not branch_exists(branch):
+            return True                      # уже чисто — идемпотентно
+        return delete_branch(branch, force=force)
+
 
     def verifier(self, targets: list[str], *, log_dir: Path | None = None):
         sub, module = work_prefix(), self.module

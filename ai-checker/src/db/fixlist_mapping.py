@@ -240,10 +240,12 @@ def _ids(sels: list[Sel], module: str | None, latest: bool) -> list[int]:
     return [r["id"] for r in rows]
 
 
-def select(module: str | None, expr: str, *,
-           latest: bool = False) -> list[int] | None:
+def select(module: str | None, expr: str, *, latest: bool = False,
+           report_key: str | None = None) -> list[int] | None:
     """Единственная точка входа для CLI. None = фильтра нет.
-    latest=True требует module: «последний прогон» определён per-module."""
+    report_key сужает выборку ЭТИМ отчётом: чужой прогон с теми же
+    chunk/local не должен подсунуть ложное совпадение."""
+
     if latest and not module:
         raise ValueError("latest=True needs a module")
     sels = parse(expr)
@@ -259,6 +261,17 @@ def select(module: str | None, expr: str, *,
             ids.update(got)
     if sels:
         ids.update(_ids(sels, module, latest))
+        
+    # TODO: not sure about that logic
+    if report_key is not None and ids:
+        from .base import connect
+        ph = ",".join("?" * len(ids))
+        with connect() as con:
+            rows = con.execute(
+                "SELECT i.id FROM issue i JOIN report r ON r.id = i.report_id "
+                f"WHERE r.path = ? AND i.id IN ({ph})",
+                (report_key, *sorted(ids))).fetchall()
+        ids = {r["id"] for r in rows}
     return sorted(ids)
 
 
@@ -327,7 +340,8 @@ def keys_of(ids: list[int]) -> dict[int, Key]:
                          r["local_id"], r["graph_name"]) for r in rows}
 
 
-
+def runids(expr: str) -> set[int]:
+    return {s.runid for s in (parse(expr) or []) if s.runid is not None}
 
 
 def main() -> int:

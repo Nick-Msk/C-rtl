@@ -347,17 +347,27 @@ def _resolve_jobs(args) -> list[tuple[str, Path, str]]:
             raise RuntimeError(f"unknown module '{args.module}'")
         modules = [args.module]
 
-    out: list[tuple[str, Path, str]] = []
-    for m in modules:
-        rp = latest_report_for_module(m)
-        if rp:
-            label = pp.name if m == MODULE_ROOT else m
-            out.append((label, rp, m))
-    if not out:
-        raise RuntimeError(f"no reports under {pp.report_path}; "
-                           f"run 'make ai-check' first")
-    return out
-
+        runs = db.fixlist_runids(args.only or "")
+    if runs:
+        rows = db.reports_of_runs(sorted(runs))
+        if not rows:
+            raise RuntimeError(f"FIXLIST {args.only!r}: no report for "
+                               f"run(s) {sorted(runs)}")
+        out = []
+        for r in rows:
+            if r["module"] not in modules:
+                continue
+            rp = _report_of_run(r)
+            if rp is None:
+                raise RuntimeError(f"run {r['run_id']}: report {r['path']} "
+                                   f"missing on disk")
+            label = pp.name if r["module"] == MODULE_ROOT else r["module"]
+            out.append((label, rp, r["module"]))
+        if not out:
+            raise RuntimeError(f"FIXLIST {args.only!r}: run(s) {sorted(runs)} "
+                               f"not in module(s) {', '.join(modules)}")
+        return out
+    
 
 def _db_set_if_not_fixed(report_path: Path, finding: dict, status: str, *,
                          actor: str, **kw) -> None:
@@ -1245,31 +1255,6 @@ def _issue_key_or_none(finding: dict) -> tuple[int, int] | None:
         return None
 
 
-def _matches_fixlist(finding: dict, matcher, runid: int) -> bool:
-    k = _issue_key_or_none(finding)
-    return k is not None and matcher((runid, k[0], k[1]))
-
-
-def _load_resolved(report_path: Path,
-                   reopen: frozenset[str] = frozenset()) -> set[tuple[int, int]]:
-    try:
-        key = ProjectPaths.report_key(report_path)
-        return db.resolved_finding_keys(key, reopen=reopen)
-    except Exception as exc:  # noqa: BLE001
-        print(f"  warn: db query failed: {exc}", file=sys.stderr)
-        return set()
-    
-
-def _load_proposed(report_path: Path) -> set[tuple[int, int]]:
-
-    key = ProjectPaths.report_key(report_path)    
-    try:
-        return db.proposed_finding_keys(key)
-    except Exception as exc:  # noqa: BLE001
-        print(f"  warn: db query failed: {exc}", file=sys.stderr)
-        return set()
-
-
 def _confirm_selection(findings: list[dict], args) -> bool:
     """Optional human gate between selection and the first LLM call.
     Prompts only on a tty; scripts/CI pass through untouched."""
@@ -1287,51 +1272,57 @@ def _confirm_selection(findings: list[dict], args) -> bool:
     
 
 def _filter_findings(report_path: Path, args) -> list[dict]:
-    """FIXLIST (key filter) + --limit + eligibility из transition_status.
-    Знание о статусах здесь больше не живёт."""
+    """FIXLIST (адресация из fixlist_mapping) + --limit + eligibility
+    из transition_status. Знание о статусах здесь не живёт."""
+    
+    from db import fixlist_mapping as fm
 
     key = ProjectPaths.report_key(report_path)
     findings = iter_findings(report_path, 0)
-    
-    only = db.fixlist_matcher(args.only, module=args.module or None)
-    if only is not None:
-        rid = db.report_runid(key) or 0
-        selected = [f for f in findings if _matches_fixlist(f, only, rid)]
-        if not selected:
-            print(f"  warn: FIXLIST matched nothing: {args.only!r}",
-                    file=sys.stderr)
-            sample = [k for f in findings[:5]
-                if (k := _issue_key_or_none(f))]
-            if sample:
-                hint = ", ".join(f"{rid}/{c}/{l}" for c, l in sample)
-                print(f"  keys in this report look like: {hint} ...  "
-                      f"(forms: R/C/L, R/C/L-L, R/C/*, R/*/*, C/L, C/*, *)",
-                      file=sys.stderr)
-            print("  no findings match FIXLIST")
-            return []
-        findings = selected
-    elif args.limit:
-        findings = findings[:args.limit]
-    if not findings:
-        print("  no findings to process")
-        return []
-
-    actor =  transition_state_machine.fix_actor(args)
-    eligible =  transition_state_machine.eligible_statuses(actor)
-    if getattr(args, "force_propose", False):   # support --force-propose
-        eligible = set(eligible) | {db.STATUS_ANALYZE, db.STATUS_NO_ACTION}
-
-    statuses =  transition_state_machine.report_statuses(key)
-
-    kept: list[dict] = []
-    skipped: list[str] = []
-    skipped_keys: dict[str, list[str]] = {}
+    module = args.module or _module_of_report(report_path, MODULE_ROOT)
 
     try:
         rid = db.report_runid(key) or 0
     except Exception as exc:  # noqa: BLE001
         handle_error(exc, f"resolve report.run_id for {key}")
         rid = 0
+
+    ids = fm.select(module, args.only, report_key=key)
+    if ids is not None:
+        # находки из .md несут только (chunk, local) — мост через mapping
+        want = {(k.chunk_id, k.local_id) for k in fm.keys_of(ids).values()}
+        selected = [f for f in findings if _issue_key_or_none(f) in want]
+        if not selected:
+            print(f"  warn: FIXLIST matched nothing: {args.only!r}",
+                  file=sys.stderr)
+            sample = [k for f in findings[:5]
+                      if (k := _issue_key_or_none(f))]
+            if sample:
+                hint = ", ".join(f"{rid}/{c}/{l}" for c, l in sample)
+                print(f"  keys in this report look like: {hint} ...  "
+                      f"(forms: R/C/L, R/C/L-L, R/C/*, R/*/*, C/L, C/*, "
+                      f"graph/L, *)", file=sys.stderr)
+            print("  no findings match FIXLIST")
+            return []
+        findings = selected
+    elif args.limit:
+        findings = findings[:args.limit]
+
+    if not findings:
+        print("  no findings to process")
+        return []
+
+    actor = transition_state_machine.fix_actor(args)
+    eligible = transition_state_machine.eligible_statuses(actor)
+    if getattr(args, "force_propose", False):
+        eligible = set(eligible) | {db.conf.STATUS_ANALYZE,
+                                    db.conf.STATUS_NO_ACTION}
+
+    statuses = transition_state_machine.report_statuses(key)
+
+    kept: list[dict] = []
+    skipped: list[str] = []
+    skipped_keys: dict[str, list[str]] = {}
     for f in findings:
         k = _issue_key_or_none(f)
         st = statuses.get(k, db.conf.STATUS_ADDED) if k else db.conf.STATUS_ADDED
@@ -1341,18 +1332,14 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
             skipped.append(st)
             skipped_keys.setdefault(st, []).append(
                 f"{rid}/{k[0]}/{k[1]}" if k else "?")
+
     if skipped:
         from collections import Counter
         detail = ", ".join(f"{s}×{n}" for s, n in sorted(Counter(skipped).items()))
         print(f"  skip {len(skipped)} not eligible for '{actor}' ({detail})",
               file=sys.stderr)
-        
-        proj = args.module or (db.report_base(key) or {}).get("module") or ""
-
         for st in sorted(skipped_keys):
-            
-            text = db.status_proposals(st, 
-                                       project=proj,
+            text = db.status_proposals(st, project=module,
                                        keys=",".join(skipped_keys[st]))
             if text:
                 print(f"    {st}: {text}", file=sys.stderr)
@@ -1768,6 +1755,17 @@ def _notify_tracker_proposal(report_path,
                                       new_status=db.STATUS_PROPOSED)
     except Exception as exc:  # noqa: BLE001
         handle_error(exc, "tracker comment failed")
+
+
+def _report_of_run(row: dict) -> Path | None:
+    """Раскладку даёт paths; ищем и в hist/ — отчёт мог быть ротирован."""
+    pp = ProjectPaths.current()
+    for d in (pp.engine_path(row["module"], row["engine"]),
+              pp.engine_hist_path(row["module"], row["engine"])):
+        hits = sorted(d.glob(f"{row['run_id']}_*.md"))
+        if hits:
+            return hits[-1]
+    return None
 
 
 def _run(args) -> int:

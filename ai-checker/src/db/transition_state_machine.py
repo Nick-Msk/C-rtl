@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import sys
 
-import gitutil
-
 from . import base as db
 from . import conf as db_conf
 from .conf import (
@@ -46,10 +44,10 @@ def eligible_statuses(actor: str) -> frozenset[str]:
 
 
 def report_statuses(report_key: str) -> dict[tuple[int, int], str]:
-    """Ключ отчёта, не путь: конвертация на границе уже сделана."""
     rows = db.current().con.execute(
-        "SELECT chunk_id, local_id, status FROM issue "
-        "WHERE report_id = (SELECT id FROM report WHERE path = ?)",
+        "SELECT m.chunk_id, m.local_id, i.status FROM issue i "
+        "JOIN fixlist_mapping m ON m.id = i.id "
+        "WHERE i.report_id = (SELECT id FROM report WHERE path = ?)",
         (report_key,)).fetchall()
     return {(r["chunk_id"], r["local_id"]): r["status"] for r in rows}
 
@@ -87,42 +85,29 @@ def transition(report_key: str,
     return db.update_issue_status(report_key, finding, new_status, **kw)
 
 
-def decide(con, runid: int, 
-           chunk: int, 
-           local: int,
-           new_status: str, 
+def decide(con, issue_id: int, new_status: str,
            reason: str = "") -> tuple[bool, str]:
-    """Валидированный UPDATE по ключу на соединении вызывающего.
-    Возвращает (ok, message). reason пустой -> не трогаем прежний."""
-    
+    """Валидированный UPDATE по ИДЕНТИЧНОСТИ на соединении вызывающего.
+    Git-артефакты — забота вызывающего: машина состояний не знает
+    про ворктри (и не тянет gitutil в цикл импортов)."""
     actor = DECIDE_ACTOR.get(new_status)
     if actor is None:
         return False, f"no actor for target {new_status!r}"
-    row = con.execute(
-        "SELECT i.status, i.fix_branch, r.module "
-        "FROM issue i JOIN report r ON r.id = i.report_id "
-        "WHERE i.runid=? AND i.chunk_id=? AND i.local_id=?",
-        (runid, chunk, local)).fetchone()
+    row = con.execute("SELECT status FROM issue WHERE id = ?",
+                      (issue_id,)).fetchone()
     if row is None:
         return False, "not found"
     cur = row["status"]
     if not can_transition_con(con, cur, actor, new_status):
         return False, f"illegal transition {cur} -[{actor}]-> {new_status}"
-
-    br = row["fix_branch"]
-    if cur == db.STATUS_FIXED:
-        wt = gitutil.fix_worktree_path(row["module"], runid, chunk, local)
-        gitutil.remove_fix_worktree(wt)
-        if br:
-            gitutil.delete_branch(br, force=True)
-
     con.execute(
         "UPDATE issue SET status=?, dt=?, "
         "  reason=COALESCE(NULLIF(?,''), reason), "
         "  fix_branch=NULL, fix_commit=NULL, fix_subject=NULL "
-        "WHERE runid=? AND chunk_id=? AND local_id=?",
-        (new_status, db._now_iso(), reason, runid, chunk, local))
+        "WHERE id=?",
+        (new_status, db._now_iso(), reason, issue_id))
     return True, f"{cur} -> {new_status}"
+
 
 def all_actors() -> list[dict]:
     """Actors with their descr and how many transitions are enabled."""
