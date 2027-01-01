@@ -318,9 +318,11 @@ def _module_of_report(rp: Path, fallback: str) -> str:
 
 def _resolve_jobs(args) -> list[tuple[str, Path, str]]:
     """(label, report_path, module) — module это ИМЯ из projmodules.
-    Всё в рамках ТЕКУЩЕГО прикрепления."""
-
+    Явный runid в FIXLIST выбирает отчёт ЭТОГО прогона; ключи без
+    прогона и пустой FIXLIST — новейший отчёт каждого модуля."""
+    from db import fixlist_mapping as fm
     pp = ProjectPaths.current()
+
     if args.report:
         rp = Path(args.report)
         if not rp.is_absolute():
@@ -347,27 +349,32 @@ def _resolve_jobs(args) -> list[tuple[str, Path, str]]:
             raise RuntimeError(f"unknown module '{args.module}'")
         modules = [args.module]
 
-        runs = db.fixlist_runids(args.only or "")
+    runs = fm.runids(args.only or "")
     if runs:
-        rows = db.reports_of_runs(sorted(runs))
-        if not rows:
-            raise RuntimeError(f"FIXLIST {args.only!r}: no report for "
-                               f"run(s) {sorted(runs)}")
-        out = []
-        for r in rows:
-            if r["module"] not in modules:
-                continue
-            rp = _report_of_run(r)
-            if rp is None:
-                raise RuntimeError(f"run {r['run_id']}: report {r['path']} "
-                                   f"missing on disk")
-            label = pp.name if r["module"] == MODULE_ROOT else r["module"]
-            out.append((label, rp, r["module"]))
-        if not out:
+        ids = fm.select(args.module or None, args.only) or []
+        pairs = sorted({(k.module, k.runid) for k in fm.keys_of(ids).values()
+                        if k.runid in runs and k.module in modules})
+        if not pairs:
             raise RuntimeError(f"FIXLIST {args.only!r}: run(s) {sorted(runs)} "
-                               f"not in module(s) {', '.join(modules)}")
+                               f"give no findings in module(s) "
+                               f"{', '.join(modules)}")
+        out = []
+        for mod, runid in pairs:
+            rp = _report_of_run(mod, runid)
+            if rp is None:
+                raise RuntimeError(f"run {runid}: no report on disk for {mod}")
+            out.append((pp.name if mod == MODULE_ROOT else mod, rp, mod))
         return out
-    
+
+    out = []
+    for m in modules:
+        rp = latest_report_for_module(m)
+        if rp:
+            out.append((pp.name if m == MODULE_ROOT else m, rp, m))
+    if not out:
+        raise RuntimeError(f"no reports under {pp.report_path}; "
+                           f"run 'make ai-check' first")
+    return out   
 
 def _db_set_if_not_fixed(report_path: Path, finding: dict, status: str, *,
                          actor: str, **kw) -> None:
@@ -1757,15 +1764,14 @@ def _notify_tracker_proposal(report_path,
         handle_error(exc, "tracker comment failed")
 
 
-def _report_of_run(row: dict) -> Path | None:
-    """Раскладку даёт paths; ищем и в hist/ — отчёт мог быть ротирован."""
-    pp = ProjectPaths.current()
-    for d in (pp.engine_path(row["module"], row["engine"]),
-              pp.engine_hist_path(row["module"], row["engine"])):
-        hits = sorted(d.glob(f"{row['run_id']}_*.md"))
-        if hits:
-            return hits[-1]
-    return None
+def _report_of_run(module: str, runid: int) -> Path | None:
+    """Отчёт КОНКРЕТНОГО прогона. rglob по каталогу модуля: движок
+    этого прогона может отличаться от текущего (checker: 599 chunk,
+    601 ast), а hist/ — отчёт мог быть ротирован. Коллизия с fix-отчётом
+    невозможна: runid общий счётчик llmruns."""
+    d = ProjectPaths.current().module_report_path(module)
+    hits = sorted(d.rglob(f"{runid}_*.md")) if d.is_dir() else []
+    return hits[-1] if hits else None
 
 
 def _run(args) -> int:

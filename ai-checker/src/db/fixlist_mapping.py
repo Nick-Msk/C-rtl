@@ -261,7 +261,7 @@ def select(module: str | None, expr: str, *, latest: bool = False,
             ids.update(got)
     if sels:
         ids.update(_ids(sels, module, latest))
-        
+
     # TODO: not sure about that logic
     if report_key is not None and ids:
         from .base import connect
@@ -341,6 +341,9 @@ def keys_of(ids: list[int]) -> dict[int, Key]:
 
 
 def runids(expr: str) -> set[int]:
+    """Явные runid в FIXLIST. Ключи без прогона ('20/1', 'fn_x/1', '*')
+    маршрут не задают — их обслуживает latest-per-module."""
+    
     return {s.runid for s in (parse(expr) or []) if s.runid is not None}
 
 
