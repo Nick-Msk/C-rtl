@@ -1,8 +1,10 @@
 """Record a human decision on issues, selected by FIXLIST.
 
-Uses the SAME key filter as ai-fix (common.parse_fixlist), so
-'93/1/2' means exactly what ai-status prints.
+Uses the SAME addressing as ai-fix (db.fixlist_mapping), so
+'593/1/2' means exactly what ai-status prints; 'fn_err_put/1'
+addresses the finding across runs.
 """
+
 from __future__ import annotations
 
 import argparse

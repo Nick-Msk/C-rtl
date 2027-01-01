@@ -2308,6 +2308,7 @@ def reports_of_runs(runids: list[int]) -> list[dict]:
 def issue_id_con(con, report_key: str, finding) -> int | None:
     """(report, chunk, local) -> issue.id через mapping.
     Единственный резолвер одиночной находки; остальные — по id."""
+    
     _fid, chunk_id, local_id = _key_for(finding)
     row = con.execute(
         "SELECT m.id FROM fixlist_mapping m "
