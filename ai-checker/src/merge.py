@@ -38,6 +38,7 @@ def _notify_merged(r: dict, sha: str, base: str,
 
 def _cleanup_fix(r: dict, br: str, args) -> None:
     """Unmount worktree, then delete branch. Silent when already gone."""
+    
     if args.keep or not br:
         return
     by_branch, _ = gitutil.worktree_map()
@@ -50,6 +51,7 @@ def _cleanup_fix(r: dict, br: str, args) -> None:
 
 def _upstream(base: str) -> str | None:
     """'origin/master' for a local base that tracks a remote, else None."""
+
     res = gitutil.git("rev-parse", "--quiet", "--abbrev-ref",
                       f"{base}@{{upstream}}", check=False)
     up = res.stdout.strip() if res.returncode == 0 else ""
@@ -65,6 +67,7 @@ def _merge_info(fix_sha: str, ref: str) -> tuple[str, str]:
     """(short sha, full message) of the commit that introduced the fix
     into ref: oldest merge on the ancestry path; ff/direct → the fix
     commit itself."""
+
     res = gitutil.git("rev-list", "--ancestry-path", "--merges",
                       f"{fix_sha}..{ref}", check=False)
     merges = res.stdout.split() if res.returncode == 0 else []
@@ -78,11 +81,11 @@ def run(args) -> int:
     latest_only = not args.all_baselines
     rows = db.fixed_issues(args.module, latest_only=latest_only)
     if args.key:
-        matcher = db.fixlist_matcher(args.key, module=args.module)
-        if matcher is None:
-            sys.exit(f"ERROR: cannot parse --key {args.key!r}")
-        rows = [r for r in rows
-                if matcher((r["runid"], r["chunk_id"], r["local_id"]))]
+        ids = db.fixlist_select(args.module, args.key)
+        if ids is None:
+            raise RuntimeError(f"ERROR: cannot parse --key {args.key!r}")
+        keep = set(ids)
+        rows = [r for r in rows if r["id"] in keep]
         if not rows:
             print(f"[ai-merge] nothing matches --key {args.key!r}")
             return 0

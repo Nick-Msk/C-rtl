@@ -668,7 +668,8 @@ def _insert_issues(con,
             skipped += 1
         if module and runid:
             fixlist_mapping.add_con(
-                con, cur.lastrowid, 
+                con, 
+                cur.lastrowid, 
                 module=module, 
                 runid=runid,
                 finding_id=fid, 
@@ -1082,9 +1083,10 @@ def fixed_issues(module: str | None = None,
                  latest_only: bool = False) -> list[dict]:
     """Issues awaiting merge, oldest first (merge in commit order)."""
 
-    q = ("SELECT i.id, i.runid, i.chunk_id, i.local_id, i.section, "
+    q = ("SELECT i.id, m.runid, m.chunk_id, m.local_id, i.section, "
          "       i.title, i.fix_branch, i.fix_commit, r.module "
          "FROM issue i JOIN report r ON r.id = i.report_id "
+         "JOIN fixlist_mapping m ON m.id = i.id "
          "WHERE i.status = ? AND i.fix_branch IS NOT NULL ")
     params: list = [STATUS_FIXED]
     if module:
@@ -1093,7 +1095,7 @@ def fixed_issues(module: str | None = None,
     if latest_only:
         q += ("AND r.id = (SELECT MAX(id) FROM report "
               "WHERE module = r.module) ")
-    q += "ORDER BY r.module, i.runid, i.chunk_id, i.local_id"
+    q += "ORDER BY r.module, m.runid, m.chunk_id, m.local_id"
     with connect() as con:
         return [dict(r) for r in con.execute(q, params)]
 
@@ -1286,17 +1288,17 @@ def list_issues(module: str | None = None,
     Each dict has an extra 'key' = '<chunk_id>/<local_id>'.
     """
     q = ("SELECT r.module, r.id AS report_id, i.id, "
-         "r.started AS report_started, i.runid AS check_runid, "
-         "i.chunk_id, i.local_id, i.graph_name, i.section, i.finding_id, i.status, "
-         "i.title, i.text, i.fix_branch, i.fix_commit, i.fix_subject, "
-         "i.reason, i.merge_commit, i.merged_dt, "
-         "r.path AS report_rel, i.dt, "
-         "i.carried_from, i.carry_score, "
+         "r.started AS report_started, m.runid AS check_runid, "
+         "m.chunk_id, m.local_id, m.graph_name, i.section, m.finding_id, "
+         "i.status, i.title, i.text, i.fix_branch, i.fix_commit, "
+         "i.fix_subject, i.reason, i.merge_commit, i.merged_dt, "
+         "r.path AS report_rel, i.dt, i.carried_from, i.carry_score, "
          "rm.backend AS remote_backend, rm.remote_id, rm.remote_url, "
          "rm.dry AS remote_dry, "
-         "(SELECT s.runid || '/' || s.chunk_id || '/' || s.local_id "
-         " FROM issue s WHERE s.id = i.carried_from) AS carried_key "
+         "(SELECT sm.runid || '/' || sm.chunk_id || '/' || sm.local_id "
+         " FROM fixlist_mapping sm WHERE sm.id = i.carried_from) AS carried_key "
          "FROM issue i JOIN report r ON r.id = i.report_id "
+         "JOIN fixlist_mapping m ON m.id = i.id "
          "LEFT JOIN issue_remote rm ON rm.issue_id = i.id "
          "  AND rm.rowid = (SELECT r2.rowid FROM issue_remote r2 "
          "                  WHERE r2.issue_id = i.id "
@@ -1314,7 +1316,7 @@ def list_issues(module: str | None = None,
         q += ("AND r.id = (SELECT MAX(id) FROM report "
               "WHERE module = r.module) ")
 
-    q += "ORDER BY r.id DESC, i.chunk_id, i.local_id"
+    q += "ORDER BY r.id DESC, m.chunk_id, m.local_id"
     with connect() as con:
         rows = con.execute(q, params).fetchall()
     out = []
@@ -2305,3 +2307,9 @@ def tracker_mapping_dict(backend: str) -> dict[str, str]:
             "SELECT status, remote_status FROM tracker_mapping "
             "WHERE backend = ?", (backend,)).fetchall()
     return {r["status"]: r["remote_status"] for r in rows}
+
+
+def fixlist_select(module: str | None, expr: str, *,
+                   latest: bool = False) -> list[int] | None:
+    from . import fixlist_mapping
+    return fixlist_mapping.select(module, expr, latest=latest)

@@ -37,11 +37,11 @@ def run(args) -> int:
     # ancient 'fixed' issues are invisible here while ai-merge queues them.
 
     rows = db.list_issues(module=args.module, latest_only=False)
+    ids = db.fixlist_select(args.module, args.only or "")
+    if ids is not None:
+        keep = set(ids)
+        rows = [r for r in rows if r["id"] in keep]
 
-    matcher = db.fixlist_matcher(args.only or "", module=args.module)
-    if matcher is not None:
-        rows = [r for r in rows
-                if matcher((r["check_runid"], r["chunk_id"], r["local_id"]))]
     if not rows:
         print("no issues match"
               + (f" FIXLIST={args.only!r}" if args.only else "")
