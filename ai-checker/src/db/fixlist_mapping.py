@@ -106,12 +106,13 @@ class Ambiguous(LookupError):
 
 @dataclass(frozen=True)
 class Sel:
-    """Один разобранный токен FIXLIST. None = «любой»."""
+    """Один разобранный токен FIXLIST.
+    chunk=None — любой чанк ('R/*/L' или графовый ключ);
+    (lo, hi) с None на конце — открытая граница."""
     runid: int | None = None
     graph: str | None = None
-    chunk: int | None = None
-    lo: int | None = None
-    hi: int | None = None
+    chunk: tuple[int | None, int | None] | None = None
+    local: tuple[int | None, int | None] = (None, None)
 
     def where(self) -> tuple[str, list]:
         q: list[str] = []
@@ -121,14 +122,49 @@ class Sel:
         if self.graph is not None:
             q.append("m.graph_name = ?"); p.append(self.graph)
         elif self.chunk is not None:
-            # БЕЗ «graph_name IS NULL»: числовой ключ остаётся валидным
-            # алиасом и на ast-строках — старые FIXLIST не ломаются
-            q.append("m.chunk_id = ?"); p.append(self.chunk)
-        if self.lo is not None:
-            q.append("m.local_id >= ?"); p.append(self.lo)
-        if self.hi is not None:
-            q.append("m.local_id <= ?"); p.append(self.hi)
+            w, pp = _span_clause("m.chunk_id", self.chunk)
+            q.append(w); p += pp
+        w, pp = _span_clause("m.local_id", self.local)
+        if w != "1=1":
+            q.append(w); p += pp
         return (" AND ".join(q) or "1=1"), p
+
+
+def _span_clause(col: str, span) -> tuple[str, list]:
+    lo, hi = span
+    if lo is not None and hi is not None and lo == hi:
+        return f"{col} = ?", [lo]
+    q: list[str] = []; p: list = []
+    if lo is not None:
+        q.append(f"{col} >= ?"); p.append(lo)
+    if hi is not None:
+        q.append(f"{col} <= ?"); p.append(hi)
+    return (" AND ".join(q) or "1=1"), p
+
+
+def _one(tok: str) -> Sel | None:
+    parts = tok.split("/")
+    if len(parts) == 3:
+        if not _NUM.match(parts[0]):
+            return None
+        run, mid, last = int(parts[0]), parts[1], parts[2]
+    elif len(parts) == 2:
+        run, mid, last = None, parts[0], parts[1]
+    else:
+        return None
+    ls = _span(last)
+    if ls is None:
+        return None
+    if mid == "*":
+        if run is None:
+            return None            # '*/2' — ни прогона, ни чанка: не адрес
+        return Sel(run, None, None, ls)
+    cs = _span(mid)                # 19 | 19-20 | 19-* | *
+    if cs is not None:
+        return Sel(run, None, cs, ls)
+    if _GRAPH.match(mid):
+        return Sel(run, mid, None, ls)
+    return None
 
 
 @dataclass(frozen=True)
@@ -161,32 +197,6 @@ def _span(s: str) -> tuple[int | None, int | None] | None:
     if m.group(2) is None:
         return (lo, lo)
     return (lo, None if m.group(2) == "*" else int(m.group(2)))
-
-
-def _one(tok: str) -> Sel | None:
-    parts = tok.split("/")
-    if len(parts) == 3:
-        if not _NUM.match(parts[0]):
-            return None
-        run, mid, last = int(parts[0]), parts[1], parts[2]
-    elif len(parts) == 2:
-        run, mid, last = None, parts[0], parts[1]
-    else:
-        return None
-    span = _span(last)
-    if span is None:
-        return None
-    if mid == "*":
-        if run is None:
-            return None            # '*/2' — ни прогона, ни чанка: не адрес
-        graph = chunk = None
-    elif _NUM.match(mid):
-        graph, chunk = None, int(mid)
-    elif _GRAPH.match(mid):
-        graph, chunk = mid, None
-    else:
-        return None
-    return Sel(run, graph, chunk, span[0], span[1])
 
 
 def parse(expr: str) -> list[Sel] | None:
@@ -294,14 +304,29 @@ def by_ticket(ref: str, module: str | None = None) -> list[int]:
 
 
 # ── точечный поиск ───────────────────────────────────────────────
-def fixlist_find(module: str | None = None, *, runid: int | None = None,
-                 graph_name: str | None = None, chunk_id: int | None = None,
-                 local_id: int | None = None) -> list[int]:
-    return _ids([Sel(runid, graph_name, chunk_id, local_id, local_id)],
-                module, False)
+def fixlist_find(module=None, 
+                 *, 
+                 runid=None, 
+                 graph_name=None,
+                 chunk_id=None, 
+                 local_id=None) -> list[int]:
+    return _ids([Sel(runid, graph_name,
+                     None if chunk_id is None else (chunk_id, chunk_id),
+                     (local_id, local_id))], module, False)
 
 
-def fixlist_find_uniq(module: str | None = None, **kw) -> int:
+def fixlist_lastrunfind(module, 
+                        *, 
+                        graph_name=None,
+                        chunk_id=None, 
+                        local_id=None) -> list[int]:
+    return _ids([Sel(None, graph_name,
+                     None if chunk_id is None else (chunk_id, chunk_id),
+                     (local_id, local_id))], module, True)
+
+
+def fixlist_find_uniq(module: str | None = None, 
+                      **kw) -> int:
     ids = fixlist_find(module, **kw)
     if not ids:
         raise NotFound(f"no finding for {kw} in {module or '(any module)'}")
@@ -310,14 +335,8 @@ def fixlist_find_uniq(module: str | None = None, **kw) -> int:
     return ids[0]
 
 
-def fixlist_lastrunfind(module: str, *, graph_name: str | None = None,
-                        chunk_id: int | None = None,
-                        local_id: int | None = None) -> list[int]:
-    return _ids([Sel(None, graph_name, chunk_id, local_id, local_id)],
-                module, True)
-
-
-def fixlist_lastrunfind_uniq(module: str, **kw) -> int:
+def fixlist_lastrunfind_uniq(module: str, 
+                             **kw) -> int:
     ids = fixlist_lastrunfind(module, **kw)
     if not ids:
         raise NotFound(f"no finding for {kw} in latest run of {module}")
@@ -343,7 +362,7 @@ def keys_of(ids: list[int]) -> dict[int, Key]:
 def runids(expr: str) -> set[int]:
     """Явные runid в FIXLIST. Ключи без прогона ('20/1', 'fn_x/1', '*')
     маршрут не задают — их обслуживает latest-per-module."""
-    
+
     return {s.runid for s in (parse(expr) or []) if s.runid is not None}
 
 

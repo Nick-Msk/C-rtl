@@ -725,9 +725,13 @@ def _classify_with_llm(finding,
         raw_edits = [single] if single else []
 
     if ctx.get("propose") and not raw_edits:
-        print("  PROPOSE: no edits produced — confirming no_action")
-        _db_set(report_path, finding, db.conf.STATUS_NO_ACTION, actor=actor,
-                reason=reason or "propose produced no edits: nothing to fix")
+        print("  PROPOSE: class=local but no edits produced — failed")
+        ctx.setdefault("no_edits", []).append((finding.get("id", "?"), verdict))
+        _db_set(report_path, 
+                finding, 
+                db.conf.STATUS_FAILED, 
+                actor=actor,
+                reason=reason or "propose: class=local but no edits produced")
         skipped.append(f"{full_key}: propose produced no edits")
         return None
 
@@ -1213,6 +1217,12 @@ def _write_fix_report(label: str,
             body.append(f"- {s}\n")
         body.append("\n")
 
+    if ctx.get("no_edits"):
+        body.append("## Verdicts without edits\n\n")
+        for fid, v in ctx["no_edits"]:
+            body.append(f"### {fid}\n\n```json\n"
+                        f"{json.dumps(v, indent=2, ensure_ascii=False)}\n```\n\n")
+
     if ctx.get("bad_json"):
         body.append("## Raw invalid JSON responses\n\n")
         for fid, err_msg, raw_txt in ctx["bad_json"]:
@@ -1307,8 +1317,8 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
             if sample:
                 hint = ", ".join(f"{rid}/{c}/{l}" for c, l in sample)
                 print(f"  keys in this report look like: {hint} ...  "
-                      f"(forms: R/C/L, R/C/L-L, R/C/*, R/*/*, C/L, C/*, "
-                      f"graph/L, *)", file=sys.stderr)
+                      f"(forms: R/C/L, R/C-C/L, R/C/L-L, R/C/*, R/*/*, "
+                      f"C/L, C/*, graph/L, *)", file=sys.stderr)
             print("  no findings match FIXLIST")
             return []
         findings = selected
