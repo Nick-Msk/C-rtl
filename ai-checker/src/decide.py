@@ -19,12 +19,15 @@ from paths import ProjectPaths
 
 
 def _discard_git(r: dict) -> None:
-    """A rejected/abandoned fix must not leave a branch + worktree behind."""
-    if gitutil.FixTreeId.discard_recorded(r["fix_branch"]):
-        print(f"         discarded {r['fix_branch']}")
+    try:
+        fix = gitutil.FixTreeId.from_issue(r)
+    except RuntimeError as exc:
+        print(f"  warn: {exc}", file=sys.stderr)
+        return
+    if fix.discard(force=True):
+        print(f"         discarded {fix.ref}")
     else:
-        print(f"  warn: cannot delete branch {r['fix_branch']}",
-              file=sys.stderr)
+        print(f"  warn: cannot delete branch {fix.ref}", file=sys.stderr)
         
 
 def run(args) -> int:

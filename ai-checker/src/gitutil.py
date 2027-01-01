@@ -25,7 +25,7 @@ from paths import MODULE_ROOT, ProjectPaths
 GIT_NAMESPACE = "ai-baseline"
 _IDENT = ".fixtree.json"
 _IDENT_FIELDS = ("module", "runid", "chunk_id", "local_id",
-                 "fix_runid", "seq", "ticket_id", "engine")
+                 "fix_runid", "seq", "ticket_id", "engine", "ref_override")
 
 
 @dataclass(frozen=True)
@@ -64,10 +64,13 @@ class FixTreeId:
     def _seg(self) -> str:
         return "" if self.module == MODULE_ROOT else f"{self.module}-"
 
+    ref_override: str | None = None    # ЗАПИСАННОЕ имя ветки (строка issue)
     @property
     def ref(self) -> str | None:
         if not self.isgittree:
             return None
+        if self.ref_override:
+            return self.ref_override
         stem = f"{GIT_NAMESPACE}/{self.project}-{self._seg}c{self.runid}"
         if self.level == "baseline":
             return stem
@@ -338,6 +341,63 @@ class FixTreeId:
             shutil.rmtree(container, ignore_errors=True)
             git("worktree", "prune", check=False)
         git("branch", "-D", br, check=False)
+
+    @classmethod
+    def from_issue(cls, row: dict, pp: ProjectPaths | None = None) -> FixTreeId:
+        """Узел из ПЕРСИСТИРОВАННОЙ идентичности. ref не пересобирается:
+        имя ветки взято из БД как есть (seq/ticket_id не нужны)."""
+        pp = pp or ProjectPaths.current()
+        runid = row.get("runid") or row.get("check_runid")
+        if not row.get("fix_branch"):
+            raise RuntimeError(f"issue {row.get('id')}: no fix_branch recorded")
+        if not row.get("fix_runid"):
+            raise RuntimeError(f"issue {row.get('id')}: fix_runid not recorded")
+        return cls(pp, row["module"], runid,
+                   row["chunk_id"], row["local_id"],
+                   fix_runid=row["fix_runid"],
+                   engine=row.get("engine") or "",
+                   ref_override=row["fix_branch"])
+
+    def relabel(self, sha: str) -> str:
+        """Восстановить метку на известном коммите (ветку удалили,
+        объект жив). Идемпотентно."""
+        br = self._ok("fix")
+        if not branch_exists(br):
+            r = git("branch", br, sha, check=False)
+            if r.returncode != 0:
+                raise RuntimeError(f"cannot relabel {br} at {sha}: "
+                                   f"{r.stderr.strip()}")
+        return br
+
+    def merge(self, *, base: str, verify=None,
+              delete: bool = True) -> tuple[str, bool]:
+        """Тесты в изолированном ворктри, затем вливание в base.
+        (sha, was_merged). Уже влитая — (sha, False)."""
+        br = self._ok("fix")
+        if not branch_exists(br):
+            raise RuntimeError(f"no such branch: {br}")
+        if is_merged(br, into=base):
+            self.remove()
+            if delete:
+                delete_branch(br)
+            return git("rev-parse", "--short", "HEAD").stdout.strip(), False
+        overlap = merge_touched_files(br) & dirty_files()
+        if overlap:
+            raise RuntimeError("local changes overlap the merge — stash them: "
+                               + ", ".join(sorted(overlap)))
+        wt = self.mount()
+        if verify is not None:
+            verify(wt)
+        r = git("merge", "--no-ff", "-m",
+                f"Merge {br}\n\nAI-Branch: {br}", br, check=False)
+        if r.returncode != 0:
+            git("merge", "--abort", check=False)
+            raise RuntimeError(f"merge conflict: {(r.stderr or r.stdout).strip()}")
+        sha = git("rev-parse", "--short", "HEAD").stdout.strip()
+        self.remove()
+        if delete:
+            delete_branch(br)
+        return sha, True
 
 
 def cleanup_project_baselines(module: str, keep_runid: int) -> None:

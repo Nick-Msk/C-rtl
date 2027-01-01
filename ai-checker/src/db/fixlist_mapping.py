@@ -347,6 +347,7 @@ def fixlist_lastrunfind_uniq(module: str,
 
 def keys_of(ids: list[int]) -> dict[int, Key]:
     """Обратная сторона: печать в status/merge/fix."""
+    
     from .base import connect
     if not ids:
         return {}
@@ -354,7 +355,8 @@ def keys_of(ids: list[int]) -> dict[int, Key]:
     with connect() as con:
         rows = con.execute(
             "SELECT id, module, runid, chunk_id, local_id, graph_name "
-            f"FROM fixlist_mapping WHERE id IN ({ph})", ids).fetchall()
+            f"FROM fixlist_mapping WHERE id IN ({ph})"
+            "ORDER BY runid, chunk_id, local_id", ids).fetchall()
     return {r["id"]: Key(r["id"], r["module"], r["runid"], r["chunk_id"],
                          r["local_id"], r["graph_name"]) for r in rows}
 

@@ -1084,7 +1084,7 @@ def fixed_issues(module: str | None = None,
     """Issues awaiting merge, oldest first (merge in commit order)."""
 
     q = ("SELECT i.id, m.runid, m.chunk_id, m.local_id, i.section, "
-         "       i.title, i.fix_branch, i.fix_commit, r.module "
+         "       i.title, i.fix_branch, i.fix_commit, i.fix_runid, i.engine, r.module "
          "FROM issue i JOIN report r ON r.id = i.report_id "
          "JOIN fixlist_mapping m ON m.id = i.id "
          "WHERE i.status = ? AND i.fix_branch IS NOT NULL ")
@@ -1294,7 +1294,7 @@ def list_issues(module: str | None = None,
          "i.fix_subject, i.reason, i.merge_commit, i.merged_dt, "
          "r.path AS report_rel, i.dt, i.carried_from, i.carry_score, "
          "rm.backend AS remote_backend, rm.remote_id, rm.remote_url, "
-         "rm.dry AS remote_dry, "
+         "rm.dry AS remote_dry, i.fix_runid, "
          "(SELECT sm.runid || '/' || sm.chunk_id || '/' || sm.local_id "
          " FROM fixlist_mapping sm WHERE sm.id = i.carried_from) AS carried_key "
          "FROM issue i JOIN report r ON r.id = i.report_id "
@@ -2308,7 +2308,7 @@ def reports_of_runs(runids: list[int]) -> list[dict]:
 def issue_id_con(con, report_key: str, finding) -> int | None:
     """(report, chunk, local) -> issue.id через mapping.
     Единственный резолвер одиночной находки; остальные — по id."""
-    
+
     _fid, chunk_id, local_id = _key_for(finding)
     row = con.execute(
         "SELECT m.id FROM fixlist_mapping m "

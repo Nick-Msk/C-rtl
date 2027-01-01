@@ -143,6 +143,6 @@ def tracker_summary(events: list[tuple[str, str, str]],
 def issue_display_key(chunk_id: int, local_id: int, graph_name: str = "") -> str:
     """Отображаемый ключ находки. Для AST (есть имя графа):
     '3/1 - fn_fs2_get'; для чанков (имени нет): '1/1001'.
-    Имя графа урезается до 20 символов."""
+    """
     key = f"{chunk_id}/{local_id}"
-    return f"{key} - {graph_name[:20]}" if graph_name else key
+    return f"{key} - {graph_name[:40]}" if graph_name else key

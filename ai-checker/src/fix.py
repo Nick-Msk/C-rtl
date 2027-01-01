@@ -1312,13 +1312,14 @@ def _filter_findings(report_path: Path, args) -> list[dict]:
         if not selected:
             print(f"  warn: FIXLIST matched nothing: {args.only!r}",
                   file=sys.stderr)
-            sample = [k for f in findings[:5]
-                      if (k := _issue_key_or_none(f))]
+            all_ids = fm.select(module, "*", report_key=key) or []
+            sample = list(fm.keys_of(all_ids[:5]).values())
             if sample:
-                hint = ", ".join(f"{rid}/{c}/{l}" for c, l in sample)
-                print(f"  keys in this report look like: {hint} ...  "
-                      f"(forms: R/C/L, R/C-C/L, R/C/L-L, R/C/*, R/*/*, "
-                      f"C/L, C/*, graph/L, *)", file=sys.stderr)
+                hint = ", ".join(f"{k.stable} ({k.numeric})"
+                                    for k in sample)
+                print(f"  keys in this report: {hint} …", file=sys.stderr)
+            print("  forms: R/C/L, R/C-C/L, R/C/L-L, R/C/*, R/*/*, "
+                    "C/L, C/*, graph/L, *", file=sys.stderr)
             print("  no findings match FIXLIST")
             return []
         findings = selected

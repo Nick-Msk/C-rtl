@@ -80,14 +80,14 @@ def _merge_info(fix_sha: str, ref: str) -> tuple[str, str]:
 def run(args) -> int:
     latest_only = not args.all_baselines
     rows = db.fixed_issues(args.module, latest_only=latest_only)
-    if args.key:
-        ids = db.fixlist_select(args.module, args.key)
+    if args.only:
+        ids = db.fixlist_select(args.module, args.only)
         if ids is None:
-            raise RuntimeError(f"ERROR: cannot parse --key {args.key!r}")
+            raise RuntimeError(f"ERROR: cannot parse --key {args.only!r}")
         keep = set(ids)
         rows = [r for r in rows if r["id"] in keep]
         if not rows:
-            print(f"[ai-merge] nothing matches --key {args.key!r}")
+            print(f"[ai-merge] nothing matches --key {args.only!r}")
             return 0
 
     if not rows:
@@ -122,7 +122,7 @@ def run(args) -> int:
         if latest and r["runid"] != latest:
             print(f"  STALE    {key}  baseline run {r['runid']}, "
                   f"latest {latest} — conflict likely", file=sys.stderr)
-            if not args.key:
+            if not args.only:
                 skipped += 1
                 continue
         if not fix_sha or not gitutil.commit_exists(fix_sha):
@@ -154,16 +154,20 @@ def run(args) -> int:
         if args.dry_run:
             print(f"  WOULD    {key}  git merge --no-ff {fix_sha}")
             continue
-        if not gitutil.branch_exists(br):
-            gitutil.git("branch", br, fix_sha, check=False)
+
         try:
-            wt = gitutil.ensure_fix_worktree(
-                r["module"], r["runid"], r["chunk_id"], r["local_id"],
-                br, base_sha=fix_sha)
-            verify = (gitutil.make_verifier(r["module"], targets)
+            fix = gitutil.FixTreeId.from_issue(r)
+        except RuntimeError as exc:
+            print(f"  BROKEN   {key}  {exc}", file=sys.stderr)
+            failed += 1
+            continue
+        try:
+            fix.relabel(fix_sha)
+            verify = (fix.verifier(targets,
+                                   log_dir=fix.pp.fix_logs_path(
+                                       r["module"], r["engine"] or "chunk"))
                       if verify_on else None)
-            sha, _ = gitutil.merge_fix(br, wt=wt, delete=not args.keep,
-                                       verify=verify)
+            sha, _ = fix.merge(base=base, verify=verify, delete=not args.keep)
         except RuntimeError as exc:
             print(f"  CONFLICT {key}  {exc}", file=sys.stderr)
             failed += 1
@@ -202,8 +206,8 @@ def main() -> int:
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--all", action="store_true")
     g.add_argument("--module")
-    ap.add_argument("--key", default="",
-                    help="FIXLIST: '93/1/2', '93/1/2-5', '1/*', '*'")
+    ap.add_argument("--only", dest="only", default="",
+                    help="FIXLIST: '604/12/1', '12/1-5', 'fn_x/1', '*'")
     ap.add_argument("--sync-only", action="store_true",
                     help="reconcile only, never run git merge")
     ap.add_argument("--dry-run", action="store_true")
