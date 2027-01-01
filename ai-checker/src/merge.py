@@ -167,7 +167,7 @@ def run(args) -> int:
                                    log_dir=fix.pp.fix_logs_path(
                                        r["module"], r["engine"] or "chunk"))
                       if verify_on else None)
-            sha, _ = fix.merge(base=base, verify=verify, delete=not args.keep)
+            sha, _ = fix.merge(verify=verify, delete=not args.keep)
         except RuntimeError as exc:
             print(f"  CONFLICT {key}  {exc}", file=sys.stderr)
             failed += 1

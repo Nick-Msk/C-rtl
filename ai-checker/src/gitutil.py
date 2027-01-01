@@ -226,29 +226,6 @@ class FixTreeId:
         self.remove()                    # git не удалит ветку под ворктри
         return delete_branch(br, force=force)
 
-    @classmethod
-    def discard_recorded(cls, branch: str, *, force: bool = True) -> bool:
-        """Демонтаж по ЗАПИСАННОМУ имени ветки (строка issue из БД).
-        Идентичность не пересобирается: ворктри — по факту (worktree_map),
-        логи — через манифест. Нет манифеста — голый демонтаж (legacy)."""
-        by_branch, _ = worktree_map()
-        wt = by_branch.get(branch)
-        if wt is not None:
-            node = _read_ident(wt)
-            if node is not None:
-                node.remove()
-            else:
-                print(f"  warn: {wt.name}: no {_IDENT} — unmount, no harvest",
-                      file=sys.stderr)
-                git("worktree", "remove", "--force", str(wt), check=False)
-                if wt.exists():
-                    shutil.rmtree(wt, ignore_errors=True)
-                git("worktree", "prune", check=False)
-        if not branch_exists(branch):
-            return True                      # уже чисто — идемпотентно
-        return delete_branch(branch, force=force)
-
-
     def verifier(self, targets: list[str], *, log_dir: Path | None = None):
         sub, module = work_prefix(), self.module
         def verify(wt: Path) -> None:
@@ -369,37 +346,43 @@ class FixTreeId:
                                    f"{r.stderr.strip()}")
         return br
 
-    def merge(self, *, base: str, verify=None,
-              delete: bool = True) -> tuple[str, bool]:
-        """Тесты в изолированном ворктри, затем вливание в base.
-        (sha, was_merged). Уже влитая — (sha, False)."""
+    def merge(self, *, delete: bool = False, verify=None) -> tuple[str, bool]:
+        """Тесты в изолированном ворктри НА ветке фикса (поверх baseline),
+        затем вливание в текущую ветку основного репозитория (--no-ff).
+        (sha, was_merged). Грязное дерево допустимо, если не пересекается
+        с файлами, которые трогает merge."""
+
         br = self._ok("fix")
         if not branch_exists(br):
             raise RuntimeError(f"no such branch: {br}")
-        if is_merged(br, into=base):
+        if is_merged(br):
             self.remove()
             if delete:
-                delete_branch(br)
+                git("branch", "-d", br, check=False)
             return git("rev-parse", "--short", "HEAD").stdout.strip(), False
+
         overlap = merge_touched_files(br) & dirty_files()
         if overlap:
             raise RuntimeError("local changes overlap the merge — stash them: "
                                + ", ".join(sorted(overlap)))
-        wt = self.mount()
+
+        wt = self.mount()          # ветка есть ⇒ base_sha не нужен
         if verify is not None:
             verify(wt)
+
         r = git("merge", "--no-ff", "-m",
                 f"Merge {br}\n\nAI-Branch: {br}", br, check=False)
         if r.returncode != 0:
             git("merge", "--abort", check=False)
             raise RuntimeError(f"merge conflict: {(r.stderr or r.stdout).strip()}")
+
         sha = git("rev-parse", "--short", "HEAD").stdout.strip()
         self.remove()
         if delete:
-            delete_branch(br)
+            git("branch", "-d", br, check=False)
         return sha, True
-
-
+    
+    
 def cleanup_project_baselines(module: str, keep_runid: int) -> None:
     """Удалить старые baseline-ветки модуля, оставить только keep_runid.
     Вызывается check.py после успешного прогона."""
