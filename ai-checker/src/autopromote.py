@@ -8,13 +8,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+from db import conf
 from paths import ProjectPaths
 
 _MIG_RE = re.compile(r"^(\d+)_to_(\d+)_.*\.py$")
 
 
-def discover_migrations() -> dict[int, tuple[int, Path]]:
-    """Return {from_ver: (to_ver, script_path)} for *.py migrations only."""
+def discover_migrations(max_ver: int) -> dict[int, tuple[int, Path]]:
+    """Return {from_ver: (to_ver, script_path)} for *.py migrations up to max_ver."""
     steps: dict[int, tuple[int, Path]] = {}
     mig_dir = ProjectPaths.global_migration_path
     if not mig_dir.is_dir():
@@ -26,6 +27,8 @@ def discover_migrations() -> dict[int, tuple[int, Path]]:
         if not m:
             continue
         src_v, dst_v = int(m.group(1)), int(m.group(2))
+        if src_v >= max_ver:
+            continue
         if dst_v != src_v + 1:
             sys.exit(f"ERROR: non-sequential migration {path.name} ({src_v} -> {dst_v})")
         if src_v in steps:
@@ -33,13 +36,6 @@ def discover_migrations() -> dict[int, tuple[int, Path]]:
                      f"{steps[src_v][1].name} and {path.name}")
         steps[src_v] = (dst_v, path)
     return steps
-
-
-def max_available_version(steps: dict[int, tuple[int, Path]]) -> int:
-    if not steps:
-        sys.exit(f"ERROR: no *_to_*_*.py migrations found in "
-                 f"{ProjectPaths.global_migration_path}")
-    return max(dst for dst, _ in steps.values())
 
 
 def get_user_version(db_path: Path) -> int:
@@ -78,12 +74,13 @@ def promote_one(db_path: Path, target_ver: int,
     while cur_ver < target_ver:
         if cur_ver not in steps:
             sys.exit(f"ERROR: {db_path.name}: missing .py migration from v{cur_ver} "
-                     f"(note: .sql migrations are intentionally ignored)")
+                     f"(to reach target v{target_ver})")
         next_ver, script = steps[cur_ver]
         print(f"[autopromote]   running {script.name} ...")
         res = subprocess.run(
             [sys.executable, str(script), str(db_path)],
             cwd=str(ProjectPaths.global_home_path),
+            check=False,
         )
         if res.returncode != 0:
             sys.exit(f"ERROR: migration {script.name} failed with exit code {res.returncode}")
@@ -108,12 +105,12 @@ def main() -> int:
                    help="promote specific DB (project name, check-<name>.db, or path)")
     g.add_argument("--all", action="store_true",
                    help="promote template check.db and all check-*.db")
-    ap.add_argument("--vers", type=int, default=None,
-                    help="target schema version (default: max version from migration/*.py)")
+    ap.add_argument("--vers", type=int, default=conf.SCHEMA_VERSION,
+                    help=f"target schema version (default: conf.SCHEMA_VERSION={conf.SCHEMA_VERSION})")
     args = ap.parse_args()
 
-    steps = discover_migrations()
-    target_ver = args.vers if args.vers is not None else max_available_version(steps)
+    target_ver = args.vers
+    steps = discover_migrations(target_ver)
 
     targets: list[Path] = []
     if args.init:
