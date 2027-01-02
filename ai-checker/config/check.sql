@@ -1,21 +1,16 @@
--- ai-checker schema (v11)
+-- ai-checker schema (v26)
 -- Loaded by db._schema_sql() when creating a fresh check.db.
--- Version tracked in db.SCHEMA_VERSION and PRAGMA user_version.
---
--- To regenerate from scratch:
---   rm config/check.db*
---   make ai-check-<proj>
+-- Version tracked in db.conf.SCHEMA_VERSION and PRAGMA user_version.
 
 -- Single source of truth for issue statuses.
 -- terminal = 1: final state — automation never overwrites it and
 -- never picks such an issue up for reprocessing.
--- descr is refreshed from db.STATUSES_META; terminal is local policy.
 CREATE TABLE IF NOT EXISTS statuses (
     name        TEXT PRIMARY KEY,
     descr       TEXT NOT NULL,
     terminal    INTEGER NOT NULL DEFAULT 0 CHECK (terminal IN (0, 1)),
-    proposals   TEXT DEFAULT '',
-    resolved    INTEGER CHECK (resolved in (0, 1))
+    resolved    INTEGER NOT NULL DEFAULT 0 CHECK (resolved IN (0, 1)),
+    proposals   TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS base_commit (
@@ -33,8 +28,7 @@ CREATE TABLE IF NOT EXISTS engines (
 );
 
 -- Actors: specific operations (pipeline step / Python method)
--- that transition an issue between statuses. Excludes ai-check,
--- which creates 'added' directly (INSERT) rather than performing a transition.
+-- that transition an issue between statuses.
 CREATE TABLE IF NOT EXISTS actors (
     name        TEXT PRIMARY KEY,
     descr       TEXT
@@ -62,18 +56,19 @@ CREATE TABLE IF NOT EXISTS llmruns (
 CREATE INDEX IF NOT EXISTS idx_llmruns_start ON llmruns(start_time);
 
 CREATE TABLE IF NOT EXISTS report (
-    run_id              INTEGER REFERENCES llmruns(runid),
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     module              TEXT NOT NULL,
-    excluded_dirs       TEXT NOT NULL DEFAULT '',       -- TODO: remove that
-    path                TEXT NOT NULL UNIQUE,
-    base_sha            TEXT NOT NULL REFERENCES base_commit(sha),
+    engine              TEXT NOT NULL DEFAULT 'chunk',
+    run_id              INTEGER REFERENCES llmruns(runid),
+    base_sha            TEXT REFERENCES base_commit(sha),
     model               TEXT,
-    kind                TEXT NOT NULL,
-    baseline_branch     TEXT,
-    started             TEXT NOT NULL,
+    kind                TEXT NOT NULL DEFAULT 'full',
+    started             TEXT,
     duration_s          REAL,
-    dt                  TEXT NOT NULL
+    baseline_branch     TEXT,
+    dt                  TEXT NOT NULL,
+    path                TEXT,
+    UNIQUE (module, engine, run_id)
 );
 
 CREATE TABLE IF NOT EXISTS issue (
@@ -108,21 +103,21 @@ CREATE INDEX IF NOT EXISTS idx_issue_runid ON issue(runid);
 CREATE INDEX IF NOT EXISTS idx_issue_status ON issue(status);
 CREATE INDEX IF NOT EXISTS idx_issue_report ON issue(report_id);
 
-CREATE TABLE ticket (
-    runid      INTEGER NOT NULL REFERENCES llmruns(runid), -- = issue.runid (check run)
-    issue_id   INTEGER NOT NULL REFERENCES issue(id) ON DELETE CASCADE,
-    tracker    TEXT NOT NULL,           -- 'jira' | 'github' | ...
-    key        TEXT NOT NULL,           -- 'NGUTILS-123'
-    url        TEXT,
-    remote_state TEXT,                  -- last status in Jira
-    intent     TEXT CHECK (intent IN ('merge','reject','rework','defer')),  -- NULL | 'merge' | 'reject' | 'rework'
-    intent_dt  TEXT,
-    synced_dt  TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS ticket (
+    runid        INTEGER NOT NULL REFERENCES llmruns(runid), -- = issue.runid (check run)
+    issue_id     INTEGER NOT NULL REFERENCES issue(id) ON DELETE CASCADE,
+    tracker      TEXT NOT NULL,           -- 'jira' | 'github' | ...
+    key          TEXT NOT NULL,           -- 'NGUTILS-123'
+    url          TEXT,
+    remote_state TEXT,                    -- last status in Jira
+    intent       TEXT CHECK (intent IN ('merge','reject','rework','defer')),
+    intent_dt    TEXT,
+    synced_dt    TEXT NOT NULL,
     PRIMARY KEY (tracker, key)
 );
-CREATE UNIQUE INDEX idx_ticket_issue ON ticket(issue_id, tracker);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ticket_issue ON ticket(issue_id, tracker);
 
-CREATE TABLE proposal_commit (
+CREATE TABLE IF NOT EXISTS proposal_commit (
     runid           INTEGER NOT NULL REFERENCES llmruns(runid),
     issue_id        INTEGER NOT NULL REFERENCES issue(id) ON DELETE CASCADE,
     seq             INTEGER NOT NULL DEFAULT 1,
@@ -153,19 +148,16 @@ CREATE TABLE IF NOT EXISTS params (
     module        TEXT NOT NULL REFERENCES appmodules(name),
     name          TEXT NOT NULL,
     value         TEXT NOT NULL,
-    default_value TEXT NOT NULL,
+    default_value TEXT,
     descr         TEXT NOT NULL DEFAULT '',
-    is_del        INTEGER NOT NULL DEFAULT 0 CHECK (is_del in (0, 1)),
-    dt            TEXT NOT NULL,
+    is_del        INTEGER NOT NULL DEFAULT 0 CHECK (is_del IN (0, 1)),
+    dt            TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (module, name)
 );
 
-
 -- Valid transitions. Step eligibility =
 --   SELECT DISTINCT status WHERE actor = ? AND allowed = 'y'.
--- allowed is a DB-owned debug flag ('n' disables the transition);
--- seeding does NOT reset it.
-CREATE TABLE transition_status (
+CREATE TABLE IF NOT EXISTS transition_status (
     status     TEXT NOT NULL REFERENCES statuses(name),
     actor      TEXT NOT NULL REFERENCES actors(name),
     new_status TEXT NOT NULL REFERENCES statuses(name),
@@ -173,17 +165,14 @@ CREATE TABLE transition_status (
     descr      TEXT,
     PRIMARY KEY (status, actor, new_status)
 );
-CREATE INDEX idx_transition_actor ON transition_status(actor);
+CREATE INDEX IF NOT EXISTS idx_transition_actor ON transition_status(actor);
 
 -- ── issue_history: аудит переходов статуса ──────────────────────────
--- Только базовое: old -> new плюс fix_*/merge_commit/reason.
--- OLD-значения обязательны: mark_merged и close_period обнуляют fix_*,
--- так что NEW-only потерял бы ветку и sha на самых важных переходах.
 CREATE TABLE IF NOT EXISTS issue_history (
     id             INTEGER PRIMARY KEY,
     issue_id       INTEGER NOT NULL REFERENCES issue(id) ON DELETE CASCADE,
     dt             TEXT    NOT NULL,
-    old_status     TEXT,                    -- NULL = new item
+    old_status     TEXT,                    -- NULL = рождение находки
     new_status     TEXT    NOT NULL,
     old_fix_branch TEXT,
     new_fix_branch TEXT,
@@ -207,8 +196,6 @@ BEGIN
             NULL, NEW.status, NEW.fix_branch, NEW.fix_commit, NEW.reason);
 END;
 
--- Переход. WHEN отсекает A -> A: состояние не изменилось — не событие.
--- 'localtime' обязателен: _now_iso() пишет локальное время, SQLite 'now' — UTC.
 CREATE TRIGGER IF NOT EXISTS issue_history_status
 AFTER UPDATE OF status ON issue
 WHEN OLD.status IS NOT NEW.status
@@ -228,7 +215,7 @@ END;
 
 -- for litecli.
 CREATE VIEW IF NOT EXISTS issue_history_full AS
-SELECT h.id, h.dt, r.project,
+SELECT h.id, h.dt, r.module,
        i.runid || '/' || i.chunk_id || '/' || i.local_id AS key,
        h.old_status, h.new_status,
        h.old_fix_branch, h.new_fix_branch,
@@ -342,15 +329,13 @@ CREATE TABLE IF NOT EXISTS projfiletypes (
 
 CREATE TABLE IF NOT EXISTS projpaths (
     path        TEXT PRIMARY KEY,
-    name        TEXT NOT NULL,
+    name        TEXT NOT NULL DEFAULT '.',
     dt          TEXT NOT NULL
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS ux_projpaths_name ON projpaths(name);
 
 -- Project modules: logical grouping of files within a scan root.
--- projname FK -> projpaths.name; (projname, name) is the composite PK.
--- '.' is the default module (structural, always alive).
 CREATE TABLE IF NOT EXISTS projmodules (
     projname      TEXT NOT NULL REFERENCES projpaths(name) ON DELETE CASCADE,
     name          TEXT NOT NULL DEFAULT '.',
@@ -362,9 +347,6 @@ CREATE TABLE IF NOT EXISTS projmodules (
     PRIMARY KEY (projname, name)
 );
 CREATE INDEX IF NOT EXISTS ix_projmodules_relativepath ON projmodules(relativepath);
--- UNIQUE on name alone: projfiles.module REFERENCES projmodules(name)
--- needs a unique parent key. The PK is (projname, name), so this index
--- is what makes that FK legal. Same pattern as ux_projpaths_name above.
 CREATE UNIQUE INDEX IF NOT EXISTS ux_projmodules_name ON projmodules(name);
 
 CREATE TABLE IF NOT EXISTS projfiles (
@@ -380,6 +362,21 @@ CREATE TABLE IF NOT EXISTS projfiles (
 CREATE INDEX IF NOT EXISTS idx_projfiles_type ON projfiles(type);
 CREATE INDEX IF NOT EXISTS idx_projfiles_del ON projfiles(del);
 
+CREATE TABLE IF NOT EXISTS projfilelinks (
+    file       TEXT NOT NULL REFERENCES projfiles(name) ON DELETE CASCADE,
+    linkedfile TEXT NOT NULL REFERENCES projfiles(name) ON DELETE CASCADE,
+    dt         TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (file, linkedfile)
+);
+CREATE INDEX IF NOT EXISTS ix_projfilelinks_target ON projfilelinks(linkedfile);
+
+CREATE VIEW IF NOT EXISTS projfilelinks_full AS
+SELECT f.module AS module, l.file AS file,
+       g.module AS linkedmodule, l.linkedfile AS linkedfile, l.dt AS dt
+FROM projfilelinks l
+JOIN projfiles f ON f.name = l.file
+JOIN projfiles g ON g.name = l.linkedfile;
+
 CREATE TABLE IF NOT EXISTS projdefexclude (
     name        TEXT PRIMARY KEY,
     isfile      INTEGER NOT NULL CHECK (isfile IN (0, 1)),  -- 0: компонент каталога, 1: имя файла
@@ -393,14 +390,11 @@ CREATE TABLE IF NOT EXISTS data_transfer (
     value     TEXT,
     descr     TEXT,
     direction TEXT NOT NULL DEFAULT 'oneway' CHECK (direction IN ('oneway', 'twoway')),
-    dt        TEXT NOT NULL,
+    dt        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime')),
     PRIMARY KEY (tname, colname)
 );
 
 -- AST engine parameters: per-module compile flags captured from build commands.
--- (projname, module, name) is the composite PK; module FK -> projmodules(name).
--- value = effective (user-editable).
--- is_parsed: 0 = init param (ai-ast-init), 1 = parsed param (auto-detected).
 CREATE TABLE IF NOT EXISTS ast_projparams (
     projname      TEXT NOT NULL,
     module        TEXT NOT NULL DEFAULT '.',
@@ -414,9 +408,6 @@ CREATE TABLE IF NOT EXISTS ast_projparams (
 );
 
 -- AST strategies: per-module review policies.
--- A module's ast_projparams.strategy FK -> ast_strategies(name).
--- Strategy params live in ast_strategy_values, NOT in ast_projparams:
--- they are review policy, not build configuration.
 CREATE TABLE IF NOT EXISTS ast_strategies (
     name        TEXT PRIMARY KEY,
     descr       TEXT NOT NULL DEFAULT '',
@@ -463,16 +454,12 @@ CREATE TABLE IF NOT EXISTS check_projcategories (
 -- Кэш-файлы движков (chunk-cache для chunk, _types.h/_machine.json для ast и т.д.)
 CREATE TABLE IF NOT EXISTS check_engine_caches (
     enginetype  TEXT NOT NULL REFERENCES engines(type),
-    lang        TEXT NOT NULL CHECK(lang IN ('ru','en')),
     pattern     TEXT NOT NULL,
     descr       TEXT,
-    PRIMARY KEY (enginetype, lang, pattern)
+    PRIMARY KEY (enginetype, pattern)
 );
 
 -- Журнал применения дефолтов конфигурации.
--- Одна строка на применённый набор дефолтов.
--- logdt — метка самого набора (не время загрузки!), чтобы можно было
--- точно сравнивать: набор новее последнего применённого или нет.
 CREATE TABLE IF NOT EXISTS logstat (
     dbname  TEXT NOT NULL,
     logdt   TEXT NOT NULL,
@@ -510,23 +497,41 @@ CREATE TABLE IF NOT EXISTS fix_patterns (
     UNIQUE(name, enginetype)
 );
 
-CREATE TABLE fixlist_mapping (
-        id          INTEGER PRIMARY KEY REFERENCES issue(id) ON DELETE CASCADE,
-        module      TEXT    NOT NULL,
-        runid       INTEGER NOT NULL REFERENCES llmruns(runid),
-        finding_id  TEXT    NOT NULL,
-        chunk_id    INTEGER NOT NULL,
-        local_id    INTEGER NOT NULL,
-        graph_name  TEXT,
-        dt          TEXT    NOT NULL
-    );
+CREATE TRIGGER IF NOT EXISTS check_categories_i18n_del
+AFTER DELETE ON check_categories
+BEGIN
+    DELETE FROM i18n WHERE tablename='check_categories' AND id=CAST(OLD.id AS TEXT);
+END;
 
-CREATE UNIQUE INDEX fixlist_addr_uk
-        ON fixlist_mapping(module, runid, chunk_id, local_id);
+CREATE TRIGGER IF NOT EXISTS fix_category_i18n_del
+AFTER DELETE ON fix_category
+BEGIN
+    DELETE FROM i18n WHERE tablename='fix_category' AND id=CAST(OLD.id AS TEXT);
+END;
 
-CREATE UNIQUE INDEX fixlist_graph_uk
-        ON fixlist_mapping(module, runid, graph_name, local_id)
-        WHERE graph_name IS NOT NULL;
+CREATE TRIGGER IF NOT EXISTS fix_patterns_i18n_del
+AFTER DELETE ON fix_patterns
+BEGIN
+    DELETE FROM i18n WHERE tablename='fix_patterns' AND id=CAST(OLD.id AS TEXT);
+END;
+
+CREATE TABLE IF NOT EXISTS fixlist_mapping (
+    id          INTEGER PRIMARY KEY REFERENCES issue(id) ON DELETE CASCADE,
+    module      TEXT    NOT NULL,
+    runid       INTEGER NOT NULL REFERENCES llmruns(runid),
+    finding_id  TEXT    NOT NULL,
+    chunk_id    INTEGER NOT NULL,
+    local_id    INTEGER NOT NULL,
+    graph_name  TEXT,
+    dt          TEXT    NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS fixlist_addr_uk
+    ON fixlist_mapping(module, runid, chunk_id, local_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS fixlist_graph_uk
+    ON fixlist_mapping(module, runid, graph_name, local_id)
+    WHERE graph_name IS NOT NULL;
 
 PRAGMA user_version = 26;
 
