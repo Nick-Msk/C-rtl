@@ -6,8 +6,7 @@ beyond standard library. db.py imports these and provides the logic.
 # ─── Schema ──────────────────────────────────────────────────────────
 import re
 
-SCHEMA_VERSION = 26
-TABLE_LOCAL_BASE = 1000
+SCHEMA_VERSION = 27
 CONFIG_TABLES = ("statuses", "params", "transition_status")
 
 _CODE_SPAN_RE = re.compile(r"`([^`]+)`")
