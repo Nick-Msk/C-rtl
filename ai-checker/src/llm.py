@@ -7,6 +7,7 @@ requests.RequestException (re-exported) and LLMError.
 from __future__ import annotations
 
 import json
+import re
 import sys
 
 import requests
@@ -17,6 +18,12 @@ import db
 # importing requests themselves.
 RequestException = requests.RequestException
 
+_OVERFLOW_RE = re.compile(
+    r"context (?:size|length|window)|n_ctx|too many tokens|"
+    r"too large to process|exceeds? the .{0,20}context", re.IGNORECASE)
+_TOKENS_RE = re.compile(
+    r"(?:maximum context length is|context size:?|n_ctx[ =:]*)\s*(\d+)"
+    r".*?(?:resulted in|requested|input|prompt)[^\d]{0,20}(\d+)", re.IGNORECASE | re.DOTALL)
 
 class LLMError(Exception):
     """Reserved for semantic errors (no models, invalid payload)."""
@@ -81,7 +88,13 @@ def chat(base_url: str,
         timeout=timeout if timeout is not None 
                             else int(db.param("llm", "timeout")),
     )
-
+    if r.status_code >= 400:
+        body = _server_error(r)
+        if r.status_code in (400, 413, 500) and _OVERFLOW_RE.search(body):
+            m = _TOKENS_RE.search(body)
+            raise ContextOverflow(f"{model}: {body}", model=model,
+                                  ctx_tokens=int(m.group(1)) if m else None,
+                                  asked_tokens=int(m.group(2)) if m else None)
     r.raise_for_status()
 
     if not stream:
@@ -176,3 +189,37 @@ def list_models(base_url: str) -> list[str]:
     r.raise_for_status()
     return [m["id"] for m in r.json().get("data", [])]
 
+
+class ContextOverflow(RequestException):
+    """Вход не влезает в контекст/батч модели. Подкласс RequestException:
+    существующие `except llm.RequestException` продолжают работать,
+    а точный except даёт рецепт вместо бессмысленного retry тем же payload."""
+    def __init__(self, msg, *, model="", ctx_tokens=None, asked_tokens=None):
+        super().__init__(msg)
+        self.model = model
+        self.ctx_tokens = ctx_tokens
+        self.asked_tokens = asked_tokens
+
+def _server_error(r) -> str:
+    try:
+        data = r.json()
+    except ValueError:
+        return (r.text or "")[:500]
+    err = data.get("error")
+    if isinstance(err, dict):
+        return str(err.get("message") or err)
+    return str(err or data.get("message") or (r.text or "")[:500])
+
+
+def overflow_hint(exc: ContextOverflow, module: str, name: str,
+                  current: int) -> str:
+    """Единственное место, где печатается рецепт правки параметра.
+    Величина — из отношения, которое сообщил САМ сервер; курс
+    символов на токен не угадываем."""
+    if exc.ctx_tokens and exc.asked_tokens and exc.asked_tokens > exc.ctx_tokens:
+        want = max(1000, int(current * exc.ctx_tokens / exc.asked_tokens * 0.9))
+    else:
+        want = max(1000, current // 2)
+    return (f"input does not fit the model context ({exc.model})\n"
+            f"  lower {module}.{name}: {current} -> ~{want}\n"
+            f"  make ai-config-set MODULE={module} NAME={name} VALUE={want}")
