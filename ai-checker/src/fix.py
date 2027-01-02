@@ -906,6 +906,10 @@ def _ask_classifier(finding: dict,
                             temperature=ctx["fix_temp"],
                             json_mode=True,
                             usage_out=chunk_usage)
+    except llm.ContextOverflow as exc:
+        return None, ("context overflow: "
+                      + llm.overflow_hint(exc, "fix", "max_source_chars",
+                                          ctx["max_source"]))
     except llm.RequestException as exc:
         return None, f"LLM: {exc}"
 
