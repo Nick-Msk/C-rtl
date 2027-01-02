@@ -16,6 +16,7 @@ from pathlib import Path
 
 from common import (
     FILE_REF_RE,
+    TABLE_LOCAL_BASE,
     current_lock,
     lock_project,
     parse_excluded_tag,
@@ -46,7 +47,6 @@ from .conf import (
     STATUS_PROPOSED,
     STATUS_STALE,
     STATUS_SUPPRESSED,
-    TABLE_LOCAL_BASE,
 )
 from .seeds.statuses import STATUSES, STATUSES_META
 from .validate import validate_params
