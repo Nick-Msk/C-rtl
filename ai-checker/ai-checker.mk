@@ -22,6 +22,8 @@ ACTOR      ?=  ## workflow actor (reviewer, fixer, dev, etc.)
 STATUS     ?=  ## current finding status filter
 NEW_STATUS ?=  ## destination status for transition
 ENABLED    ?=  ## enable (1/y) or disable (0/n) rule/transition
+VERS       ?=  ## target schema version for ai-global-promote (default: latest)
+
 
 # ── GLOBAL: реестр прикреплений (lock.*) и шаблон check.db ────────
 PROJPATH   ?=  ## path to target repository (for ai-global-attach)
@@ -31,7 +33,8 @@ LLM_API_URL ?= ## override LLM endpoint URL (e.g. http://127.0.0.1:8000)
 GLOBAL 	   ?=  ## target template check.db instead of current project (1)
 
 .PHONY: ai-global-init ai-global-attach ai-global-list ai-global-delete \
-        ai-global-recreatedb ai-global-use ai-global-detach ai-global-apply
+        ai-global-recreatedb ai-global-promote \
+		ai-global-use ai-global-detach ai-global-apply
 
 ai-global-init:       ## create project: dirs + DB + empty lock (PROJNAME=)
 	@$(AI_RUN) src/proj.py init "$(PROJNAME)"
@@ -47,10 +50,16 @@ ai-global-use:  ## switch current attachment (PROJNAME=; verifies DB↔repo, FOR
 	@$(AI_RUN) src/proj.py use "$(PROJNAME)" $(if $(call ai-true,$(FORCE)),--force,)
 ai-global-detach:     ## drop attachment (PROJNAME=, empty = current); DB kept
 	@$(AI_RUN) src/proj.py detach "$(PROJNAME)"
-ai-global-apply:      ## carry template into project DBs (PROJECT=, empty=all)
+ai-global-apply:      ## carry template into project DBs (PROJNAME=, empty=all)
 	@$(AI_RUN) src/projapply.py $(if $(PROJNAME),--project $(PROJNAME),)
 ai-global-models:  ## list models loaded by the LLM server
 	@LLM_API_URL="$(LLM_API_URL)" $(AI_RUN) src/check.py --models
+
+ai-global-promote:    ## promote DB schema via migration/*.py (GLOBAL=1, PROJNAME=, VERS=)
+	@$(AI_RUN) src/autopromote.py \
+	  $(if $(call ai-true,$(GLOBAL)),--init,$(if $(PROJNAME),--db "$(PROJNAME)",--all)) \
+	  $(if $(VERS),--vers $(VERS),)
+
 
 # РАСШИРЯЕТСЯ В ПАРСЕ: строка $(require_actor) в mk/config.mk не рецепт,
 # поэтому define обязан стоять ВЫШЕ include.
