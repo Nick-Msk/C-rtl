@@ -292,6 +292,9 @@ def _stream_unit(args, unit, i: int,
             sys.stdout.write(piece)
             sys.stdout.flush()
             out.append(piece)
+    except llm.ContextOverflow as exc:
+        sys.exit(llm.overflow_hint(exc, "check", "max_chars",
+                                    state["max_chars"]))
     except Exception as exc:  # noqa: BLE001
         ctx["chunk_durs"].append(time.perf_counter() - t0)
         msg = f"\n\n[error: {exc}]\n"
