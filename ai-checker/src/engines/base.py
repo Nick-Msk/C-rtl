@@ -188,7 +188,11 @@ def suppression_hint(module: str, *, enabled: bool, lang: str) -> str:
         return ""
 
 def format_issue_key(chunk_id: int, local_id: int, unit_name: str = "") -> str:
-    """Единый отображаемый ключ находки. С именем юнита/графа (АЅТ):
-    '2/1 - fn_fs2_get'; без него (чанки): '2/1'. Имя урезается до 20 символов."""
+    """Единый отображаемый ключ находки. С именем юнита/графа (AST):
+    '2/1 - fn_fs2_get'; без него (чанки): '2/1'.
+    Имя НЕ урезается: это адрес, а не проза. Обрезка склеивала
+    fn_fs2slice_charsearch и fn_fs2slice_charsearch_nth в одно имя,
+    и скопированный из вывода ключ не находился."""
+    
     key = f"{chunk_id}/{local_id}"
-    return f"{key} - {unit_name[:20]}" if unit_name else key
+    return f"{key} - {unit_name}" if unit_name else key
