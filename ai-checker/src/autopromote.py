@@ -92,6 +92,26 @@ def promote_one(db_path: Path, target_ver: int,
         cur_ver = after_ver
 
     print(f"[autopromote] {db_path.name}: done (v{cur_ver})")
+    
+    if target_ver == conf.SCHEMA_VERSION:
+        validate_schema(db_path)
+
+
+def validate_schema(db_path: Path) -> None:
+    validator = ProjectPaths.global_migration_path / "schema_validate.py"
+    if not validator.is_file():
+        return
+    print(f"[autopromote] {db_path.name}: validating schema against check.sql ...")
+    res = subprocess.run(
+        [sys.executable, str(validator), str(db_path),
+         "--sql", str(ProjectPaths.global_schema_path), "--ddl-only"],
+        cwd=str(ProjectPaths.global_home_path),
+        check=False,
+    )
+    if res.returncode != 0:
+        sys.exit(f"ERROR: schema validation failed for {db_path.name} "
+                 f"(consider running: uv run python migration/refill.py {db_path.name})")
+
 
 
 def main() -> int:
