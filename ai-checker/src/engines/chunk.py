@@ -12,7 +12,8 @@ import sys
 from pathlib import Path
 
 import bytag
-from common import CPP_EXTS, HEADER_EXTS, lang_of
+import db
+from common import CPP_EXTS, lang_of
 from fileutils import _FORWARD_DECL_RE
 
 from . import base
@@ -132,6 +133,23 @@ class Engine(base.Engine):
         self.stat = {"units_planned": 0, "context_chars": 0,
                      "payload_chars": 0, "dropped_tags": 0}
 
+    def _file_types(self, files: list[Path]) -> dict[Path, str]:
+        """Тип файла — ДАННЫЕ инвентаря (projfiles.type), не расширение.
+        Учитывает и name-правила. Файла нет в инвентаре (сгенерирован) —
+        фолбэк на карту расширений, которая тоже данные (projfiletypes)."""
+        
+        rows = {r["name"]: r["type"] for r in db.get_project_files()}
+        inc = db.file_exts("include")
+        out: dict[Path, str] = {}
+        for f in files:
+            try:
+                rel = str(f.relative_to(self.ctx.root))
+            except ValueError:
+                rel = str(f)
+            out[f] = rows.get(rel) or ("include" if f.suffix.lower() in inc
+                                       else "source")
+        return out
+
     def _types_block(self, headers: list[Path]) -> str:
         ctx = self.ctx
         digest = build_types_digest(headers, ctx.root)
@@ -149,8 +167,6 @@ class Engine(base.Engine):
             dump = ctx.engine_root() / "_types.h"
             dump.parent.mkdir(parents=True, exist_ok=True)
             dump.write_text(digest + "\n", encoding="utf-8")
-            dump.parent.mkdir(parents=True, exist_ok=True)
-            dump.write_text(digest + "\n", encoding="utf-8")
         if not digest:
             return ""
         fence = "cpp" if any(h.suffix.lower() in CPP_EXTS
@@ -160,36 +176,51 @@ class Engine(base.Engine):
                 "resolution only; never report or edit it)\n"
                 f"```{fence}\n{digest}\n```\n")
 
+    def _read_block(self, f: Path) -> str:
+        try:
+            text = f.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        return (f"### File: {f.relative_to(self.ctx.root)}\n"
+                f"```{lang_of(f)}\n{text}\n```\n")
+
+    def _drop_digest(self) -> None:
+        """Стейл-дайджест от прошлого digest-прогона скормит fix.py
+        устаревшие заголовки: _read_context читает файл по факту
+        существования, а не по режиму этого прогона."""
+        p = self.ctx.engine_root() / "_types.h"
+        if p.is_file():
+            p.unlink()
+
     def units(self, files: list[Path]) -> list[base.Unit]:
         ctx = self.ctx
-        headers = [f for f in files if f.suffix.lower() in HEADER_EXTS]
-        sources = [f for f in files if f.suffix.lower() not in HEADER_EXTS]
-        if not sources:
-            content_files, types_block = headers, ""
-        elif ctx.full_headers:
-            content_files, types_block = headers + sources, ""
-        else:
-            content_files = sources
-            types_block = self._types_block(headers)
-
+        blocks = [(f, self._read_block(f)) for f in files]
+        kinds = self._file_types(files)
+        headers = [(f, b) for f, b in blocks if kinds[f] == "include"]
+        sources = [(f, b) for f, b in blocks if kinds[f] != "include"]
         hint = base.suppression_hint(
             ctx.module, enabled=ctx.carry_hint, lang=ctx.lang)
+
+        if not sources:
+            content, types_block, mode = headers, "", "headers-only"
+        elif (ctx.full_headers
+              or sum(len(b) for _, b in blocks) + len(hint) <= ctx.budget):
+            content, types_block = headers + sources, ""
+            self._drop_digest()
+            mode = "raw"
+        else:
+            content = sources
+            types_block = self._types_block([f for f, _ in headers])
+            mode = "digest"
         if hint:
             types_block += hint
-
-        def read_block(f: Path) -> str:
-            try:
-                text = f.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                text = f.read_text(encoding="utf-8", errors="replace")
-            return (f"### File: {f.relative_to(ctx.root)}\n"
-                    f"```{lang_of(f)}\n{text}\n```\n")
+        print(f"[ai-checker] {ctx.module}: chunk mode={mode} "
+              f"files={len(blocks)} budget={ctx.budget}", file=sys.stderr)
 
         packed: list[list[tuple[Path, str]]] = []
         cur: list[tuple[Path, str]] = []
         cur_size = len(types_block)
-        for f in content_files:
-            block = read_block(f)
+        for f, block in content:
             if cur and cur_size + len(block) > ctx.budget:
                 packed.append(cur)
                 cur, cur_size = [], len(types_block)
@@ -197,11 +228,10 @@ class Engine(base.Engine):
             cur_size += len(block)
         if cur or not packed:
             packed.append(cur)
-
         units = [base.Unit(uid=f"chunk-{i}",
-                                   files=tuple(f for f, _ in ch),
-                                   context=types_block,
-                                   payload="\n".join(b for _, b in ch))
+                           files=tuple(f for f, _ in ch),
+                           context=types_block,
+                           payload="\n".join(b for _, b in ch))
                  for i, ch in enumerate(packed, 1)]
         self.stat["units_planned"] = len(units)
         self.stat["context_chars"] = len(types_block)
